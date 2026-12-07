@@ -1,0 +1,59 @@
+window.PetApp = window.PetApp || {};
+
+// 精灵图（PNG Sprite Sheet）角色接入示例：
+// 以后想换任意手绘或 AI 生成的像素图，复制本目录改图和动画行号即可！
+window.PetApp.characters.register({
+  id: 'pixel-cat',
+  name: '小橘猫 · 橘子',
+  shortTitle: '🐱 橘子随身工具箱',
+  badge: 'PNG精灵图',
+  type: 'spritesheet',
+  sheetUrl: 'characters/pixel-cat/sheet.png',
+  frameWidth: 32,
+  frameHeight: 32,
+  baseScale: 4.5,
+  groundOffset: 4,
+
+  animations: {
+    idle:   { row: 0, frames: 2, fps: 2.2 },
+    walk:   { row: 1, frames: 4, fps: 7.5 },
+    petted: { row: 2, frames: 2, fps: 5 },
+    salute: { row: 2, frames: 2, fps: 5 },
+    meow:   { row: 2, frames: 2, fps: 6 },
+    eat:    { row: 2, frames: 2, fps: 6 },
+    drag:   { row: 3, frames: 2, fps: 8 },
+    nap:    { row: 4, frames: 2, fps: 1.4 }
+  },
+
+  accessories: [],
+
+  customActions: [
+    {
+      id: 'meow',
+      label: '🐱 举爪喵一声',
+      duration: 1.4,
+      particle: 'heart',
+      sfx: 'meow',
+      line: '喵呜~ 今天有小鱼干吗？'
+    }
+  ],
+
+  lines: {
+    greeting: '喵~ 小橘猫橘子上线陪你啦 🐱',
+    chat: [
+      '喵呜~ 别一直盯着屏幕，眨眨眼呀！',
+      '我正在巡逻你的任务栏，看看有没有小鱼干~',
+      '摸摸下巴和头顶，我会开心地咕噜咕噜！',
+      '我是用 PNG 精灵图驱动的示例角色哦~',
+      '累了就陪我一起缩成猫猫面包打个盹吧！'
+    ],
+    focus: [
+      '嘘——本喵陪你安安静静专注！',
+      '认真工作完记得奖励我摸头哦~'
+    ],
+    petted: '咕噜咕噜咕噜~ 好舒服喵！(≧◡≦)',
+    eat: '吧唧吧唧~ 虽然不是小鱼干也超好吃喵！',
+    nap: '缩成一颗猫猫面包… Zzz',
+    wake: '喵~ 伸个大大的懒腰！'
+  }
+});

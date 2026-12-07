@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>像素桌宠 · 团子</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="speech-bubble"></div>
+
+  <!-- Minimal Top-Right Collapsible Pixel Pill -->
+  <button id="toolbox-pill" title="打开桌宠工具箱与换装">
+    <span class="pill-dot" id="pill-dot"></span>
+    <span id="pill-label">工具箱</span>
+  </button>
+
+  <!-- Collapsible Modular Toolbox Panel -->
+  <div id="toolbox-panel" class="hidden">
+    <div class="panel-header" id="panel-drag-handle">
+      <span id="panel-title">🤠 团子随身工具箱</span>
+      <div class="header-actions">
+        <button class="icon-btn" id="btn-mute" title="开关音效">🔊</button>
+        <button class="icon-btn" id="btn-close-panel" title="收起">×</button>
+      </div>
+    </div>
+    <div class="tabs" id="toolbox-tabs"></div>
+    <div id="toolbox-bodies"></div>
+  </div>
+
+  <!-- Dynamic Right-Click Pixel Context Menu -->
+  <div id="context-menu" class="hidden"></div>
+
+  <!-- Browser Preview Bar (automatically hidden inside Electron) -->
+  <div id="browser-taskbar">
+    <span>🤠 浏览器预览模式（在 Electron 中自动全透明并贴合系统任务栏）</span>
+    <span>右键互动 · 拖拽抛起 · 右上角切换角色与配件</span>
+  </div>
+
+  <!-- Core Engine -->
+  <script src="engine/storage.js"></script>
+  <script src="engine/audio.js"></script>
+  <script src="engine/sprite-renderer.js"></script>
+
+  <!-- Characters (Add new characters here!) -->
+  <script src="characters/registry.js"></script>
+  <script src="characters/cowboy-panda.js"></script>
+  <script src="characters/pixel-cat/character.js"></script>
+
+  <!-- Tool Plugins (Add new tools here!) -->
+  <script src="tools/registry.js"></script>
+  <script src="tools/pomodoro.js"></script>
+  <script src="tools/water.js"></script>
+  <script src="tools/todo.js"></script>
+  <script src="tools/wardrobe.js"></script>
+
+  <!-- Pet Engine & App Entry -->
+  <script src="engine/pet-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

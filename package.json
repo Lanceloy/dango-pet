@@ -1,0 +1,42 @@
+{
+  "name": "dango-desktop-pet",
+  "version": "1.0.0",
+  "description": "Modular Pixel Desktop Pet (Thin Shell + Cloud Hot-Update)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.dango.desktoppet",
+    "productName": "DangoPet",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "shell-config.json",
+      "package.json",
+      "web/**/*"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "DangoPet_v${version}.exe"
+    }
+  }
+}
