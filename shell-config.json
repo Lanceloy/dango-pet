@@ -1,6 +1,6 @@
 {
   "shellVersion": "1.0.0",
-  "remoteUrl": "",
+  "remoteUrl": "https://dango-pet.hongtaoyu94.workers.dev/",
   "fallbackToLocal": true,
   "remoteTimeoutMs": 6000,
   "_comment": "部署 web/ 目录到 Cloudflare Pages 或 GitHub Pages 后，把网址填入 remoteUrl（例如 https://your-pet.pages.dev/），再重新打包一次 v1.0.0 .exe 即可实现免重打安装包热更新。"
