@@ -13,16 +13,16 @@ window.PetApp.characters.register({
   groundOffset: 4,
 
   animations: {
-    idle:   { row: 0, frames: 4, fps: 3.5 },
-    walk:   { row: 1, frames: 6, fps: 8.5 },
-    coffee: { row: 2, frames: 3, fps: 3.2 },
-    eat:    { row: 2, frames: 3, fps: 4.0 },
-    petted: { row: 0, frames: 4, fps: 6.0 },
-    read:   { row: 3, frames: 2, fps: 1.8 },
-    shoot:  { row: 4, frames: 5, fps: 7.5 },
-    salute: { row: 4, frames: 5, fps: 7.5 },
-    drag:   { row: 0, frames: 2, fps: 5.0 },
-    nap:    { row: 5, frames: 4, fps: 1.6 }
+    idle:   { row: 0, frames: 2, fps: 1.2 },                     // 只播前2帧微呼吸，站姿更沉稳
+    walk:   { row: 1, frames: 6, fps: 5.5 },                     // 悠闲巡逻步速
+    coffee: { row: 2, frames: 3, fps: 1.6 },                     // 慢悠悠品意式浓缩
+    eat:    { row: 2, frames: 3, fps: 2.0 },
+    petted: { row: 0, frames: 3, sequence: [2, 2, 1], fps: 1.5 },// 摸头降速，主要停在眯眼开心帧
+    read:   { row: 3, frames: 2, fps: 1.0 },                     // 淡定翻报
+    shoot:  { row: 4, frames: 5, fps: 4.5 },                     // 射击与收枪更有停顿感
+    salute: { row: 4, frames: 5, fps: 4.5 },
+    drag:   { row: 0, frames: 2, fps: 2.0 },
+    nap:    { row: 5, frames: 4, fps: 1.0 }                      // 呼吸起伏更轻缓
   },
 
   accessories: [],
