@@ -8,17 +8,25 @@
   const storage = window.PetApp.storage;
   await storage.init();
 
-  // 2. Initialize 8-bit Audio
+  // 2. Initialize lightweight license module & restore saved custom characters
+  if (window.PetApp.license) {
+    window.PetApp.license.init(storage);
+  }
+  if (window.PetApp.characters && window.PetApp.characters.loadSavedCustoms) {
+    window.PetApp.characters.loadSavedCustoms(storage);
+  }
+
+  // 3. Initialize 8-bit Audio
   const audio = window.PetApp.audio;
   audio.init(storage);
 
-  // 3. Create & start Pet Engine
+  // 4. Create & start Pet Engine
   const engineApi = window.PetApp.createEngine({ storage, audio });
 
-  // 4. Mount modular Tool Plugins into Toolbox Tabs
+  // 5. Mount modular Tool Plugins into Toolbox Tabs
   window.PetApp.tools.mountAll(engineApi);
 
-  // 5. Wire Toolbox Pill, Mute Button & Panel Dragging
+  // 6. Wire Toolbox Pill, Mute Button & Panel Dragging
   const pillBtn = document.getElementById('toolbox-pill');
   const panel = document.getElementById('toolbox-panel');
   const btnMute = document.getElementById('btn-mute');
@@ -52,13 +60,13 @@
   });
   window.addEventListener('mouseup', () => { panelDrag = null; });
 
-  // 6. Hook Electron Tray Commands
+  // 7. Hook Electron Tray Commands
   if (IS_ELECTRON) {
     window.desktopPet.onToggleToolbox(toggleToolbox);
     window.desktopPet.onResetPet(() => engineApi.resetPetPosition());
     window.desktopPet.onSetScale((s) => engineApi.setScale(s));
   }
 
-  // 7. Launch!
+  // 8. Launch!
   engineApi.start();
 })();

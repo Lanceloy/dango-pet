@@ -23,6 +23,20 @@ window.PetApp.tools.register({
         <button class="preset-btn" data-scale="1.5">150%</button>
       </div>
 
+      <div class="license-box" id="license-box">
+        <div class="license-head">
+          <span id="lic-badge">🆓 免费版</span>
+          <button class="icon-btn" id="btn-toggle-lic">🔑 激活 Pro</button>
+        </div>
+        <div class="license-form hidden" id="lic-form">
+          <div class="todo-input-row" style="margin:6px 0 4px;">
+            <input type="text" class="px-input" id="lic-input" placeholder="输入 Pro 激活码..." />
+            <button class="px-btn primary" style="flex:0 0 auto;" id="btn-lic-activate">激活</button>
+          </div>
+          <div class="imp-status" id="lic-msg"></div>
+        </div>
+      </div>
+
       <div class="shell-footer">
         <span id="shell-status">浏览器预览模式</span>
         <button class="icon-btn" id="btn-hot-reload" style="display:none;">↻ 检查更新</button>
@@ -38,6 +52,37 @@ window.PetApp.tools.register({
     const shellStatusEl = container.querySelector('#shell-status');
     const hotReloadBtn = container.querySelector('#btn-hot-reload');
 
+    const licBadge = container.querySelector('#lic-badge');
+    const btnToggleLic = container.querySelector('#btn-toggle-lic');
+    const licForm = container.querySelector('#lic-form');
+    const licInput = container.querySelector('#lic-input');
+    const btnLicActivate = container.querySelector('#btn-lic-activate');
+    const licMsg = container.querySelector('#lic-msg');
+
+    const deleteCustomCharacter = (charId) => {
+      const saved = api.storage.get('customCharacters', []);
+      const filtered = Array.isArray(saved) ? saved.filter((c) => c.id !== charId) : [];
+      api.storage.set('customCharacters', filtered);
+      window.PetApp.characters.unregister(charId);
+      if (api.getCharacter().id === charId) {
+        api.setCharacter('cowboy-panda');
+      }
+      renderWardrobe();
+    };
+
+    const renderLicense = () => {
+      if (!window.PetApp.license) return;
+      const st = window.PetApp.license.getState();
+      if (st.isPro) {
+        licBadge.textContent = `👑 Pro 已激活 (${st.keyMask})`;
+        btnToggleLic.textContent = '解绑';
+        licForm.classList.add('hidden');
+      } else {
+        licBadge.textContent = `🆓 免费版 (可导 ${st.freeCustomCharLimit} 个角色)`;
+        btnToggleLic.textContent = '🔑 激活 Pro';
+      }
+    };
+
     const renderWardrobe = () => {
       const chars = window.PetApp.characters.getAll();
       const activeChar = api.getCharacter();
@@ -47,7 +92,31 @@ window.PetApp.tools.register({
       chars.forEach((ch) => {
         const card = document.createElement('div');
         card.className = 'char-card' + (ch.id === activeChar.id ? ' selected' : '');
-        card.innerHTML = `<span>${ch.name}</span><span class="char-badge">${ch.badge || ch.type}</span>`;
+
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = ch.name;
+
+        const rightWrap = document.createElement('span');
+        rightWrap.style.cssText = 'display:flex;align-items:center;gap:5px;';
+
+        const badge = document.createElement('span');
+        badge.className = 'char-badge';
+        badge.textContent = ch.badge || ch.type;
+        rightWrap.appendChild(badge);
+
+        if (ch.isCustom) {
+          const delBtn = document.createElement('button');
+          delBtn.className = 'todo-del';
+          delBtn.title = '删除该自定义角色';
+          delBtn.textContent = '×';
+          delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteCustomCharacter(ch.id);
+          });
+          rightWrap.appendChild(delBtn);
+        }
+
+        card.append(nameSpan, rightWrap);
         card.addEventListener('click', () => {
           api.setCharacter(ch.id);
           renderWardrobe();
@@ -80,7 +149,39 @@ window.PetApp.tools.register({
       scaleBtns.forEach((b) => {
         b.classList.toggle('selected', Math.abs(Number(b.dataset.scale) - curScale) < 0.01);
       });
+
+      renderLicense();
     };
+
+    btnToggleLic.addEventListener('click', () => {
+      if (!window.PetApp.license) return;
+      if (window.PetApp.license.isPro()) {
+        window.PetApp.license.deactivate();
+        licMsg.textContent = '';
+        renderLicense();
+        return;
+      }
+      licForm.classList.toggle('hidden');
+      if (!licForm.classList.contains('hidden')) licInput.focus();
+    });
+
+    btnLicActivate.addEventListener('click', async () => {
+      if (!window.PetApp.license) return;
+      btnLicActivate.disabled = true;
+      btnLicActivate.textContent = '验证中...';
+      const res = await window.PetApp.license.activate(licInput.value);
+      btnLicActivate.disabled = false;
+      btnLicActivate.textContent = '激活';
+      licMsg.textContent = res.message;
+      licMsg.style.color = res.ok ? '#4d9a55' : '#d9383a';
+      if (res.ok) {
+        licInput.value = '';
+        api.audio.happy();
+        api.spawnParticles('star', 6);
+        api.say('👑 Pro 授权已解锁！无限自定义角色已就绪~', 3200);
+        renderLicense();
+      }
+    });
 
     scaleBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -100,6 +201,7 @@ window.PetApp.tools.register({
 
     this.onShow = renderWardrobe;
     api.onScaleChanged(renderWardrobe);
+    if (window.PetApp.license) window.PetApp.license.onChange(renderLicense);
     renderWardrobe();
   }
 });
