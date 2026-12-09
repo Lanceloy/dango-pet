@@ -23,6 +23,12 @@ window.PetApp.tools.register({
         <button class="preset-btn" data-scale="1.5">150%</button>
       </div>
 
+      <div class="section-label"><span>桌面体验偏好</span></div>
+      <div class="acc-grid" style="margin-bottom:8px;">
+        <button class="acc-toggle" id="btn-pref-shadow" title="开启或关闭脚底的柔和椭圆形阴影">🌫️ 脚底阴影</button>
+        <button class="acc-toggle" id="btn-pref-quiet" title="开启后宠物原地安静陪伴，不乱走、不主动弹窗">🤫 安静勿扰</button>
+      </div>
+
       <div class="license-box" id="license-box">
         <div class="license-head">
           <span id="lic-badge">🆓 免费版</span>
@@ -38,7 +44,7 @@ window.PetApp.tools.register({
       </div>
 
       <div class="shell-footer">
-        <span id="shell-status">浏览器预览模式</span>
+        <span id="shell-status" style="cursor:default;">浏览器预览模式</span>
         <button class="icon-btn" id="btn-hot-reload" style="display:none;">↻ 检查更新</button>
       </div>
     `;
@@ -49,6 +55,8 @@ window.PetApp.tools.register({
     const accGridEl = container.querySelector('#acc-grid');
     const scaleLabelEl = container.querySelector('#scale-label');
     const scaleBtns = container.querySelectorAll('#scale-row .preset-btn');
+    const btnPrefShadow = container.querySelector('#btn-pref-shadow');
+    const btnPrefQuiet = container.querySelector('#btn-pref-quiet');
     const shellStatusEl = container.querySelector('#shell-status');
     const hotReloadBtn = container.querySelector('#btn-hot-reload');
 
@@ -58,6 +66,9 @@ window.PetApp.tools.register({
     const licInput = container.querySelector('#lic-input');
     const btnLicActivate = container.querySelector('#btn-lic-activate');
     const licMsg = container.querySelector('#lic-msg');
+
+    let secretClicks = 0;
+    let secretTimer = null;
 
     const deleteCustomCharacter = (charId) => {
       const saved = api.storage.get('customCharacters', []);
@@ -74,17 +85,27 @@ window.PetApp.tools.register({
       if (!window.PetApp.license) return;
       const st = window.PetApp.license.getState();
       if (st.isPro) {
-        licBadge.textContent = `👑 Pro 已激活 (${st.keyMask})`;
+        licBadge.textContent = `👑 Pro (${st.keyMask})`;
         btnToggleLic.textContent = '解绑';
         licForm.classList.add('hidden');
       } else {
-        licBadge.textContent = `🆓 免费版 (可导 ${st.freeCustomCharLimit} 个角色)`;
+        licBadge.textContent = `🆓 免费版 (可导 ${st.freeCustomCharLimit} 个)`;
         btnToggleLic.textContent = '🔑 激活 Pro';
       }
     };
 
+    const renderPrefs = () => {
+      const shOn = api.getShadowEnabled();
+      const qOn = api.getQuietMode();
+      btnPrefShadow.classList.toggle('on', shOn);
+      btnPrefShadow.textContent = shOn ? '🌫️ 脚底阴影: 开' : '🌫️ 脚底阴影: 关';
+      btnPrefQuiet.classList.toggle('on', qOn);
+      btnPrefQuiet.textContent = qOn ? '🤫 安静勿扰: 开' : '🤫 安静勿扰: 关';
+    };
+
     const renderWardrobe = () => {
-      const chars = window.PetApp.characters.getAll();
+      const showHidden = Boolean(api.storage.get('showHiddenChars', false));
+      const chars = window.PetApp.characters.getAll(showHidden);
       const activeChar = api.getCharacter();
       charCountEl.textContent = `${chars.length} 位伙伴`;
 
@@ -93,15 +114,29 @@ window.PetApp.tools.register({
         const card = document.createElement('div');
         card.className = 'char-card' + (ch.id === activeChar.id ? ' selected' : '');
 
+        const leftWrap = document.createElement('div');
+        leftWrap.className = 'char-left';
+
+        const avatar = document.createElement('canvas');
+        avatar.width = 34;
+        avatar.height = 34;
+        avatar.className = 'char-avatar';
+        if (window.PetApp.spriteRenderer && window.PetApp.spriteRenderer.renderThumbnail) {
+          const accMap = api.storage.get('accessories', {});
+          window.PetApp.spriteRenderer.renderThumbnail(avatar, ch, accMap[ch.id] || {});
+        }
+
         const nameSpan = document.createElement('span');
+        nameSpan.className = 'char-name';
         nameSpan.textContent = ch.name;
+        leftWrap.append(avatar, nameSpan);
 
         const rightWrap = document.createElement('span');
-        rightWrap.style.cssText = 'display:flex;align-items:center;gap:5px;';
+        rightWrap.className = 'char-right';
 
         const badge = document.createElement('span');
         badge.className = 'char-badge';
-        badge.textContent = ch.badge || ch.type;
+        badge.textContent = ch.hidden ? '个人隐藏' : (ch.badge || ch.type);
         rightWrap.appendChild(badge);
 
         if (ch.isCustom) {
@@ -116,7 +151,7 @@ window.PetApp.tools.register({
           rightWrap.appendChild(delBtn);
         }
 
-        card.append(nameSpan, rightWrap);
+        card.append(leftWrap, rightWrap);
         card.addEventListener('click', () => {
           api.setCharacter(ch.id);
           renderWardrobe();
@@ -150,8 +185,33 @@ window.PetApp.tools.register({
         b.classList.toggle('selected', Math.abs(Number(b.dataset.scale) - curScale) < 0.01);
       });
 
+      renderPrefs();
       renderLicense();
     };
+
+    btnPrefShadow.addEventListener('click', () => {
+      api.setShadowEnabled(!api.getShadowEnabled());
+      renderPrefs();
+    });
+
+    btnPrefQuiet.addEventListener('click', () => {
+      api.setQuietMode(!api.getQuietMode());
+      renderPrefs();
+    });
+
+    // Secret 5-click toggle on version label for hidden personal characters (fallback option)
+    shellStatusEl.addEventListener('click', () => {
+      secretClicks++;
+      clearTimeout(secretTimer);
+      secretTimer = setTimeout(() => { secretClicks = 0; }, 1600);
+      if (secretClicks >= 5) {
+        secretClicks = 0;
+        const nextVal = !Boolean(api.storage.get('showHiddenChars', false));
+        api.storage.set('showHiddenChars', nextVal);
+        api.say(nextVal ? '🔓 已显示隐藏的个人角色' : '🔒 已重新隐藏个人角色', 2200, true);
+        renderWardrobe();
+      }
+    });
 
     btnToggleLic.addEventListener('click', () => {
       if (!window.PetApp.license) return;
@@ -178,7 +238,7 @@ window.PetApp.tools.register({
         licInput.value = '';
         api.audio.happy();
         api.spawnParticles('star', 6);
-        api.say('👑 Pro 授权已解锁！无限自定义角色已就绪~', 3200);
+        api.say('👑 Pro 授权已解锁！无限自定义角色已就绪~', 3200, true);
         renderLicense();
       }
     });
@@ -201,6 +261,7 @@ window.PetApp.tools.register({
 
     this.onShow = renderWardrobe;
     api.onScaleChanged(renderWardrobe);
+    api.onPrefChanged(renderPrefs);
     if (window.PetApp.license) window.PetApp.license.onChange(renderLicense);
     renderWardrobe();
   }

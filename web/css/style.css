@@ -135,7 +135,8 @@ html.electron-mode body {
   position: fixed;
   top: 62px;
   right: 16px;
-  width: 344px;
+  width: 332px;
+  max-width: calc(100vw - 24px);
   z-index: 40;
   background: var(--px-bg);
   color: var(--px-text);
@@ -587,4 +588,87 @@ html.electron-mode #browser-taskbar { display: none !important; }
 .imp-map-item span {
   flex: 0 0 28px;
   color: var(--px-text);
+}
+
+/* === UX Polish: Avatars, Help Overlay, Responsive & Scrollbar === */
+.tab-body::-webkit-scrollbar,
+.todo-list::-webkit-scrollbar {
+  width: 6px;
+}
+.tab-body::-webkit-scrollbar-track,
+.todo-list::-webkit-scrollbar-track {
+  background: var(--px-bg-2);
+}
+.tab-body::-webkit-scrollbar-thumb,
+.todo-list::-webkit-scrollbar-thumb {
+  background: #b89882;
+  border: 1px solid var(--px-border);
+}
+
+.char-card {
+  gap: 8px;
+  padding: 5px 8px;
+  transition: background 0.1s ease;
+}
+.char-card:hover {
+  background: #fff3e2;
+}
+.char-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.char-avatar {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  background: var(--px-bg-2);
+  border: 2px solid var(--px-border);
+  image-rendering: pixelated;
+}
+.char-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.char-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.license-head {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.shell-footer {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.help-overlay {
+  padding: 12px;
+  background: #fffdf8;
+  border-bottom: 3px solid var(--px-border);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.help-overlay.hidden {
+  display: none;
+}
+.help-title {
+  font-weight: 800;
+  font-size: 13px;
+  margin-bottom: 6px;
+  color: var(--px-accent-2);
+}
+.help-list {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--px-text);
+}
+.help-list li {
+  margin-bottom: 4px;
 }

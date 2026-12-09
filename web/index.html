@@ -10,32 +10,44 @@
   <canvas id="stage"></canvas>
   <div id="speech-bubble"></div>
 
-  <!-- Minimal Top-Right Collapsible Pixel Pill -->
   <button id="toolbox-pill" title="打开桌宠工具箱与换装">
     <span class="pill-dot" id="pill-dot"></span>
     <span id="pill-label">工具箱</span>
   </button>
 
-  <!-- Collapsible Modular Toolbox Panel -->
   <div id="toolbox-panel" class="hidden">
-    <div class="panel-header" id="panel-drag-handle">
+    <div class="panel-header" id="panel-drag-handle" title="可拖动位置，双击复位到右上角">
       <span id="panel-title">🤠 团子随身工具箱</span>
       <div class="header-actions">
+        <button class="icon-btn" id="btn-help" title="查看玩法指南">?</button>
         <button class="icon-btn" id="btn-mute" title="开关音效">🔊</button>
         <button class="icon-btn" id="btn-close-panel" title="收起">×</button>
       </div>
     </div>
+
+    <!-- Friendly Quick-Start Guide Overlay -->
+    <div id="help-overlay" class="help-overlay hidden">
+      <div class="help-title">📖 快捷玩法指南</div>
+      <ul class="help-list">
+        <li><strong>单击宠物</strong>：打招呼与随机互动台词</li>
+        <li><strong>头顶来回搓</strong>：摸头互动，冒出像素小爱心</li>
+        <li><strong>左键拖拽抛起</strong>：体验重力与 Q 弹落地</li>
+        <li><strong>右键宠物</strong>：投喂零食、触发专属动作或开启安静勿扰</li>
+        <li><strong>「➕ 导入」</strong>：零代码拖入自己的图片或精灵图上桌</li>
+        <li><strong>系统托盘右键</strong>：切换置顶、缩放、开机自启与检查热更新</li>
+      </ul>
+      <button class="px-btn primary" id="btn-close-help" style="width:100%;margin-top:8px;">我知道啦</button>
+    </div>
+
     <div class="tabs" id="toolbox-tabs"></div>
     <div id="toolbox-bodies"></div>
   </div>
 
-  <!-- Dynamic Right-Click Pixel Context Menu -->
   <div id="context-menu" class="hidden"></div>
 
-  <!-- Browser Preview Bar (automatically hidden inside Electron) -->
   <div id="browser-taskbar">
     <span>🤠 浏览器预览模式（在 Electron 中自动全透明并贴合系统任务栏）</span>
-    <span>右键互动 · 拖拽抛起 · 右上角切换角色与配件</span>
+    <span>右键互动 · 拖拽抛起 · 右上角换装与自定义导入</span>
   </div>
 
   <!-- Core Engine -->
@@ -44,13 +56,12 @@
   <script src="engine/audio.js"></script>
   <script src="engine/sprite-renderer.js"></script>
 
-  <!-- Characters (Add new characters here!) -->
+  <!-- Official Original Characters Only (Zero Copyright Risk) -->
   <script src="characters/registry.js"></script>
   <script src="characters/cowboy-panda.js"></script>
   <script src="characters/pixel-cat/character.js"></script>
-  <script src="characters/reborn/character.js"></script>
 
-  <!-- Tool Plugins (Add new tools here!) -->
+  <!-- Tool Plugins -->
   <script src="tools/registry.js"></script>
   <script src="tools/pomodoro.js"></script>
   <script src="tools/water.js"></script>

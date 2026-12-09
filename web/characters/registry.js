@@ -25,7 +25,6 @@ window.PetApp = window.PetApp || {};
     const defaults = getDefaultRowMap(rows);
     const rm = Object.assign({}, defaults, raw.rowMap || {});
 
-    const anims = raw.animations || {};
     const defaultAnims = {
       idle:   { row: clampRow(rm.idle),  frames: Math.min(cols, raw.idleFrames || cols), fps: Math.max(1, fps * 0.6) },
       walk:   { row: clampRow(rm.walk),  frames: cols, fps: fps },
@@ -36,45 +35,56 @@ window.PetApp = window.PetApp || {};
       nap:    { row: clampRow(rm.nap),   frames: cols, fps: Math.max(0.8, fps * 0.35) }
     };
 
+    const mergedAnims = Object.assign(defaultAnims, raw.animations || {});
+
     const chatLines = Array.isArray(raw.chatLines) && raw.chatLines.length > 0
       ? raw.chatLines
-      : [`你好呀！我是 ${raw.name || '自定义伙伴'}~`, '今天也要开心度过哦！'];
+      : (raw.lines && Array.isArray(raw.lines.chat) && raw.lines.chat.length > 0
+          ? raw.lines.chat
+          : [`你好呀！我是 ${raw.name || '自定义伙伴'}~`, '今天也要开心度过哦！']);
+
+    const defaultLines = {
+      greeting: raw.greeting || `你好呀！我是 ${raw.name || '自定义伙伴'} ✨`,
+      chat: chatLines,
+      focus: ['进入专注状态，我安静陪着你~', '加油！保持节奏！'],
+      petted: raw.pettedLine || '蹭蹭~ 摸头好舒服！',
+      eat: '啊呜~ 真好吃！',
+      nap: '有点困啦，小睡一会儿… Zzz',
+      wake: '醒来啦！继续陪你~'
+    };
+
+    const customActions = Array.isArray(raw.customActions) && raw.customActions.length > 0
+      ? raw.customActions
+      : [
+          {
+            id: 'salute',
+            label: '✨ 开心打招呼',
+            duration: 1.4,
+            particle: 'heart',
+            sfx: 'happy',
+            line: (raw.lines && raw.lines.greeting) || raw.greeting || chatLines[0]
+          }
+        ];
 
     return {
       id: raw.id,
       name: raw.name || '自定义伙伴',
-      shortTitle: `✨ ${raw.name || '自定义伙伴'} 的工具箱`,
-      badge: '自定义',
+      shortTitle: raw.shortTitle || `✨ ${raw.name || '自定义伙伴'} 的工具箱`,
+      badge: raw.badge || '自定义',
       isCustom: true,
+      hidden: Boolean(raw.hidden),
       type: 'spritesheet',
       sheetUrl: raw.sheetDataUrl,
       frameWidth: frameW,
       frameHeight: frameH,
       baseScale: baseScale,
-      groundOffset: 4,
+      groundOffset: raw.groundOffset !== undefined ? Number(raw.groundOffset) : 4,
       facing: raw.facing === 'left' ? 'left' : 'right',
-      isStaticSingle: (rows === 1 && cols === 1),
-      animations: Object.assign(defaultAnims, anims),
+      isStaticSingle: (rows === 1 && cols === 1 && !raw.animations),
+      animations: mergedAnims,
       accessories: [],
-      customActions: [
-        {
-          id: 'salute',
-          label: '✨ 开心打招呼',
-          duration: 1.4,
-          particle: 'heart',
-          sfx: 'happy',
-          line: raw.greeting || chatLines[0]
-        }
-      ],
-      lines: {
-        greeting: raw.greeting || `你好呀！我是 ${raw.name || '自定义伙伴'} ✨`,
-        chat: chatLines,
-        focus: ['进入专注状态，我安静陪着你~', '加油！保持节奏！'],
-        petted: raw.pettedLine || '蹭蹭~ 摸头好舒服！',
-        eat: '啊呜~ 真好吃！',
-        nap: '有点困啦，小睡一会儿… Zzz',
-        wake: '醒来啦！继续陪你~'
-      },
+      customActions: customActions,
+      lines: Object.assign(defaultLines, raw.lines || {}),
       _rawCustom: raw
     };
   }
@@ -117,12 +127,15 @@ window.PetApp = window.PetApp || {};
       });
     },
 
-    get(id) {
-      return byId.get(id) || list[0] || null;
+    get(id, includeHidden = true) {
+      const found = byId.get(id);
+      if (found && (includeHidden || !found.hidden)) return found;
+      const firstVisible = list.find((c) => !c.hidden);
+      return firstVisible || list[0] || null;
     },
 
-    getAll() {
-      return list.slice();
+    getAll(includeHidden = false) {
+      return includeHidden ? list.slice() : list.filter((c) => !c.hidden);
     },
 
     getCustomCount() {

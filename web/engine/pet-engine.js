@@ -17,9 +17,19 @@ window.PetApp = window.PetApp || {};
     let bubbleTimeout = null;
     let focusMode = false;
     let userScale = Number(storage.get('scale', 1.0)) || 1.0;
-    let activeChar = window.PetApp.characters.get(storage.get('characterId', 'cowboy-panda'));
+    let showShadow = storage.get('showShadow', true) !== false;
+    let quietMode = Boolean(storage.get('quietMode', false));
+    const showHiddenChars = Boolean(storage.get('showHiddenChars', false));
+    let activeChar = window.PetApp.characters.get(storage.get('characterId', 'cowboy-panda'), showHiddenChars);
     let accessoriesMap = storage.get('accessories', {});
     const scaleListeners = [];
+    const prefListeners = [];
+
+    function emitPrefChange() {
+      prefListeners.forEach((fn) => {
+        try { fn(); } catch (_) {}
+      });
+    }
 
     function getGroundY() {
       return IS_ELECTRON ? H : H - 36;
@@ -61,6 +71,7 @@ window.PetApp = window.PetApp || {};
       lastMouseY: 0,
       petRubScore: 0,
       petRubLastX: 0,
+      petCooldownUntil: 0,
       targetFood: null,
       eatTimer: 0
     };
@@ -78,7 +89,8 @@ window.PetApp = window.PetApp || {};
       if (pet.x > W - 70) pet.x = Math.max(70, W - 70);
     }
 
-    function say(text, duration = 3200) {
+    function say(text, duration = 3200, forceShow = false) {
+      if (quietMode && !forceShow) return;
       bubbleEl.textContent = text;
       bubbleEl.classList.add('visible');
       clearTimeout(bubbleTimeout);
@@ -115,7 +127,7 @@ window.PetApp = window.PetApp || {};
       const fx = Math.min(Math.max(x, 60), W - 60);
       const fy = Math.min(Math.max(y, 60), getGroundY() - 24);
       foods.push({ kind, x: fx, y: fy, vy: 0, eaten: false });
-      audio.pop();
+      if (!quietMode) audio.pop();
       if (pet.state === 'nap') {
         pet.state = 'idle';
         pet.idleTime = 0;
@@ -128,11 +140,34 @@ window.PetApp = window.PetApp || {};
       pet.stateTimer = duration;
       pet.idleTime = 0;
       if (particle) spawnParticles(particle, 4);
-      if (sfx && typeof audio[sfx] === 'function') audio[sfx]();
+      if (!quietMode && sfx && typeof audio[sfx] === 'function') audio[sfx]();
       if (line) say(line, 2800);
     }
 
-    // Pixel Props Drawing
+    // Soft natural elliptical radial-gradient ground shadow (no harsh rectangle!)
+    function drawSoftGroundShadow(cx, groundY, sz, heightAbove) {
+      if (!showShadow) return;
+      const scale = Math.max(0.28, 1 - heightAbove / 420);
+      const rx = Math.max(18, sz * 0.25 * scale);
+      const ry = Math.max(3.5, rx * 0.2);
+      const alphaCenter = 0.22 * scale;
+      const alphaMid = 0.09 * scale;
+      const sy = groundY - ry * 0.7;
+
+      ctx.save();
+      ctx.translate(cx, sy);
+      ctx.scale(1, ry / rx);
+      const grad = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+      grad.addColorStop(0, `rgba(20, 15, 12, ${alphaCenter.toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(20, 15, 12, ${alphaMid.toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(20, 15, 12, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     function drawPixelApple(cx, cy) {
       const s = 3;
       const ox = Math.round(cx - 5 * s);
@@ -197,7 +232,6 @@ window.PetApp = window.PetApp || {};
       ctx.restore();
     }
 
-    // Physics & State Loop
     let lastTime = performance.now();
     let zzzTimer = 0;
 
@@ -254,7 +288,7 @@ window.PetApp = window.PetApp || {};
             pet.squashX = 1.24;
             pet.squashY = 0.78;
             spawnParticles('dust', 6, pet.x, groundY - 4);
-            audio.land();
+            if (!quietMode) audio.land();
           }
           pet.vy = 0;
           pet.vx *= 0.4;
@@ -283,7 +317,7 @@ window.PetApp = window.PetApp || {};
                 spawnParticles('crumb', 2, pet.targetFood.x, groundY - 18);
               }
               if (pet.eatTimer >= 1.15) {
-                audio.eat();
+                if (!quietMode) audio.eat();
                 spawnParticles('heart', 4);
                 const idx = foods.indexOf(pet.targetFood);
                 if (idx >= 0) foods.splice(idx, 1);
@@ -296,14 +330,19 @@ window.PetApp = window.PetApp || {};
             }
           }
         } else if (pet.state === 'walk') {
-          pet.x += pet.dir * 66 * dt;
-          pet.stateTimer -= dt;
-          const margin = Math.max(58, sz * 0.45);
-          if (pet.x < margin) { pet.x = margin; pet.dir = 1; }
-          if (pet.x > W - margin) { pet.x = W - margin; pet.dir = -1; }
-          if (pet.stateTimer <= 0) {
+          if (quietMode) {
             pet.state = 'idle';
-            pet.stateTimer = 3 + Math.random() * 4;
+            pet.stateTimer = 4;
+          } else {
+            pet.x += pet.dir * 66 * dt;
+            pet.stateTimer -= dt;
+            const margin = Math.max(58, sz * 0.45);
+            if (pet.x < margin) { pet.x = margin; pet.dir = 1; }
+            if (pet.x > W - margin) { pet.x = W - margin; pet.dir = -1; }
+            if (pet.stateTimer <= 0) {
+              pet.state = 'idle';
+              pet.stateTimer = 3 + Math.random() * 4;
+            }
           }
         } else if (pet.state === 'nap') {
           zzzTimer += dt;
@@ -312,7 +351,6 @@ window.PetApp = window.PetApp || {};
             spawnParticles('zzz', 1, pet.x + pet.dir * 16, pet.y - sz * 0.72);
           }
         } else if (pet.state !== 'idle') {
-          // Any timed interactive/custom action (salute, petted, dance, meow...)
           pet.stateTimer -= dt;
           if (pet.stateTimer <= 0) {
             pet.state = 'idle';
@@ -321,11 +359,11 @@ window.PetApp = window.PetApp || {};
         } else {
           pet.idleTime += dt;
           pet.stateTimer -= dt;
-          if (pet.idleTime > 26 && !focusMode) {
+          if (pet.idleTime > 26 && !focusMode && !quietMode) {
             pet.state = 'nap';
             say(activeChar.lines.nap || '打个盹… Zzz', 2400);
           } else if (pet.stateTimer <= 0) {
-            if (!focusMode && Math.random() < 0.65) {
+            if (!focusMode && !quietMode && Math.random() < 0.65) {
               pet.state = 'walk';
               pet.dir = Math.random() < 0.5 ? -1 : 1;
               pet.stateTimer = 2.2 + Math.random() * 3.5;
@@ -355,14 +393,10 @@ window.PetApp = window.PetApp || {};
 
       const groundY = getGroundY();
       const sz = getSpriteSize();
-
-      // Ground shadow
       const heightAbove = Math.max(0, groundY - pet.y);
-      const shadowScale = Math.max(0.35, 1 - heightAbove / 380);
-      ctx.fillStyle = 'rgba(43, 24, 16, 0.22)';
-      const sw = Math.round(sz * 0.48 * shadowScale);
-      const sh = Math.round(10 * shadowScale);
-      ctx.fillRect(Math.round(pet.x - sw / 2), Math.round(groundY - sh / 2 - 2), sw, sh);
+
+      // Soft natural oval shadow
+      drawSoftGroundShadow(pet.x, groundY, sz, heightAbove);
 
       for (const f of foods) {
         if (f.kind === 'apple') drawPixelApple(f.x, f.y);
@@ -406,7 +440,6 @@ window.PetApp = window.PetApp || {};
       requestAnimationFrame(loop);
     }
 
-    // Hit Tests (scaled dynamically!)
     function hitTestPet(mx, my) {
       const sz = getSpriteSize();
       const halfW = sz * 0.4;
@@ -419,7 +452,6 @@ window.PetApp = window.PetApp || {};
       return mx >= pet.x - halfW && mx <= pet.x + halfW && my >= pet.y - sz + 10 && my <= pet.y - sz * 0.46;
     }
 
-    // Dynamic Right-Click Context Menu (includes current character's custom actions!)
     function buildContextMenu() {
       const customHtml = (activeChar.customActions || [])
         .map((a) => `<div class="ctx-item" data-custom="${a.id}"><span>${a.label}</span></div>`)
@@ -430,7 +462,8 @@ window.PetApp = window.PetApp || {};
         <div class="ctx-item" data-action="feed-bamboo"><span>🎋 投喂小竹笋</span></div>
         <div class="ctx-sep"></div>
         ${customHtml}
-        <div class="ctx-item" data-action="nap"><span>💤 打个小盹 / 叫醒</span></div>
+        <div class="ctx-item" data-action="nap"><span>💤 ${pet.state === 'nap' ? '叫醒伙伴' : '打个小盹'}</span></div>
+        <div class="ctx-item" data-action="quiet"><span>🤫 安静勿扰：${quietMode ? '开' : '关'}</span></div>
         <div class="ctx-item" data-action="toolbox"><span>🧰 工具箱 / 换装</span></div>
         <div class="ctx-sep"></div>
         <div class="ctx-item" data-action="reset"><span>↺ 回到任务栏中央</span></div>
@@ -452,6 +485,7 @@ window.PetApp = window.PetApp || {};
       pet.vx = 0;
       pet.vy = 0;
       pet.idleTime = 0;
+      stage.style.cursor = 'grabbing';
     });
 
     window.addEventListener('mousemove', (e) => {
@@ -471,31 +505,40 @@ window.PetApp = window.PetApp || {};
         return;
       }
 
+      // Friendly cursor feedback when hovering pet
+      stage.style.cursor = hitTestPet(e.clientX, e.clientY) ? 'grab' : 'default';
+
+      // Head petting with 3s cooldown & 220px rub threshold
       if (pet.state !== 'drag' && isOverHead(e.clientX, e.clientY)) {
+        const now = performance.now();
+        if (now < (pet.petCooldownUntil || 0)) return;
+
         const move = Math.abs(e.clientX - pet.petRubLastX);
         pet.petRubLastX = e.clientX;
         if (move > 2 && move < 50) {
           pet.petRubScore += move;
-          if (pet.petRubScore > 95) {
+          if (pet.petRubScore > 220) {
             pet.petRubScore = 0;
+            pet.petCooldownUntil = now + 3000;
             pet.idleTime = 0;
             if (pet.state !== 'eat') {
               pet.state = 'petted';
-              pet.stateTimer = 1.6;
+              pet.stateTimer = 2.0;
             }
-            spawnParticles('heart', 4);
-            audio.happy();
-            say(activeChar.lines.petted || '呼噜呼噜~', 2200);
+            spawnParticles('heart', 3);
+            if (!quietMode) audio.happy();
+            say(activeChar.lines.petted || '呼噜呼噜~', 2400);
           }
         }
       } else {
-        pet.petRubScore = Math.max(0, pet.petRubScore - 3);
+        pet.petRubScore = Math.max(0, pet.petRubScore - 4);
       }
     });
 
     window.addEventListener('mouseup', () => {
       if (!pet.isDragging) return;
       pet.isDragging = false;
+      stage.style.cursor = 'grab';
 
       if (!pet.dragMoved) {
         pet.idleTime = 0;
@@ -504,10 +547,10 @@ window.PetApp = window.PetApp || {};
         pet.squashX = 0.92;
         pet.squashY = 1.1;
         spawnParticles('star', 3);
-        audio.pop();
+        if (!quietMode) audio.pop();
         const pool = focusMode ? (activeChar.lines.focus || []) : (activeChar.lines.chat || []);
         if (pool.length > 0) {
-          say(pool[Math.floor(Math.random() * pool.length)], 3000);
+          say(pool[Math.floor(Math.random() * pool.length)], 3000, true);
         }
       } else {
         pet.vx = Math.max(-750, Math.min(750, pet.vx));
@@ -515,14 +558,17 @@ window.PetApp = window.PetApp || {};
       }
     });
 
-    window.addEventListener('blur', () => { pet.isDragging = false; });
+    window.addEventListener('blur', () => {
+      pet.isDragging = false;
+      stage.style.cursor = 'default';
+    });
 
     stage.addEventListener('contextmenu', (e) => {
       if (!hitTestPet(e.clientX, e.clientY)) return;
       e.preventDefault();
       buildContextMenu();
-      const mx = Math.min(e.clientX, W - 175);
-      const my = Math.min(e.clientY, H - 280);
+      const mx = Math.min(e.clientX, W - 180);
+      const my = Math.min(e.clientY, H - 310);
       ctxMenu.style.left = `${mx}px`;
       ctxMenu.style.top = `${my}px`;
       ctxMenu.classList.remove('hidden');
@@ -553,14 +599,17 @@ window.PetApp = window.PetApp || {};
         if (pet.state === 'nap') {
           pet.state = 'idle';
           pet.idleTime = 0;
-          audio.pop();
-          say(activeChar.lines.wake || '伸个懒腰醒啦~', 2200);
+          if (!quietMode) audio.pop();
+          say(activeChar.lines.wake || '伸个懒腰醒啦~', 2200, true);
         } else {
           pet.state = 'nap';
-          say(activeChar.lines.nap || '晚安一小会儿… Zzz', 2200);
+          say(activeChar.lines.nap || '晚安一小会儿… Zzz', 2200, true);
         }
+      } else if (action === 'quiet') {
+        api.setQuietMode(!quietMode);
       } else if (action === 'toolbox') {
-        panel.classList.toggle('hidden');
+        if (typeof window.PetApp.toggleToolbox === 'function') window.PetApp.toggleToolbox();
+        else panel.classList.toggle('hidden');
       } else if (action === 'reset') {
         resetPetPosition();
       } else if (action === 'quit' && window.desktopPet) {
@@ -576,7 +625,7 @@ window.PetApp = window.PetApp || {};
       pet.state = 'salute';
       pet.stateTimer = 1.0;
       pet.idleTime = 0;
-      say('咻——瞬间回到中央！', 2000);
+      say('咻——瞬间回到中央！', 2000, true);
     }
 
     // Electron Smart Mouse Passthrough
@@ -619,7 +668,6 @@ window.PetApp = window.PetApp || {};
       }, { passive: true });
     }
 
-    // Public Engine API (shared with Tool Plugins)
     const api = {
       storage,
       audio,
@@ -643,9 +691,29 @@ window.PetApp = window.PetApp || {};
           window.desktopPet.notify(title, body);
         }
       },
+      getShadowEnabled() { return showShadow; },
+      setShadowEnabled(flag) {
+        showShadow = Boolean(flag);
+        storage.set('showShadow', showShadow);
+        emitPrefChange();
+      },
+      getQuietMode() { return quietMode; },
+      setQuietMode(flag) {
+        quietMode = Boolean(flag);
+        storage.set('quietMode', quietMode);
+        if (quietMode) {
+          if (pet.state === 'walk') pet.state = 'idle';
+          say('🤫 已开启安静陪伴模式，我会乖乖待着不打扰你~', 2600, true);
+        } else {
+          say('✨ 安静模式已关闭，继续巡逻啦！', 2200, true);
+        }
+        emitPrefChange();
+      },
+      onPrefChanged(fn) { prefListeners.push(fn); },
       getCharacter() { return activeChar; },
       setCharacter(charId) {
-        const next = window.PetApp.characters.get(charId);
+        const allowHidden = Boolean(storage.get('showHiddenChars', false));
+        const next = window.PetApp.characters.get(charId, allowHidden);
         if (!next) return;
         activeChar = next;
         storage.set('characterId', activeChar.id);
@@ -655,8 +723,8 @@ window.PetApp = window.PetApp || {};
         pet.squashX = 0.88;
         pet.squashY = 1.14;
         spawnParticles('star', 5);
-        audio.happy();
-        say(activeChar.lines.greeting || `你好，我是 ${activeChar.name}！`, 2800);
+        if (!quietMode) audio.happy();
+        say(activeChar.lines.greeting || `你好，我是 ${activeChar.name}！`, 2800, true);
       },
       getAccessories() { return getCharAccessories(); },
       toggleAccessory(accId) {
@@ -664,7 +732,7 @@ window.PetApp = window.PetApp || {};
         cur[accId] = !cur[accId];
         accessoriesMap[activeChar.id] = cur;
         storage.set('accessories', accessoriesMap);
-        audio.pop();
+        if (!quietMode) audio.pop();
         spawnParticles('star', 3);
       },
       getScale() { return userScale; },
@@ -673,7 +741,7 @@ window.PetApp = window.PetApp || {};
         storage.set('scale', userScale);
         pet.squashX = 1.12;
         pet.squashY = 0.9;
-        audio.pop();
+        if (!quietMode) audio.pop();
         scaleListeners.forEach((fn) => fn(userScale));
       },
       onScaleChanged(fn) { scaleListeners.push(fn); },
@@ -683,7 +751,13 @@ window.PetApp = window.PetApp || {};
         resizeCanvas();
         requestAnimationFrame(loop);
         setTimeout(() => {
-          say(activeChar.lines.greeting || '你好搭档！', 3200);
+          const seen = Boolean(storage.get('hasSeenOnboarding', false));
+          if (!seen) {
+            storage.set('hasSeenOnboarding', true);
+            say('👋 初次见面！点我聊天、拖我起飞、右键投喂，右上角可换装或导入图片~', 5200, true);
+          } else {
+            say(activeChar.lines.greeting || '你好搭档！', 3000);
+          }
         }, 450);
       }
     };

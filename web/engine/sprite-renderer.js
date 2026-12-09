@@ -5,13 +5,17 @@ window.PetApp = window.PetApp || {};
   const offCanvas = document.createElement('canvas');
   const offCtx = offCanvas.getContext('2d');
 
-  function getSheetImage(url) {
+  function getSheetImage(url, onLoadCb) {
     if (!imageCache.has(url)) {
       const img = new Image();
       img.src = url;
       imageCache.set(url, img);
     }
-    return imageCache.get(url);
+    const img = imageCache.get(url);
+    if (onLoadCb && !img.complete) {
+      img.addEventListener('load', onLoadCb, { once: true });
+    }
+    return img;
   }
 
   window.PetApp.spriteRenderer = {
@@ -29,13 +33,54 @@ window.PetApp = window.PetApp || {};
       return Math.round(grid * baseScale * (userScale || 1));
     },
 
+    renderThumbnail(targetCanvas, charDef, accessories) {
+      if (!targetCanvas || !charDef) return;
+      const ctx = targetCanvas.getContext('2d');
+      const W = targetCanvas.width;
+      const H = targetCanvas.height;
+      ctx.clearRect(0, 0, W, H);
+      ctx.imageSmoothingEnabled = false;
+
+      if (charDef.type === 'spritesheet') {
+        const img = getSheetImage(charDef.sheetUrl, () => {
+          this.renderThumbnail(targetCanvas, charDef, accessories);
+        });
+        if (!img.complete || img.naturalWidth <= 0) return;
+        const fw = charDef.frameWidth || 32;
+        const fh = charDef.frameHeight || 32;
+        const idleRow = (charDef.animations && charDef.animations.idle && charDef.animations.idle.row) || 0;
+        const scale = Math.min((W - 4) / fw, (H - 4) / fh);
+        const dw = Math.max(1, Math.round(fw * scale));
+        const dh = Math.max(1, Math.round(fh * scale));
+        const dx = Math.round((W - dw) / 2);
+        const dy = Math.round(H - dh - 1);
+        ctx.drawImage(img, 0, idleRow * fh, fw, fh, dx, dy, dw, dh);
+      } else if (typeof charDef.draw === 'function') {
+        const grid = charDef.gridSize || 40;
+        const tmp = document.createElement('canvas');
+        tmp.width = grid;
+        tmp.height = grid;
+        const tctx = tmp.getContext('2d');
+        charDef.draw(tctx, {
+          animTime: 0,
+          state: 'idle',
+          isBlinking: false,
+          hatLagY: 0,
+          targetFood: null
+        }, { accessories: accessories || {}, isFocus: false });
+        const scale = Math.min((W - 2) / grid, (H - 2) / grid);
+        const dw = Math.round(grid * scale);
+        const dh = Math.round(grid * scale);
+        ctx.drawImage(tmp, Math.round((W - dw) / 2), Math.round((H - dh) / 2), dw, dh);
+      }
+    },
+
     drawCharacter(ctx, charDef, pet, options) {
       const userScale = options.userScale || 1;
       const displaySize = this.getDisplaySize(charDef, userScale);
 
       ctx.save();
 
-      // Add lively procedural micro-motion for 1x1 static custom images
       let extraHopY = 0;
       let extraScaleY = 1;
       let extraRot = 0;
