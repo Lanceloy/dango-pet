@@ -7,13 +7,13 @@ window.PetApp = window.PetApp || {};
   const CONFIG = {
     // 部署 license-worker 后，把 Worker 地址填在这里（留空则仅支持演示测试码）
     // 例如: 'https://dango-license.你的账号.workers.dev'
-    apiBaseUrl: '',
+    apiBaseUrl: 'https://dango-pet-license.hongtaoyu94.workers.dev',
 
     // 免费版允许导入的自定义角色数量（设为 1 让免费用户先体验，第 2 个起提示升级 Pro）
     freeCustomCharLimit: 1,
 
     // 是否启用本地测试激活码（正式商业发布前改成 false）
-    enableDemoKey: true,
+    enableDemoKey: false,
     demoKey: 'DANGO-PRO-DEMO'
   };
 
