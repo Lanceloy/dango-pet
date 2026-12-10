@@ -9,7 +9,7 @@ window.PetApp.tools.register({
     container.innerHTML = `
       <div class="imp-dropzone" id="imp-dropzone">
         <div id="imp-drop-text">📁 点击选择或拖入 PNG 图片 / 精灵图</div>
-        <div class="imp-sub">支持单张贴纸（1×1）或行列网格精灵图</div>
+        <div class="imp-sub">支持单张贴纸（1×1 自动柔体动效）或行列网格精灵图</div>
         <input type="file" id="imp-file" accept="image/png,image/webp,image/jpeg" style="display:none;" />
       </div>
 
@@ -45,6 +45,16 @@ window.PetApp.tools.register({
             <label class="imp-lbl">大小(px)</label>
             <input type="number" id="imp-size" class="px-input" min="64" max="260" step="8" value="152" />
           </div>
+        </div>
+
+        <div class="imp-field" id="imp-preset-section">
+          <label class="imp-lbl">单图动效性格预设（左侧实时预览效果）</label>
+          <select id="imp-motion-preset" class="px-select" style="width:100%;">
+            <option value="jelly">🍮 Q弹果冻（软体摇摆 + 弹跳）</option>
+            <option value="float">👻 幽灵悬浮（离地漂浮 + 滑行残影）</option>
+            <option value="trot">🐾 元气小跑（高频小碎步 + 刹车惯性）</option>
+            <option value="chill">🌿 佛系摇摆（不倒翁慢晃，不跳跃）</option>
+          </select>
         </div>
 
         <div class="imp-field">
@@ -102,6 +112,8 @@ window.PetApp.tools.register({
     const rowsEl = container.querySelector('#imp-rows');
     const fpsEl = container.querySelector('#imp-fps');
     const sizeEl = container.querySelector('#imp-size');
+    const presetSectionEl = container.querySelector('#imp-preset-section');
+    const motionPresetEl = container.querySelector('#imp-motion-preset');
     const facingEl = container.querySelector('#imp-facing');
     const mapSectionEl = container.querySelector('#imp-map-section');
     const mapSelects = {
@@ -213,12 +225,20 @@ window.PetApp.tools.register({
       selectEl.value = String(Math.min(Math.max(0, selectedVal), rows - 1));
     }
 
+    function syncSingleVsSheetUI() {
+      const cols = Math.max(1, Number(colsEl.value) || 1);
+      const rows = Math.max(1, Number(rowsEl.value) || 1);
+      const isSingle = (cols === 1 && rows === 1);
+      presetSectionEl.style.display = isSingle ? 'block' : 'none';
+      mapSectionEl.style.display = rows > 1 ? 'block' : 'none';
+    }
+
     function rebuildRowSelectors(applySmartDefaults = true) {
       const rows = Math.max(1, Number(rowsEl.value) || 1);
       const prevPreview = Number(previewRowSel.value) || 0;
       populateRowOptions(previewRowSel, rows, prevPreview);
 
-      mapSectionEl.style.display = rows > 1 ? 'block' : 'none';
+      syncSingleVsSheetUI();
       const smart = window.PetApp.characters.getDefaultRowMap(rows);
       Object.keys(mapSelects).forEach((k) => {
         const val = applySmartDefaults ? smart[k] : (Number(mapSelects[k].value) || 0);
@@ -233,6 +253,7 @@ window.PetApp.tools.register({
       const fw = Math.floor(workingImg.naturalWidth / cols);
       const fh = Math.floor(workingImg.naturalHeight / rows);
       imgInfoEl.textContent = `原图 ${workingImg.naturalWidth}×${workingImg.naturalHeight} · 单帧 ${fw}×${fh}`;
+      syncSingleVsSheetUI();
     }
 
     function startPreviewLoop() {
@@ -249,18 +270,61 @@ window.PetApp.tools.register({
 
         const fw = Math.floor(workingImg.naturalWidth / cols);
         const fh = Math.floor(workingImg.naturalHeight / rows);
-        const frameIdx = Math.floor(((now - previewStart) / 1000) * fps) % cols;
+        const t = (now - previewStart) / 1000;
+        const frameIdx = Math.floor(t * fps) % cols;
 
         pctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
         pctx.imageSmoothingEnabled = false;
 
-        const scale = Math.min(84 / fw, 84 / fh);
+        const scale = Math.min(72 / fw, 72 / fh);
         const dw = Math.round(fw * scale);
         const dh = Math.round(fh * scale);
-        const dx = Math.round((previewCanvas.width - dw) / 2);
-        const dy = Math.round(previewCanvas.height - dh - 4);
 
-        pctx.drawImage(workingImg, frameIdx * fw, row * fh, fw, fh, dx, dy, dw, dh);
+        if (cols === 1 && rows === 1) {
+          // Live animated motion-preset preview for 1x1 images
+          const preset = motionPresetEl.value || 'jelly';
+          let hopY = 0, rot = 0, sx = 1, sy = 1, lean = 0;
+          if (preset === 'float') {
+            hopY = -9 + Math.sin(t * 3.4) * 4.5;
+            lean = 4;
+          } else if (preset === 'trot') {
+            const h = Math.abs(Math.sin(t * 12));
+            hopY = -h * 7;
+            rot = Math.sin(t * 12) * 0.11;
+            sy = 0.94 + h * 0.1;
+            sx = 1.06 - h * 0.08;
+          } else if (preset === 'chill') {
+            rot = Math.sin(t * 3.8) * 0.09;
+            lean = Math.sin(t * 3.8) * 5;
+          } else {
+            const h = Math.abs(Math.sin(t * 7.5));
+            hopY = -h * 8.5;
+            sy = 0.91 + h * 0.14;
+            sx = 1.08 - h * 0.10;
+            lean = Math.cos(t * 7.5) * 4;
+          }
+
+          pctx.save();
+          pctx.translate(previewCanvas.width / 2, previewCanvas.height - 6 + hopY);
+          pctx.rotate(rot);
+          pctx.scale(sx, sy);
+          const SLICES = 10;
+          for (let i = 0; i < SLICES; i++) {
+            const u = 1 - (i + 0.5) / SLICES;
+            const shX = lean * u * u;
+            pctx.drawImage(
+              workingImg,
+              0, i * (fh / SLICES), fw, fh / SLICES,
+              -dw / 2 + shX, -dh + i * (dh / SLICES), dw, (dh / SLICES) + 0.8
+            );
+          }
+          pctx.restore();
+        } else {
+          const dx = Math.round((previewCanvas.width - dw) / 2);
+          const dy = Math.round(previewCanvas.height - dh - 4);
+          pctx.drawImage(workingImg, frameIdx * fw, row * fh, fw, fh, dx, dy, dw, dh);
+        }
+
         previewAnimId = requestAnimationFrame(tick);
       };
       previewAnimId = requestAnimationFrame(tick);
@@ -297,7 +361,7 @@ window.PetApp.tools.register({
             rebuildRowSelectors(true);
             updateMeta();
             startPreviewLoop();
-            setStatus('图片已加载：调好行列数后，可顺手核对朝向和各状态行号！');
+            setStatus('图片已加载：单图可选动效性格预设，网格图可核对行列与朝向！');
           };
           normImg.src = workingDataUrl;
         };
@@ -331,6 +395,7 @@ window.PetApp.tools.register({
         cols,
         fps,
         facing: facingEl.value === 'left' ? 'left' : 'right',
+        motionPreset: motionPresetEl.value || 'jelly',
         rowMap,
         frameWidth: fw,
         frameHeight: fh,
@@ -349,7 +414,7 @@ window.PetApp.tools.register({
         const check = window.PetApp.license.canAddCustomCharacter(list.length);
         if (!check.allowed) {
           setStatus(check.reason, true);
-          api.say('👑 升级 Pro 即可解锁无限自定义角色哦！', 3200);
+          api.say('👑 升级 Pro 即可解锁无限自定义角色哦！', 3200, true);
           return false;
         }
       }
@@ -384,7 +449,6 @@ window.PetApp.tools.register({
     rowsEl.addEventListener('input', () => { rebuildRowSelectors(true); updateMeta(); });
     colsEl.addEventListener('input', updateMeta);
 
-    // Selecting any action row also switches the preview canvas to that row for instant feedback!
     Object.values(mapSelects).forEach((sel) => {
       sel.addEventListener('change', () => {
         previewRowSel.value = sel.value;

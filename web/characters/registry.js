@@ -4,6 +4,20 @@ window.PetApp = window.PetApp || {};
   const list = [];
   const byId = new Map();
 
+  const UNIVERSAL_ACCESSORIES = [
+    { id: 'sprout', label: '🌱 小嫩芽', default: false },
+    { id: 'crown',  label: '👑 小皇冠', default: false },
+    { id: 'halo',   label: '😇 天使环', default: false },
+    { id: 'shades', label: '🕶️ 像素墨镜', default: false }
+  ];
+
+  const MOTION_PRESETS = [
+    { id: 'jelly', label: '🍮 果冻', desc: 'Q弹果冻（软体摇摆 + 弹跳）' },
+    { id: 'float', label: '👻 悬浮', desc: '幽灵悬浮（离地漂浮 + 滑行残影）' },
+    { id: 'trot',  label: '🐾 小跑', desc: '元气小跑（高频碎步 + 刹车惯性）' },
+    { id: 'chill', label: '🌿 佛系', desc: '佛系摇摆（不倒翁慢晃，不跳跃）' }
+  ];
+
   function getDefaultRowMap(rows) {
     const r = Math.max(1, Number(rows) || 1);
     if (r === 1) return { idle: 0, walk: 0, happy: 0, drag: 0, nap: 0 };
@@ -58,13 +72,16 @@ window.PetApp = window.PetApp || {};
       : [
           {
             id: 'salute',
-            label: '✨ 开心打招呼',
-            duration: 1.4,
+            label: '✨ 表演小才艺',
+            duration: 1.25,
             particle: 'heart',
             sfx: 'happy',
             line: (raw.lines && raw.lines.greeting) || raw.greeting || chatLines[0]
           }
         ];
+
+    const validPresets = MOTION_PRESETS.map((p) => p.id);
+    const motionPreset = validPresets.includes(raw.motionPreset) ? raw.motionPreset : 'jelly';
 
     return {
       id: raw.id,
@@ -81,8 +98,9 @@ window.PetApp = window.PetApp || {};
       groundOffset: raw.groundOffset !== undefined ? Number(raw.groundOffset) : 4,
       facing: raw.facing === 'left' ? 'left' : 'right',
       isStaticSingle: (rows === 1 && cols === 1 && !raw.animations),
+      motionPreset: motionPreset,
       animations: mergedAnims,
-      accessories: [],
+      accessories: UNIVERSAL_ACCESSORIES.slice(),
       customActions: customActions,
       lines: Object.assign(defaultLines, raw.lines || {}),
       _rawCustom: raw
@@ -91,6 +109,7 @@ window.PetApp = window.PetApp || {};
 
   window.PetApp.characters = {
     getDefaultRowMap,
+    getMotionPresets() { return MOTION_PRESETS.slice(); },
 
     register(charDef) {
       if (!charDef || !charDef.id) return;
@@ -107,6 +126,22 @@ window.PetApp = window.PetApp || {};
       const def = buildCustomCharDef(rawCustom);
       this.register(def);
       return def;
+    },
+
+    updateCustomMotionPreset(charId, presetId, storage) {
+      const def = byId.get(charId);
+      if (!def || !def.isCustom) return false;
+      def.motionPreset = presetId;
+      if (def._rawCustom) def._rawCustom.motionPreset = presetId;
+      if (storage) {
+        const saved = storage.get('customCharacters', []);
+        if (Array.isArray(saved)) {
+          const updated = saved.map((c) => (c.id === charId ? Object.assign({}, c, { motionPreset: presetId }) : c));
+          storage.set('customCharacters', updated);
+          if (typeof storage.flush === 'function') storage.flush();
+        }
+      }
+      return true;
     },
 
     unregister(id) {

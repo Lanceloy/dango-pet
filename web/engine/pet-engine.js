@@ -393,7 +393,8 @@ window.PetApp = window.PetApp || {};
 
       const groundY = getGroundY();
       const sz = getSpriteSize();
-      const heightAbove = Math.max(0, groundY - pet.y);
+      const floatShadowLift = (activeChar.isStaticSingle && activeChar.motionPreset === 'float') ? 48 * userScale : 0;
+      const heightAbove = Math.max(0, groundY - pet.y) + floatShadowLift;
 
       // Soft natural oval shadow
       drawSoftGroundShadow(pet.x, groundY, sz, heightAbove);

@@ -15,6 +15,16 @@ window.PetApp.tools.register({
         <div class="acc-grid" id="acc-grid"></div>
       </div>
 
+      <div id="motion-section" style="display:none;">
+        <div class="section-label"><span>单图动效性格</span><span id="motion-label">🍮 果冻</span></div>
+        <div class="preset-row" id="motion-row">
+          <button class="preset-btn" data-preset="jelly" title="Q弹果冻（软体摇摆 + 弹跳）">🍮 果冻</button>
+          <button class="preset-btn" data-preset="float" title="幽灵悬浮（离地漂浮 + 滑行残影）">👻 悬浮</button>
+          <button class="preset-btn" data-preset="trot" title="元气小跑（高频小碎步 + 刹车惯性）">🐾 小跑</button>
+          <button class="preset-btn" data-preset="chill" title="佛系摇摆（不倒翁慢晃，不跳跃）">🌿 佛系</button>
+        </div>
+      </div>
+
       <div class="section-label"><span>宠物缩放大小</span><span id="scale-label">100%</span></div>
       <div class="preset-row" id="scale-row">
         <button class="preset-btn" data-scale="0.75">75%</button>
@@ -53,6 +63,9 @@ window.PetApp.tools.register({
     const charCountEl = container.querySelector('#char-count');
     const accSectionEl = container.querySelector('#acc-section');
     const accGridEl = container.querySelector('#acc-grid');
+    const motionSectionEl = container.querySelector('#motion-section');
+    const motionLabelEl = container.querySelector('#motion-label');
+    const motionBtns = container.querySelectorAll('#motion-row .preset-btn');
     const scaleLabelEl = container.querySelector('#scale-label');
     const scaleBtns = container.querySelectorAll('#scale-row .preset-btn');
     const btnPrefShadow = container.querySelector('#btn-pref-shadow');
@@ -66,6 +79,13 @@ window.PetApp.tools.register({
     const licInput = container.querySelector('#lic-input');
     const btnLicActivate = container.querySelector('#btn-lic-activate');
     const licMsg = container.querySelector('#lic-msg');
+
+    const PRESET_NAMES = {
+      jelly: '🍮 Q弹果冻',
+      float: '👻 幽灵悬浮',
+      trot:  '🐾 元气小跑',
+      chill: '🌿 佛系摇摆'
+    };
 
     let secretClicks = 0;
     let secretTimer = null;
@@ -179,6 +199,18 @@ window.PetApp.tools.register({
         });
       }
 
+      // Single-PNG Motion Personality Switcher
+      if (activeChar.isCustom && activeChar.isStaticSingle) {
+        motionSectionEl.style.display = 'block';
+        const curPreset = activeChar.motionPreset || 'jelly';
+        motionLabelEl.textContent = PRESET_NAMES[curPreset] || curPreset;
+        motionBtns.forEach((b) => {
+          b.classList.toggle('selected', b.dataset.preset === curPreset);
+        });
+      } else {
+        motionSectionEl.style.display = 'none';
+      }
+
       const curScale = api.getScale();
       scaleLabelEl.textContent = `${Math.round(curScale * 100)}%`;
       scaleBtns.forEach((b) => {
@@ -188,6 +220,19 @@ window.PetApp.tools.register({
       renderPrefs();
       renderLicense();
     };
+
+    motionBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const activeChar = api.getCharacter();
+        const presetId = btn.dataset.preset;
+        if (!activeChar || !activeChar.isCustom) return;
+        window.PetApp.characters.updateCustomMotionPreset(activeChar.id, presetId, api.storage);
+        api.audio.pop();
+        api.spawnParticles('star', 3);
+        api.say(`✨ 动效性格已切换为：${PRESET_NAMES[presetId] || presetId}`, 2200, true);
+        renderWardrobe();
+      });
+    });
 
     btnPrefShadow.addEventListener('click', () => {
       api.setShadowEnabled(!api.getShadowEnabled());
@@ -199,7 +244,6 @@ window.PetApp.tools.register({
       renderPrefs();
     });
 
-    // Secret 5-click toggle on version label for hidden personal characters (fallback option)
     shellStatusEl.addEventListener('click', () => {
       secretClicks++;
       clearTimeout(secretTimer);

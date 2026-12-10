@@ -2,8 +2,48 @@ window.PetApp = window.PetApp || {};
 
 (function () {
   const imageCache = new Map();
+  const boundsCache = new Map();
   const offCanvas = document.createElement('canvas');
   const offCtx = offCanvas.getContext('2d');
+  const tintCanvas = document.createElement('canvas');
+  const tintCtx = tintCanvas.getContext('2d');
+  const scanCanvas = document.createElement('canvas');
+  const scanCtx = scanCanvas.getContext('2d');
+
+  // Persistent per-frame procedural animation state (soft physics, micro-behaviors, trails)
+  const animState = {
+    lastAnimTime: 0,
+    lastCharId: '',
+    lastState: 'idle',
+    lastX: null,
+    stateElapsed: 0,
+    // Drag scruff-hold pendulum physics
+    dragAngle: 0,
+    dragAngleVel: 0,
+    // Trot braking overshoot
+    brakeImpulse: 0,
+    brakeVel: 0,
+    // Idle autonomous micro-behaviors
+    microType: null,
+    microElapsed: 0,
+    microDuration: 1.0,
+    microDir: 1,
+    nextMicroIn: 3.5,
+    // Randomized salute tricks
+    saluteTrick: 'tripleHop',
+    lastSaluteTrick: '',
+    // Ghost afterimage trail (for float preset)
+    trail: [],
+    trailTick: 0
+  };
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  function easeInOut(t) {
+    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  }
 
   function getSheetImage(url, onLoadCb) {
     if (!imageCache.has(url)) {
@@ -16,6 +56,427 @@ window.PetApp = window.PetApp || {};
       img.addEventListener('load', onLoadCb, { once: true });
     }
     return img;
+  }
+
+  // Fast one-time alpha bounding-box scan so headgear & emotion overlays hug real character edges
+  function getContentBounds(img, sx, sy, fw, fh, cacheKey) {
+    if (boundsCache.has(cacheKey)) return boundsCache.get(cacheKey);
+    const fallback = { minX: 0.14, maxX: 0.86, minY: 0.12, maxY: 0.94 };
+    if (!img || !img.complete || img.naturalWidth <= 0 || fw <= 0 || fh <= 0) return fallback;
+
+    try {
+      const S = 64;
+      if (scanCanvas.width !== S || scanCanvas.height !== S) {
+        scanCanvas.width = S;
+        scanCanvas.height = S;
+      }
+      scanCtx.clearRect(0, 0, S, S);
+      scanCtx.drawImage(img, sx, sy, fw, fh, 0, 0, S, S);
+      const data = scanCtx.getImageData(0, 0, S, S).data;
+      let minX = S, maxX = -1, minY = S, maxY = -1;
+      for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+          if (data[(y * S + x) * 4 + 3] > 28) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) {
+        boundsCache.set(cacheKey, fallback);
+        return fallback;
+      }
+      const res = {
+        minX: minX / S,
+        maxX: (maxX + 1) / S,
+        minY: minY / S,
+        maxY: (maxY + 1) / S
+      };
+      boundsCache.set(cacheKey, res);
+      return res;
+    } catch (_) {
+      boundsCache.set(cacheKey, fallback);
+      return fallback;
+    }
+  }
+
+  function prepareTintedSource(img, sx, sy, fw, fh, tintColor) {
+    if (tintCanvas.width !== fw || tintCanvas.height !== fh) {
+      tintCanvas.width = fw;
+      tintCanvas.height = fh;
+    }
+    tintCtx.clearRect(0, 0, fw, fh);
+    tintCtx.globalCompositeOperation = 'source-over';
+    tintCtx.imageSmoothingEnabled = false;
+    tintCtx.drawImage(img, sx, sy, fw, fh, 0, 0, fw, fh);
+    tintCtx.globalCompositeOperation = 'source-atop';
+    tintCtx.fillStyle = tintColor;
+    tintCtx.fillRect(0, 0, fw, fh);
+    tintCtx.globalCompositeOperation = 'source-over';
+    return tintCanvas;
+  }
+
+  // Horizontal-slice soft-body jelly renderer (feet anchored, smooth quadratic bend & belly bulge)
+  function drawSlicedSprite(ctx, src, sx, sy, fw, fh, destX, destY, drawW, drawH, deform) {
+    const SLICES = 18;
+    const topLeanX = deform.topLeanX || 0;
+    const wobbleX = deform.wobbleX || 0;
+    const bellyBulge = deform.bellyBulge || 0;
+    const headSquish = deform.headSquish || 0; // positive compresses top downward like mochi
+    const minY = deform.bounds ? deform.bounds.minY : 0;
+    const maxY = deform.bounds ? deform.bounds.maxY : 1;
+    const spanY = Math.max(0.15, maxY - minY);
+
+    const srcSliceH = fh / SLICES;
+    const dstSliceH = drawH / SLICES;
+
+    for (let i = 0; i < SLICES; i++) {
+      const yNormTop = i / SLICES;
+      const yNormMid = (i + 0.5) / SLICES;
+      // u = 0 at character's actual feet, u = 1 at character's actual head top
+      const u = clamp((maxY - yNormMid) / spanY, 0, 1);
+
+      const shiftX = topLeanX * (u * u) + wobbleX * Math.sin(u * Math.PI);
+      const widthScale = 1 + bellyBulge * Math.sin(u * Math.PI) + headSquish * 0.14 * u;
+      const sliceW = drawW * widthScale;
+      const sliceX = destX + (drawW - sliceW) / 2 + shiftX;
+
+      // Top compresses downward slightly more than base when headSquish > 0
+      const yCompressOffset = headSquish * drawH * 0.16 * (u * u);
+      const sliceY = destY + yNormTop * drawH + yCompressOffset;
+      const sliceH = dstSliceH * (1 - headSquish * 0.14 * u) + 0.85;
+
+      ctx.drawImage(
+        src,
+        sx, sy + i * srcSliceH, fw, srcSliceH,
+        sliceX, sliceY, sliceW, sliceH
+      );
+    }
+  }
+
+  // =========================================================
+  // Universal Pixel Headgear Accessories (for custom characters)
+  // =========================================================
+  function drawPixelAccessory(ctx, accId, anchorX, headTopY, contentW, contentH, userScale, t) {
+    const p = userScale < 0.6 ? 1 : Math.max(2, Math.round(2.5 * userScale));
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    if (accId === 'sprout') {
+      // 🌱 Bouncy pixel sprout right on top of the head
+      const sway = Math.sin(t * 4.2) * p * 0.7;
+      const ox = Math.round(anchorX - 4 * p + sway * 0.4);
+      const oy = Math.round(headTopY - 6.5 * p);
+      const map = [
+        '.gg..gg.',
+        'glggglgg',
+        '.gg..gg.',
+        '...dd...',
+        '...dd...',
+        '...dd...'
+      ];
+      const pal = { g: '#4ea843', l: '#8ce35d', d: '#2f6e2a' };
+      for (let r = 0; r < map.length; r++) {
+        const rowShift = Math.round(sway * (1 - r / map.length));
+        for (let c = 0; c < map[r].length; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(ox + c * p + rowShift, oy + r * p, p, p);
+          }
+        }
+      }
+    } else if (accId === 'crown') {
+      // 👑 Golden 3-prong pixel crown with ruby & sapphire gems
+      const ox = Math.round(anchorX - 5.5 * p);
+      const oy = Math.round(headTopY - 6 * p);
+      const map = [
+        'o...ooo...o',
+        'oy..oyo..yo',
+        'oyyooyyooyo',
+        'oyryoybyryo',
+        'oyyyyyyyyyo',
+        '.ooooooooo.'
+      ];
+      const pal = { o: '#3a2318', y: '#ffd447', r: '#e84359', b: '#4fa3f7' };
+      for (let r = 0; r < map.length; r++) {
+        for (let c = 0; c < map[r].length; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(ox + c * p, oy + r * p, p, p);
+          }
+        }
+      }
+    } else if (accId === 'halo') {
+      // 😇 Floating glowing golden pixel halo
+      const bob = Math.sin(t * 3.8) * 2.5 * userScale;
+      const ox = Math.round(anchorX - 6 * p);
+      const oy = Math.round(headTopY - 7.5 * p + bob);
+      const map = [
+        '..gggggggg..',
+        '.gllggggllg.',
+        'gg........gg',
+        '.gllggggllg.',
+        '..gggggggg..'
+      ];
+      const pal = { g: '#ffcf40', l: '#fff4a3' };
+      ctx.globalAlpha = 0.92;
+      for (let r = 0; r < map.length; r++) {
+        for (let c = 0; c < map[r].length; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(ox + c * p, oy + r * p, p, p);
+          }
+        }
+      }
+    } else if (accId === 'shades') {
+      // 🕶️ Cool pixel sunglasses across upper face
+      const sw = Math.max(userScale < 0.6 ? 1 : 2, Math.round((contentW * 0.56) / 14));
+      const ox = Math.round(anchorX - 7 * sw);
+      const oy = Math.round(headTopY + contentH * 0.28);
+      const map = [
+        'oooooooooooooo',
+        'owkkoo..owkkoo',
+        'okwkoo..okwkoo',
+        '.oooo....oooo.'
+      ];
+      const pal = { o: '#151218', k: '#2b2738', w: '#e8f6ff' };
+      for (let r = 0; r < map.length; r++) {
+        for (let c = 0; c < map[r].length; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(ox + c * sw, oy + r * sw, sw, sw);
+          }
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================
+  // State-Specific Pixel Emotion Overlays (for 1x1 single PNGs)
+  // =========================================================
+  function drawEmotionOverlay(ctx, stateKey, cx, headTopY, contentW, contentH, dir, userScale, t, extra) {
+    const p = Math.max(2, Math.round(2.4 * userScale));
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    if (stateKey === 'nap') {
+      // Pulsating translucent pixel snot bubble near face side
+      const breath = (Math.sin(t * 2.1 - 0.6) + 1) * 0.5; // 0..1
+      const r = (4 + breath * 6.5) * userScale;
+      const bx = cx + dir * contentW * 0.24;
+      const by = headTopY + contentH * 0.52;
+
+      ctx.fillStyle = 'rgba(185, 232, 255, 0.52)';
+      ctx.strokeStyle = 'rgba(110, 175, 225, 0.85)';
+      ctx.lineWidth = Math.max(1.5, 1.8 * userScale);
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pixel specular shine dot inside bubble
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.fillRect(Math.round(bx - r * 0.42), Math.round(by - r * 0.42), p, p);
+    } else if (stateKey === 'petted' || (stateKey === 'salute' && extra && extra.trick === 'shyWiggle')) {
+      // Soft pink pixel blush (///) on cheeks + twinkling mini stars
+      const blushY = Math.round(headTopY + contentH * 0.43);
+      const offsetX = Math.round(contentW * 0.22);
+      const pulse = 0.68 + 0.26 * Math.sin(t * 8);
+      ctx.fillStyle = `rgba(255, 118, 152, ${pulse.toFixed(2)})`;
+      for (const side of [-1, 1]) {
+        const bx = Math.round(cx + side * offsetX - p * 1.5);
+        for (let k = 0; k < 3; k++) {
+          ctx.fillRect(bx + k * (p + 1), blushY + p, p, p);
+          ctx.fillRect(bx + k * (p + 1) + 1, blushY, p, p);
+        }
+      }
+
+      // Twinkling pixel stars near head corners
+      const starAlpha = 0.55 + 0.45 * Math.sin(t * 10);
+      ctx.fillStyle = `rgba(255, 218, 72, ${starAlpha.toFixed(2)})`;
+      const s1x = Math.round(cx - contentW * 0.42);
+      const s1y = Math.round(headTopY + 4 * userScale + Math.sin(t * 6) * 3);
+      ctx.fillRect(s1x + p, s1y, p, p * 3);
+      ctx.fillRect(s1x, s1y + p, p * 3, p);
+
+      const s2x = Math.round(cx + contentW * 0.36);
+      const s2y = Math.round(headTopY - 2 * userScale + Math.cos(t * 6) * 3);
+      ctx.fillRect(s2x + p, s2y, p, p * 3);
+      ctx.fillRect(s2x, s2y + p, p * 3, p);
+
+      if (stateKey === 'salute' && extra && extra.trick === 'shyWiggle') {
+        // Cute floating pixel music note ♪
+        const ny = Math.round(headTopY - 12 * userScale - Math.abs(Math.sin(t * 6)) * 6 * userScale);
+        const nx = Math.round(cx + contentW * 0.32);
+        ctx.fillStyle = '#d85a26';
+        ctx.fillRect(nx + p, ny, p, p * 4);
+        ctx.fillRect(nx + p * 2, ny, p * 2, p);
+        ctx.fillRect(nx, ny + p * 3, p * 2, p * 2);
+      }
+    } else if (stateKey === 'drag') {
+      // Panicked pixel sweat drop 💧 + exclamation mark !
+      const jitterY = Math.sin(t * 22) * 2.2 * userScale;
+      const dx = Math.round(cx - contentW * 0.44);
+      const dy = Math.round(headTopY + contentH * 0.14 + jitterY);
+      const drop = [
+        '..b..',
+        '.bwb.',
+        'bwwbb',
+        'bbbbb',
+        '.bbb.'
+      ];
+      for (let r = 0; r < drop.length; r++) {
+        for (let c = 0; c < drop[r].length; c++) {
+          if (drop[r][c] === 'b') {
+            ctx.fillStyle = '#53b7ff';
+            ctx.fillRect(dx + c * p, dy + r * p, p, p);
+          } else if (drop[r][c] === 'w') {
+            ctx.fillStyle = '#e8f8ff';
+            ctx.fillRect(dx + c * p, dy + r * p, p, p);
+          }
+        }
+      }
+
+      // Red exclamation mark ! on opposite side
+      const ex = Math.round(cx + contentW * 0.4);
+      const ey = Math.round(headTopY + contentH * 0.04 - jitterY);
+      ctx.fillStyle = '#3a2318';
+      ctx.fillRect(ex - 1, ey - 1, p + 2, p * 3 + 2);
+      ctx.fillRect(ex - 1, ey + p * 4 - 1, p + 2, p + 2);
+      ctx.fillStyle = '#ff4d4f';
+      ctx.fillRect(ex, ey, p, p * 3);
+      ctx.fillRect(ex, ey + p * 4, p, p);
+    } else if (stateKey === 'eat') {
+      // Little pixel munch sparkles near mouth edge
+      const chew = Math.sin(t * 18);
+      if (chew > 0) {
+        const mx = Math.round(cx + dir * contentW * 0.34);
+        const my = Math.round(headTopY + contentH * 0.48);
+        ctx.fillStyle = '#ff9f43';
+        ctx.fillRect(mx, my, p, p);
+        ctx.fillRect(mx + dir * p * 2, my - p, p, p);
+        ctx.fillRect(mx + dir * p * 2, my + p, p, p);
+      }
+    } else if (stateKey === 'idle' && extra && extra.microType === 'tilt' && extra.microProgress > 0.15 && extra.microProgress < 0.85) {
+      // Tiny curious pixel question mark ?
+      const qx = Math.round(cx + extra.microDir * contentW * 0.36);
+      const qy = Math.round(headTopY - 12 * userScale);
+      const qmap = [
+        '.ooo.',
+        'o...o',
+        '...o.',
+        '..o..',
+        '.....',
+        '..o..'
+      ];
+      ctx.fillStyle = '#d85a26';
+      for (let r = 0; r < qmap.length; r++) {
+        for (let c = 0; c < qmap[r].length; c++) {
+          if (qmap[r][c] === 'o') ctx.fillRect(qx + c * p, qy + r * p, p, p);
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
+  // Update per-frame procedural physics & autonomous micro-behaviors
+  function stepProceduralState(charDef, pet, effectiveState) {
+    const dt = clamp(pet.animTime - animState.lastAnimTime, 0, 0.06);
+    animState.lastAnimTime = pet.animTime;
+
+    if (animState.lastCharId !== charDef.id) {
+      animState.lastCharId = charDef.id;
+      animState.trail = [];
+      animState.microType = null;
+      animState.nextMicroIn = 3.2;
+      animState.dragAngle = 0;
+      animState.dragAngleVel = 0;
+      animState.brakeImpulse = 0;
+      animState.brakeVel = 0;
+    }
+
+    // Track state transitions
+    if (animState.lastState !== effectiveState) {
+      // Braking inertia when stopping from walk/trot
+      if (animState.lastState === 'walk' && effectiveState === 'idle') {
+        const preset = charDef.motionPreset || 'jelly';
+        if (preset === 'trot' || preset === 'jelly') {
+          animState.brakeImpulse = (preset === 'trot' ? 14 : 7) * pet.dir;
+          animState.brakeVel = 0;
+        }
+      }
+      // Randomize fun trick each time salute triggers
+      if (effectiveState === 'salute') {
+        const tricks = ['flip', 'tripleHop', 'shyWiggle'].filter((x) => x !== animState.lastSaluteTrick);
+        animState.saluteTrick = tricks[Math.floor(Math.random() * tricks.length)];
+        animState.lastSaluteTrick = animState.saluteTrick;
+      }
+      if (effectiveState !== 'idle') {
+        animState.microType = null;
+      }
+      animState.lastState = effectiveState;
+      animState.stateElapsed = 0;
+    } else {
+      animState.stateElapsed += dt;
+    }
+
+    // Smooth horizontal velocity estimate
+    const dx = animState.lastX === null ? 0 : (pet.x - animState.lastX);
+    animState.lastX = pet.x;
+    const estVx = dt > 0.0005 ? (dx / dt) : (pet.vx || 0);
+
+    // Drag pendulum spring-damper physics (scruff-hold)
+    if (effectiveState === 'drag') {
+      const targetAngle = clamp(estVx * 0.0014, -0.52, 0.52) + Math.sin(pet.animTime * 13) * 0.06;
+      const stiffness = 90;
+      const damping = 7.5;
+      animState.dragAngleVel += ((targetAngle - animState.dragAngle) * stiffness - animState.dragAngleVel * damping) * dt;
+      animState.dragAngle = clamp(animState.dragAngle + animState.dragAngleVel * dt, -0.7, 0.7);
+    } else {
+      animState.dragAngle *= Math.pow(0.0005, dt);
+      animState.dragAngleVel *= Math.pow(0.001, dt);
+    }
+
+    // Braking overshoot spring decay
+    if (Math.abs(animState.brakeImpulse) > 0.05 || Math.abs(animState.brakeVel) > 0.05) {
+      animState.brakeVel += (-animState.brakeImpulse * 120 - animState.brakeVel * 11) * dt;
+      animState.brakeImpulse += animState.brakeVel * dt;
+    } else {
+      animState.brakeImpulse = 0;
+      animState.brakeVel = 0;
+    }
+
+    // Idle autonomous micro-behaviors
+    if (charDef.isStaticSingle && effectiveState === 'idle') {
+      if (animState.microType) {
+        animState.microElapsed += dt;
+        if (animState.microElapsed >= animState.microDuration) {
+          animState.microType = null;
+          animState.nextMicroIn = 4.0 + Math.random() * 4.2;
+        }
+      } else {
+        animState.nextMicroIn -= dt;
+        if (animState.nextMicroIn <= 0) {
+          const pool = ['tilt', 'lookAround', 'stretch', 'shake'];
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          animState.microType = pick;
+          animState.microElapsed = 0;
+          animState.microDir = Math.random() < 0.5 ? -1 : 1;
+          animState.microDuration = pick === 'shake' ? 0.55 : (pick === 'stretch' ? 1.25 : 1.15);
+        }
+      }
+    }
+
+    return { dt, estVx };
   }
 
   window.PetApp.spriteRenderer = {
@@ -55,6 +516,20 @@ window.PetApp = window.PetApp || {};
         const dx = Math.round((W - dw) / 2);
         const dy = Math.round(H - dh - 1);
         ctx.drawImage(img, 0, idleRow * fh, fw, fh, dx, dy, dw, dh);
+
+        // Mini headgear preview on avatar
+        if (accessories) {
+          const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:thumb`);
+          const headTopY = dy + dh * bounds.minY;
+          const contentW = dw * (bounds.maxX - bounds.minX);
+          const contentH = dh * (bounds.maxY - bounds.minY);
+          const cx = dx + dw * ((bounds.minX + bounds.maxX) / 2);
+          ['halo', 'sprout', 'crown', 'shades'].forEach((id) => {
+            if (accessories[id]) {
+              drawPixelAccessory(ctx, id, cx, headTopY, contentW, contentH, 0.36, 0);
+            }
+          });
+        }
       } else if (typeof charDef.draw === 'function') {
         const grid = charDef.gridSize || 40;
         const tmp = document.createElement('canvas');
@@ -77,65 +552,16 @@ window.PetApp = window.PetApp || {};
 
     drawCharacter(ctx, charDef, pet, options) {
       const userScale = options.userScale || 1;
+      const accessories = options.accessories || {};
       const displaySize = this.getDisplaySize(charDef, userScale);
 
-      ctx.save();
+      // 1. Procedural code-drawn characters (e.g., cowboy-panda)
+      if (charDef.type !== 'spritesheet') {
+        ctx.save();
+        ctx.translate(Math.round(pet.x), Math.round(pet.y));
+        ctx.scale(pet.dir * pet.squashX, pet.squashY);
+        ctx.imageSmoothingEnabled = false;
 
-      let extraHopY = 0;
-      let extraScaleY = 1;
-      let extraRot = 0;
-      if (charDef.isStaticSingle) {
-        const t = pet.animTime;
-        if (pet.state === 'walk' || (pet.state === 'eat' && pet.targetFood && Math.abs(pet.x - pet.targetFood.x) > 36)) {
-          extraHopY = -Math.abs(Math.sin(t * 9)) * 9 * userScale;
-          extraRot = Math.sin(t * 9) * 0.08;
-        } else if (pet.state === 'nap') {
-          extraScaleY = 0.88 + Math.sin(t * 2.2) * 0.03;
-        } else if (pet.state === 'petted' || pet.state === 'salute') {
-          extraHopY = -Math.abs(Math.sin(t * 11)) * 12 * userScale;
-        } else if (pet.state === 'drag') {
-          extraRot = Math.sin(t * 15) * 0.14;
-        } else {
-          extraScaleY = 1 + Math.sin(t * 3.2) * 0.025;
-        }
-      }
-
-      ctx.translate(Math.round(pet.x), Math.round(pet.y + extraHopY));
-      if (extraRot) ctx.rotate(extraRot);
-      const facingFlip = charDef.facing === 'left' ? -1 : 1;
-      ctx.scale(pet.dir * facingFlip * pet.squashX, pet.squashY * extraScaleY);
-      ctx.imageSmoothingEnabled = false;
-
-      if (charDef.type === 'spritesheet') {
-        const img = getSheetImage(charDef.sheetUrl);
-        if (img.complete && img.naturalWidth > 0) {
-          const fw = charDef.frameWidth || 32;
-          const fh = charDef.frameHeight || 32;
-          const anims = charDef.animations || {};
-
-          let stateKey = pet.state;
-          if (stateKey === 'eat' && pet.targetFood && Math.abs(pet.x - pet.targetFood.x) > 36) {
-            stateKey = 'walk';
-          }
-          const anim = anims[stateKey] || anims.idle || { row: 0, frames: 1, fps: 2 };
-          const seq = Array.isArray(anim.sequence) ? anim.sequence : null;
-          const step = Math.floor(pet.animTime * (anim.fps || 4)) % (seq ? seq.length : (anim.frames || 1));
-          const frameIdx = seq ? seq[step] : step;
-
-          const sx = frameIdx * fw;
-          const sy = (anim.row || 0) * fh;
-
-          const drawW = Math.round(fw * (charDef.baseScale || 1) * userScale);
-          const drawH = Math.round(fh * (charDef.baseScale || 1) * userScale);
-          const yOffset = Math.round((charDef.groundOffset || 4) * userScale);
-
-          ctx.drawImage(
-            img,
-            sx, sy, fw, fh,
-            -drawW / 2, -drawH + yOffset, drawW, drawH
-          );
-        }
-      } else {
         const grid = charDef.gridSize || 40;
         if (offCanvas.width !== grid || offCanvas.height !== grid) {
           offCanvas.width = grid;
@@ -146,7 +572,319 @@ window.PetApp = window.PetApp || {};
 
         const yOffset = Math.round((charDef.groundOffset || 8) * userScale);
         ctx.drawImage(offCanvas, -displaySize / 2, -displaySize + yOffset, displaySize, displaySize);
+        ctx.restore();
+        return;
       }
+
+      // 2. Spritesheet & 1x1 Single-PNG characters
+      const img = getSheetImage(charDef.sheetUrl);
+      if (!img.complete || img.naturalWidth <= 0) return;
+
+      const fw = charDef.frameWidth || 32;
+      const fh = charDef.frameHeight || 32;
+      const anims = charDef.animations || {};
+
+      let stateKey = pet.state;
+      if (stateKey === 'eat' && pet.targetFood && Math.abs(pet.x - pet.targetFood.x) > 36) {
+        stateKey = 'walk';
+      }
+
+      const anim = anims[stateKey] || anims.idle || { row: 0, frames: 1, fps: 2 };
+      const seq = Array.isArray(anim.sequence) ? anim.sequence : null;
+      const step = Math.floor(pet.animTime * (anim.fps || 4)) % (seq ? seq.length : (anim.frames || 1));
+      const frameIdx = seq ? seq[step] : step;
+
+      const sx = frameIdx * fw;
+      const sy = (anim.row || 0) * fh;
+
+      const drawW = Math.round(fw * (charDef.baseScale || 1) * userScale);
+      const drawH = Math.round(fh * (charDef.baseScale || 1) * userScale);
+      const yOffset = Math.round((charDef.groundOffset || 4) * userScale);
+      const facingFlip = charDef.facing === 'left' ? -1 : 1;
+
+      const bounds = getContentBounds(img, sx, sy, fw, fh, `${charDef.id}:${anim.row || 0}:${frameIdx}`);
+
+      // Multi-frame spritesheet (non-1x1): crisp normal rendering + universal headgear accessories
+      if (!charDef.isStaticSingle) {
+        ctx.save();
+        ctx.translate(Math.round(pet.x), Math.round(pet.y));
+        ctx.scale(pet.dir * facingFlip * pet.squashX, pet.squashY);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, sx, sy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
+
+        const contentW = drawW * (bounds.maxX - bounds.minX);
+        const contentH = drawH * (bounds.maxY - bounds.minY);
+        const headTopY = -drawH + yOffset + drawH * bounds.minY;
+        const centerX = -drawW / 2 + drawW * ((bounds.minX + bounds.maxX) / 2);
+
+        ['halo', 'sprout', 'crown', 'shades'].forEach((accId) => {
+          if (accessories[accId]) {
+            drawPixelAccessory(ctx, accId, centerX, headTopY, contentW, contentH, userScale, pet.animTime);
+          }
+        });
+        ctx.restore();
+        return;
+      }
+
+      // =====================================================
+      // 3. Enhanced 1x1 Single-PNG Alive Engine
+      //    (Jelly Slicing + Scruff Drag + Presets + Micro-Behaviors + Overlays)
+      // =====================================================
+      const { dt, estVx } = stepProceduralState(charDef, pet, stateKey);
+      const t = pet.animTime;
+      const preset = charDef.motionPreset || 'jelly';
+
+      let extraHopY = 0;
+      let extraScaleX = 1;
+      let extraScaleY = 1;
+      let extraRot = 0;
+      let topLeanX = 0;      // in local flipped space (+ leans toward facing direction)
+      let screenLeanX = 0;   // in world screen space (+ leans right)
+      let wobbleX = 0;
+      let bellyBulge = 0;
+      let headSquish = 0;
+      let lookFlip = 1;
+      let flipSpinRad = 0;
+
+      // Apply braking overshoot in screen space
+      screenLeanX += animState.brakeImpulse * userScale;
+
+      if (stateKey === 'walk') {
+        if (preset === 'float') {
+          extraHopY = (-16 + Math.sin(t * 3.4) * 5.5) * userScale;
+          topLeanX = 11 * userScale;
+          extraRot = 0.08;
+          bellyBulge = Math.sin(t * 3.4) * 0.025;
+        } else if (preset === 'trot') {
+          const hop = Math.abs(Math.sin(t * 14));
+          extraHopY = -hop * 8.5 * userScale;
+          extraRot = Math.sin(t * 14) * 0.11;
+          topLeanX = (7 + Math.cos(t * 14) * 4) * userScale;
+          extraScaleY = 0.94 + hop * 0.11;
+          extraScaleX = 1.05 - hop * 0.08;
+        } else if (preset === 'chill') {
+          extraHopY = -Math.abs(Math.sin(t * 4.6)) * 1.6 * userScale;
+          extraRot = Math.sin(t * 4.6) * 0.08;
+          topLeanX = Math.sin(t * 4.6) * 9 * userScale;
+          bellyBulge = 0.02;
+        } else {
+          // Default: jelly
+          const hop = Math.abs(Math.sin(t * 8.5));
+          extraHopY = -hop * 10.5 * userScale;
+          extraRot = Math.sin(t * 8.5) * 0.065;
+          topLeanX = (5 + Math.cos(t * 8.5) * 4.5) * userScale;
+          extraScaleY = 0.92 + hop * 0.13;
+          extraScaleX = 1.07 - hop * 0.10;
+          bellyBulge = (1 - hop) * 0.07;
+        }
+      } else if (stateKey === 'nap') {
+        const breath = Math.sin(t * 2.1);
+        extraHopY = (preset === 'float' ? (-5 + breath * 2.2) : 0) * userScale;
+        extraScaleY = 0.89 + breath * 0.04;
+        extraScaleX = 1.07 - breath * 0.03;
+        bellyBulge = 0.08 - breath * 0.04;
+        headSquish = 0.14 - breath * 0.05;
+      } else if (stateKey === 'petted') {
+        const pWave = Math.sin(t * 9);
+        extraHopY = (preset === 'float' ? (-10 + pWave * 3) : 0) * userScale;
+        headSquish = 0.22 + Math.abs(pWave) * 0.08;
+        bellyBulge = 0.11;
+        topLeanX = pWave * 8.5 * userScale;
+        extraScaleY = 0.93 + Math.abs(pWave) * 0.04;
+      } else if (stateKey === 'eat') {
+        const chew = Math.sin(t * 15);
+        extraHopY = (preset === 'float' ? (-8 + chew * 2) : -Math.max(0, chew) * 3 * userScale);
+        topLeanX = (10 + chew * 6) * userScale;
+        extraScaleY = 0.94 - chew * 0.05;
+        bellyBulge = 0.06 + Math.max(0, -chew) * 0.05;
+      } else if (stateKey === 'salute') {
+        const p = clamp(animState.stateElapsed / 1.05, 0, 1);
+        const trick = animState.saluteTrick;
+        if (trick === 'flip') {
+          const arc = Math.sin(p * Math.PI);
+          extraHopY = -(arc * 36 + (preset === 'float' ? 12 : 0)) * userScale;
+          flipSpinRad = easeInOut(p) * Math.PI * 2;
+          extraScaleY = 1 + arc * 0.08;
+        } else if (trick === 'tripleHop') {
+          const h3 = Math.abs(Math.sin(p * Math.PI * 3));
+          extraHopY = -(h3 * 18 + (preset === 'float' ? 12 : 0)) * userScale;
+          extraScaleY = 0.9 + h3 * 0.18;
+          extraScaleX = 1.09 - h3 * 0.13;
+          topLeanX = Math.sin(p * Math.PI * 6) * 5 * userScale;
+        } else {
+          // shyWiggle
+          const w = Math.sin(p * Math.PI * 6) * Math.sin(p * Math.PI);
+          extraHopY = (preset === 'float' ? -14 : 0) * userScale;
+          topLeanX = w * 14 * userScale;
+          headSquish = 0.1 * Math.sin(p * Math.PI);
+          bellyBulge = 0.05;
+        }
+      } else if (stateKey === 'drag') {
+        wobbleX = Math.sin(t * 17) * 3.5 * userScale;
+        extraScaleY = 1.05 + Math.sin(t * 14) * 0.03;
+        extraScaleX = 0.95;
+      } else {
+        // Idle + gentle preset breathing + autonomous micro-behaviors
+        if (preset === 'float') {
+          extraHopY = (-14 + Math.sin(t * 2.6) * 6) * userScale;
+          topLeanX = Math.sin(t * 1.9) * 3.5 * userScale;
+          extraScaleY = 1 + Math.sin(t * 2.6) * 0.025;
+        } else if (preset === 'chill') {
+          topLeanX = Math.sin(t * 1.6) * 6 * userScale;
+          extraScaleY = 1 + Math.sin(t * 2.2) * 0.022;
+          bellyBulge = Math.sin(t * 2.2) * 0.02;
+        } else {
+          topLeanX = Math.sin(t * 2.2) * 3.2 * userScale;
+          extraScaleY = 1 + Math.sin(t * 3.1) * 0.03;
+          extraScaleX = 1 - Math.sin(t * 3.1) * 0.02;
+          bellyBulge = Math.sin(t * 3.1) * 0.03;
+        }
+
+        // Autonomous idle micro-behavior overlay
+        if (animState.microType) {
+          const mp = clamp(animState.microElapsed / animState.microDuration, 0, 1);
+          if (animState.microType === 'tilt') {
+            const env = mp < 0.25 ? (mp / 0.25) : (mp > 0.75 ? ((1 - mp) / 0.25) : 1);
+            screenLeanX += animState.microDir * 14 * userScale * env;
+            extraRot += animState.microDir * 0.08 * env;
+          } else if (animState.microType === 'lookAround') {
+            if (mp > 0.18 && mp < 0.72) lookFlip = -1;
+            if ((mp > 0.15 && mp < 0.25) || (mp > 0.69 && mp < 0.79)) {
+              extraScaleY *= 0.93;
+              extraScaleX *= 1.07;
+            }
+          } else if (animState.microType === 'stretch') {
+            const env = Math.sin(mp * Math.PI);
+            extraScaleY *= (1 + 0.16 * env);
+            extraScaleX *= (1 - 0.10 * env);
+            bellyBulge -= 0.05 * env;
+          } else if (animState.microType === 'shake') {
+            const damp = 1 - mp;
+            wobbleX += Math.sin(mp * Math.PI * 10) * 7.5 * userScale * damp;
+            screenLeanX += Math.sin(mp * Math.PI * 10) * 5 * userScale * damp;
+          }
+        }
+      }
+
+      // Compute final source image (apply soft twilight blue tint during nap)
+      const srcImg = (stateKey === 'nap')
+        ? prepareTintedSource(img, sx, sy, fw, fh, 'rgba(46, 78, 158, 0.25)')
+        : img;
+      const srcX = (stateKey === 'nap') ? 0 : sx;
+      const srcY = (stateKey === 'nap') ? 0 : sy;
+
+      // Record & render translucent ghost afterimages for 'float' preset when moving
+      if (preset === 'float') {
+        animState.trailTick += dt;
+        const isMoving = stateKey === 'walk' || stateKey === 'drag' || Math.abs(estVx) > 20;
+        if (isMoving && animState.trailTick >= 0.045) {
+          animState.trailTick = 0;
+          animState.trail.unshift({
+            x: pet.x,
+            y: pet.y + extraHopY,
+            flipX: pet.dir * facingFlip * lookFlip,
+            scaleX: pet.squashX * extraScaleX,
+            scaleY: pet.squashY * extraScaleY
+          });
+          if (animState.trail.length > 4) animState.trail.pop();
+        } else if (!isMoving && animState.trail.length > 0 && animState.trailTick >= 0.05) {
+          animState.trailTick = 0;
+          animState.trail.pop();
+        }
+
+        const alphas = [0.22, 0.14, 0.08, 0.04];
+        for (let i = animState.trail.length - 1; i >= 0; i--) {
+          const tr = animState.trail[i];
+          ctx.save();
+          ctx.globalAlpha = alphas[i] || 0.05;
+          ctx.translate(Math.round(tr.x), Math.round(tr.y));
+          ctx.scale(tr.flipX * tr.scaleX, tr.scaleY);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(srcImg, srcX, srcY, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
+          ctx.restore();
+        }
+      }
+
+      // Combine screen-space lean into local flipped coordinates
+      const totalFlipX = pet.dir * facingFlip * lookFlip;
+      const combinedLeanX = topLeanX * facingFlip + screenLeanX * totalFlipX;
+
+      const contentW = drawW * (bounds.maxX - bounds.minX);
+      const contentH = drawH * (bounds.maxY - bounds.minY);
+      const headTopLocalY = -drawH + yOffset + drawH * bounds.minY;
+      const centerLocalX = -drawW / 2 + drawW * ((bounds.minX + bounds.maxX) / 2);
+
+      // Draw Main Character
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+
+      if (Math.abs(animState.dragAngle) > 0.004) {
+        // Scruff-hold physics: pivot around character's actual top-of-head!
+        const pivotX = Math.round(pet.x);
+        const pivotY = Math.round(pet.y + extraHopY + headTopLocalY * pet.squashY * extraScaleY);
+        ctx.translate(pivotX, pivotY);
+        ctx.rotate(animState.dragAngle);
+        ctx.translate(0, -headTopLocalY * pet.squashY * extraScaleY);
+      } else {
+        ctx.translate(Math.round(pet.x), Math.round(pet.y + extraHopY));
+      }
+
+      // 360° Frontflip pivots around character visual center
+      if (flipSpinRad > 0.001) {
+        const midY = headTopLocalY + contentH * 0.5;
+        ctx.translate(0, midY);
+        ctx.rotate(flipSpinRad * pet.dir);
+        ctx.translate(0, -midY);
+      }
+
+      // Apply local horizontal flip, squash/stretch, and gentle rotation
+      ctx.save();
+      ctx.scale(totalFlipX * pet.squashX * extraScaleX, pet.squashY * extraScaleY);
+      if (extraRot) ctx.rotate(extraRot * facingFlip);
+
+      drawSlicedSprite(
+        ctx,
+        srcImg, srcX, srcY, fw, fh,
+        -drawW / 2, -drawH + yOffset, drawW, drawH,
+        {
+          topLeanX: combinedLeanX,
+          wobbleX,
+          bellyBulge,
+          headSquish,
+          bounds
+        }
+      );
+
+      // Draw Universal Pixel Accessories attached to the deformed head top!
+      const headAnchorX = centerLocalX + combinedLeanX;
+      const headAnchorY = headTopLocalY + headSquish * drawH * 0.16;
+      ['halo', 'sprout', 'crown', 'shades'].forEach((accId) => {
+        if (accessories[accId]) {
+          drawPixelAccessory(ctx, accId, headAnchorX, headAnchorY, contentW, contentH, userScale, t);
+        }
+      });
+      ctx.restore();
+
+      // Draw State-Specific Pixel Emotion Overlays in crisp un-mirrored screen orientation
+      const overlayCenterX = (centerLocalX + combinedLeanX) * totalFlipX * pet.squashX * extraScaleX;
+      const overlayHeadTopY = headAnchorY * pet.squashY * extraScaleY;
+      drawEmotionOverlay(
+        ctx,
+        stateKey,
+        overlayCenterX,
+        overlayHeadTopY,
+        contentW * pet.squashX * extraScaleX,
+        contentH * pet.squashY * extraScaleY,
+        pet.dir * lookFlip,
+        userScale,
+        t,
+        {
+          trick: animState.saluteTrick,
+          microType: animState.microType,
+          microDir: animState.microDir,
+          microProgress: animState.microType ? clamp(animState.microElapsed / animState.microDuration, 0, 1) : 0
+        }
+      );
 
       ctx.restore();
     }
