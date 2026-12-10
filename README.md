@@ -1,6 +1,8 @@
 # 🤠 DangoPet 团子 · 轻量像素桌面宠物
 <img width="207" height="183" alt="屏幕截图 2026-12-09 224109" src="https://github.com/user-attachments/assets/cfe3891b-d6fb-42eb-adf6-43c7bb56a314" />
 
+![GitHub Downloads](https://img.shields.io/github/downloads/Lanceloy/dango-pet/total)
+
 一款轻量、极简、支持**云端热更新**与**零代码自定义角色导入**的 Windows 像素风桌面宠物与效率陪伴工具，由独立开发者 **Lance（Lanceloy / Lancito_Marco）** 原创设计与开发。
 
 > ⚡ **爱发电官方主页（创作者认证 & 支持开发）**：https://afdian.com/a/lanceloy
