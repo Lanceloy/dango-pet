@@ -10,6 +10,17 @@ window.PetApp.tools.register({
       <div class="section-label"><span>切换桌宠角色</span><span id="char-count"></span></div>
       <div class="char-list" id="char-list"></div>
 
+      <div id="bond-section" class="bond-box" style="display:none;">
+        <div class="bond-head">
+          <span id="bond-title">💞 心动契约 · Lv.1</span>
+          <span id="bond-value">15 / 100</span>
+        </div>
+        <div class="bond-bar-track">
+          <div class="bond-bar-fill" id="bond-bar-fill" style="width:15%;"></div>
+        </div>
+        <div class="bond-hint" id="bond-hint">单击 / 连点3次 / 摸头 / 投喂 / 右键互动可提升心动值</div>
+      </div>
+
       <div id="acc-section">
         <div class="section-label"><span>当前角色配件</span></div>
         <div class="acc-grid" id="acc-grid"></div>
@@ -61,6 +72,11 @@ window.PetApp.tools.register({
 
     const charListEl = container.querySelector('#char-list');
     const charCountEl = container.querySelector('#char-count');
+    const bondSectionEl = container.querySelector('#bond-section');
+    const bondTitleEl = container.querySelector('#bond-title');
+    const bondValueEl = container.querySelector('#bond-value');
+    const bondBarFillEl = container.querySelector('#bond-bar-fill');
+    const bondHintEl = container.querySelector('#bond-hint');
     const accSectionEl = container.querySelector('#acc-section');
     const accGridEl = container.querySelector('#acc-grid');
     const motionSectionEl = container.querySelector('#motion-section');
@@ -101,6 +117,25 @@ window.PetApp.tools.register({
       renderWardrobe();
     };
 
+    const renderBond = () => {
+      const activeChar = api.getCharacter();
+      if (!activeChar || typeof activeChar.getAffection !== 'function') {
+        bondSectionEl.style.display = 'none';
+        return;
+      }
+      const info = activeChar.getAffection(api.storage);
+      bondSectionEl.style.display = 'block';
+      bondTitleEl.textContent = `💞 心动契约 · ${info.title}`;
+      bondValueEl.textContent = `${info.value} / ${info.max}`;
+      bondBarFillEl.style.width = `${Math.max(4, Math.min(100, info.value))}%`;
+      if (info.level >= 3) {
+        bondHintEl.textContent = '✨ 契约已达最高阶：解锁专属偏爱台词与高频魅惑互动！';
+      } else {
+        const need = Math.max(1, info.next - info.value);
+        bondHintEl.textContent = `再提升 ${need} 点解锁下一阶段（连点3次有隐藏施法彩蛋✨）`;
+      }
+    };
+
     const renderLicense = () => {
       if (!window.PetApp.license) return;
       const st = window.PetApp.license.getState();
@@ -131,8 +166,11 @@ window.PetApp.tools.register({
 
       charListEl.innerHTML = '';
       chars.forEach((ch) => {
+        const locked = typeof api.isCharacterLocked === 'function' ? api.isCharacterLocked(ch) : false;
         const card = document.createElement('div');
-        card.className = 'char-card' + (ch.id === activeChar.id ? ' selected' : '');
+        card.className = 'char-card'
+          + (ch.id === activeChar.id ? ' selected' : '')
+          + (locked ? ' locked' : '');
 
         const leftWrap = document.createElement('div');
         leftWrap.className = 'char-left';
@@ -155,8 +193,14 @@ window.PetApp.tools.register({
         rightWrap.className = 'char-right';
 
         const badge = document.createElement('span');
-        badge.className = 'char-badge';
-        badge.textContent = ch.hidden ? '个人隐藏' : (ch.badge || ch.type);
+        badge.className = 'char-badge' + (locked ? ' locked' : (ch.proOnly ? ' pro' : ''));
+        if (locked) {
+          badge.textContent = '🔒 Pro 专属';
+        } else if (ch.proOnly) {
+          badge.textContent = '👑 ' + (ch.badge || 'Pro');
+        } else {
+          badge.textContent = ch.hidden ? '个人隐藏' : (ch.badge || ch.type);
+        }
         rightWrap.appendChild(badge);
 
         if (ch.isCustom) {
@@ -173,11 +217,21 @@ window.PetApp.tools.register({
 
         card.append(leftWrap, rightWrap);
         card.addEventListener('click', () => {
+          if (locked) {
+            api.setCharacter(ch.id); // triggers teaser speech
+            licForm.classList.remove('hidden');
+            licMsg.textContent = `🔒 激活 Pro 即可永久解锁「${ch.name}」与无限角色导入！`;
+            licMsg.style.color = '#b54218';
+            licInput.focus();
+            return;
+          }
           api.setCharacter(ch.id);
           renderWardrobe();
         });
         charListEl.appendChild(card);
       });
+
+      renderBond();
 
       const accList = activeChar.accessories || [];
       if (accList.length === 0) {
@@ -199,7 +253,6 @@ window.PetApp.tools.register({
         });
       }
 
-      // Single-PNG Motion Personality Switcher
       if (activeChar.isCustom && activeChar.isStaticSingle) {
         motionSectionEl.style.display = 'block';
         const curPreset = activeChar.motionPreset || 'jelly';
@@ -262,7 +315,7 @@ window.PetApp.tools.register({
       if (window.PetApp.license.isPro()) {
         window.PetApp.license.deactivate();
         licMsg.textContent = '';
-        renderLicense();
+        renderWardrobe();
         return;
       }
       licForm.classList.toggle('hidden');
@@ -281,9 +334,10 @@ window.PetApp.tools.register({
       if (res.ok) {
         licInput.value = '';
         api.audio.happy();
-        api.spawnParticles('star', 6);
-        api.say('👑 Pro 授权已解锁！无限自定义角色已就绪~', 3200, true);
-        renderLicense();
+        api.spawnParticles('crimsonHeart', 6);
+        api.spawnParticles('star', 4);
+        api.say('👑 Pro 授权已解锁！绯夜魅魔莉莉丝与无限导入已全部开放~', 3400, true);
+        renderWardrobe();
       }
     });
 
@@ -306,7 +360,8 @@ window.PetApp.tools.register({
     this.onShow = renderWardrobe;
     api.onScaleChanged(renderWardrobe);
     api.onPrefChanged(renderPrefs);
-    if (window.PetApp.license) window.PetApp.license.onChange(renderLicense);
+    if (api.onAffectionChanged) api.onAffectionChanged(renderBond);
+    if (window.PetApp.license) window.PetApp.license.onChange(renderWardrobe);
     renderWardrobe();
   }
 });

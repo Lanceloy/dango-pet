@@ -20,10 +20,20 @@ window.PetApp = window.PetApp || {};
     let showShadow = storage.get('showShadow', true) !== false;
     let quietMode = Boolean(storage.get('quietMode', false));
     const showHiddenChars = Boolean(storage.get('showHiddenChars', false));
+    function isCharLocked(ch) {
+      if (!ch || !ch.proOnly) return false;
+      return !(window.PetApp.license && window.PetApp.license.isPro());
+    }
+
     let activeChar = window.PetApp.characters.get(storage.get('characterId', 'cowboy-panda'), showHiddenChars);
+    if (isCharLocked(activeChar)) {
+      activeChar = window.PetApp.characters.get('cowboy-panda', showHiddenChars);
+    }
     let accessoriesMap = storage.get('accessories', {});
     const scaleListeners = [];
     const prefListeners = [];
+    const affectionListeners = [];
+    let dragLineCooldownUntil = 0;
 
     function emitPrefChange() {
       prefListeners.forEach((fn) => {
@@ -109,16 +119,18 @@ window.PetApp = window.PetApp || {};
     function spawnParticles(type, count = 5, customX, customY) {
       const sz = getSpriteSize();
       const ox = customX !== undefined ? customX : pet.x;
-      const oy = customY !== undefined ? customY : pet.y - sz * 0.75;
+      const oy = customY !== undefined ? customY : pet.y - sz * 0.72;
       for (let i = 0; i < count; i++) {
+        const isBat = type === 'bat';
+        const isArcane = type === 'arcane';
         particles.push({
           type,
-          x: ox + (Math.random() - 0.5) * 34,
-          y: oy + (Math.random() - 0.5) * 16,
-          vx: (Math.random() - 0.5) * (type === 'dust' ? 95 : 42),
-          vy: type === 'dust' ? -(25 + Math.random() * 45) : -(32 + Math.random() * 42),
+          x: ox + (Math.random() - 0.5) * (isBat || isArcane ? 64 : 36),
+          y: oy + (Math.random() - 0.5) * (isArcane ? 44 : 20),
+          vx: (Math.random() - 0.5) * (type === 'dust' ? 95 : (isBat ? 78 : 48)),
+          vy: type === 'dust' ? -(25 + Math.random() * 45) : -(34 + Math.random() * (isBat ? 52 : 42)),
           life: 0,
-          maxLife: type === 'zzz' ? 1.8 : 0.9 + Math.random() * 0.45
+          maxLife: type === 'zzz' ? 1.8 : (isBat ? 1.45 + Math.random() * 0.4 : 1.0 + Math.random() * 0.45)
         });
       }
     }
@@ -232,6 +244,81 @@ window.PetApp = window.PetApp || {};
       ctx.restore();
     }
 
+    // Glowing crimson-violet pixel heart (Lilith signature particle)
+    function drawCrimsonHeart(x, y, alpha) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const s = 3;
+      const map = [
+        '.vv.vv.',
+        'vrrvrrv',
+        'vrhrrrv',
+        '.vrrrv.',
+        '..vrv..',
+        '...v...'
+      ];
+      const pal = { v: '#6d1b4b', r: '#e91e63', h: '#ff9ec7' };
+      for (let r = 0; r < map.length; r++) {
+        for (let c = 0; c < map[r].length; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(Math.round(x + c * s), Math.round(y + r * s), s, s);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // Animated 2-frame flapping pixel mini-bat
+    function drawPixelBat(x, y, alpha, life) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const s = 2;
+      const flap = Math.floor(life * 10) % 2 === 0;
+      const map = flap
+        ? [
+            'k.......k',
+            'kk.k.k.kk',
+            'kkkkrkkkk',
+            '.kkvvvkk.',
+            '...kvk...'
+          ]
+        : [
+            '...k.k...',
+            '.kkkrkkk.',
+            'kkkvvvkkk',
+            'kk..k..kk',
+            'k.......k'
+          ];
+      const pal = { k: '#1e1026', v: '#5e1a4a', r: '#ff3868' };
+      for (let r = 0; r < map.length; r++) {
+        for (let c = 0; c < map[r].length; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(Math.round(x + c * s), Math.round(y + r * s), s, s);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // Arcane magenta-violet twinkling magic sparkle
+    function drawArcaneSparkle(x, y, alpha, life) {
+      ctx.save();
+      ctx.globalAlpha = alpha * (0.65 + 0.35 * Math.sin(life * 18));
+      const s = 3;
+      const ox = Math.round(x);
+      const oy = Math.round(y);
+      ctx.fillStyle = '#c84bff';
+      ctx.fillRect(ox + s, oy, s, s * 3);
+      ctx.fillRect(ox, oy + s, s * 3, s);
+      ctx.fillStyle = '#ffd1f3';
+      ctx.fillRect(ox + s, oy + s, s, s);
+      ctx.restore();
+    }
+
     let lastTime = performance.now();
     let zzzTimer = 0;
 
@@ -318,14 +405,18 @@ window.PetApp = window.PetApp || {};
               }
               if (pet.eatTimer >= 1.15) {
                 if (!quietMode) audio.eat();
-                spawnParticles('heart', 4);
                 const idx = foods.indexOf(pet.targetFood);
                 if (idx >= 0) foods.splice(idx, 1);
                 pet.targetFood.eaten = true;
                 pet.targetFood = null;
-                pet.state = 'petted';
-                pet.stateTimer = 1.4;
-                say(activeChar.lines.eat || '啊呜~ 真香！', 2200);
+                if (typeof activeChar.onEatComplete === 'function' && activeChar.onEatComplete(api)) {
+                  // Handled by character hook
+                } else {
+                  spawnParticles('heart', 4);
+                  pet.state = 'petted';
+                  pet.stateTimer = 1.4;
+                  say(activeChar.lines.eat || '啊呜~ 真香！', 2200);
+                }
               }
             }
           }
@@ -363,7 +454,9 @@ window.PetApp = window.PetApp || {};
             pet.state = 'nap';
             say(activeChar.lines.nap || '打个盹… Zzz', 2400);
           } else if (pet.stateTimer <= 0) {
-            if (!focusMode && !quietMode && Math.random() < 0.65) {
+            if (!focusMode && !quietMode && typeof activeChar.onIdleCheck === 'function' && activeChar.onIdleCheck(api)) {
+              // Handled by character autonomous idle behavior (e.g., late-night wine sip)
+            } else if (!focusMode && !quietMode && Math.random() < 0.65) {
               pet.state = 'walk';
               pet.dir = Math.random() < 0.5 ? -1 : 1;
               pet.stateTimer = 2.2 + Math.random() * 3.5;
@@ -413,6 +506,9 @@ window.PetApp = window.PetApp || {};
       for (const p of particles) {
         const alpha = Math.max(0, 1 - p.life / p.maxLife);
         if (p.type === 'heart') drawPixelHeart(p.x, p.y, alpha);
+        else if (p.type === 'crimsonHeart') drawCrimsonHeart(p.x, p.y, alpha);
+        else if (p.type === 'bat') drawPixelBat(p.x, p.y, alpha, p.life);
+        else if (p.type === 'arcane') drawArcaneSparkle(p.x, p.y, alpha, p.life);
         else if (p.type === 'star') drawPixelStar(p.x, p.y, alpha);
         else if (p.type === 'zzz') {
           ctx.save();
@@ -493,7 +589,14 @@ window.PetApp = window.PetApp || {};
       if (pet.isDragging) {
         const dx = e.clientX - pet.lastMouseX;
         const dy = e.clientY - pet.lastMouseY;
-        if (Math.hypot(dx, dy) > 3) pet.dragMoved = true;
+        if (!pet.dragMoved && Math.hypot(dx, dy) > 3) {
+          pet.dragMoved = true;
+          const nowDrag = performance.now();
+          if (typeof activeChar.onDragStart === 'function' && nowDrag >= dragLineCooldownUntil) {
+            dragLineCooldownUntil = nowDrag + 6000;
+            activeChar.onDragStart(api);
+          }
+        }
 
         pet.vx = dx * 22;
         pet.vy = dy * 22;
@@ -522,13 +625,17 @@ window.PetApp = window.PetApp || {};
             pet.petRubScore = 0;
             pet.petCooldownUntil = now + 3000;
             pet.idleTime = 0;
-            if (pet.state !== 'eat') {
-              pet.state = 'petted';
-              pet.stateTimer = 2.0;
+            if (pet.state !== 'eat' && typeof activeChar.onPet === 'function' && activeChar.onPet(api)) {
+              // Handled by character hook
+            } else {
+              if (pet.state !== 'eat') {
+                pet.state = 'petted';
+                pet.stateTimer = 2.0;
+              }
+              spawnParticles('heart', 3);
+              if (!quietMode) audio.happy();
+              say(activeChar.lines.petted || '呼噜呼噜~', 2400);
             }
-            spawnParticles('heart', 3);
-            if (!quietMode) audio.happy();
-            say(activeChar.lines.petted || '呼噜呼噜~', 2400);
           }
         }
       } else {
@@ -543,15 +650,20 @@ window.PetApp = window.PetApp || {};
 
       if (!pet.dragMoved) {
         pet.idleTime = 0;
-        pet.state = 'salute';
-        pet.stateTimer = 1.1;
-        pet.squashX = 0.92;
-        pet.squashY = 1.1;
-        spawnParticles('star', 3);
-        if (!quietMode) audio.pop();
-        const pool = focusMode ? (activeChar.lines.focus || []) : (activeChar.lines.chat || []);
-        if (pool.length > 0) {
-          say(pool[Math.floor(Math.random() * pool.length)], 3000, true);
+        if (!focusMode && typeof activeChar.onClick === 'function' && activeChar.onClick(api)) {
+          pet.squashX = 0.93;
+          pet.squashY = 1.08;
+        } else {
+          pet.state = 'salute';
+          pet.stateTimer = 1.1;
+          pet.squashX = 0.92;
+          pet.squashY = 1.1;
+          spawnParticles('star', 3);
+          if (!quietMode) audio.pop();
+          const pool = focusMode ? (activeChar.lines.focus || []) : (activeChar.lines.chat || []);
+          if (pool.length > 0) {
+            say(pool[Math.floor(Math.random() * pool.length)], 3000, true);
+          }
         }
       } else {
         pet.vx = Math.max(-750, Math.min(750, pet.vx));
@@ -588,7 +700,10 @@ window.PetApp = window.PetApp || {};
 
       if (customId) {
         const def = (activeChar.customActions || []).find((a) => a.id === customId);
-        if (def) triggerAction(def.id, def.duration || 1.4, def.particle || 'star', def.line, def.sfx || 'happy');
+        if (def) {
+          if (typeof def.run === 'function') def.run(api);
+          else triggerAction(def.id, def.duration || 1.4, def.particle || 'star', def.line, def.sfx || 'happy');
+        }
         return;
       }
 
@@ -711,11 +826,28 @@ window.PetApp = window.PetApp || {};
         emitPrefChange();
       },
       onPrefChanged(fn) { prefListeners.push(fn); },
+      setState(stateName, duration) {
+        pet.state = stateName;
+        if (duration !== undefined) pet.stateTimer = duration;
+        pet.idleTime = 0;
+      },
+      notifyAffectionChanged(info) {
+        affectionListeners.forEach((fn) => {
+          try { fn(info); } catch (_) {}
+        });
+      },
+      onAffectionChanged(fn) { affectionListeners.push(fn); },
+      isCharacterLocked: isCharLocked,
       getCharacter() { return activeChar; },
       setCharacter(charId) {
         const allowHidden = Boolean(storage.get('showHiddenChars', false));
         const next = window.PetApp.characters.get(charId, allowHidden);
-        if (!next) return;
+        if (!next) return false;
+        if (isCharLocked(next)) {
+          if (!quietMode) audio.pop();
+          say(next.proTeaser || `👑「${next.name}」为 Pro 专属角色，输入激活码即可解锁！`, 3400, true);
+          return false;
+        }
         activeChar = next;
         storage.set('characterId', activeChar.id);
         panelTitle.textContent = activeChar.shortTitle || `✨ ${activeChar.name}`;
@@ -723,9 +855,11 @@ window.PetApp = window.PetApp || {};
         pet.stateTimer = 1.2;
         pet.squashX = 0.88;
         pet.squashY = 1.14;
-        spawnParticles('star', 5);
+        spawnParticles(next.id === 'lilith-succubus' ? 'crimsonHeart' : 'star', 5);
+        if (next.id === 'lilith-succubus') spawnParticles('bat', 2);
         if (!quietMode) audio.happy();
         say(activeChar.lines.greeting || `你好，我是 ${activeChar.name}！`, 2800, true);
+        return true;
       },
       getAccessories() { return getCharAccessories(); },
       toggleAccessory(accId) {
@@ -747,6 +881,13 @@ window.PetApp = window.PetApp || {};
       },
       onScaleChanged(fn) { scaleListeners.push(fn); },
       start() {
+        if (window.PetApp.license && window.PetApp.license.onChange) {
+          window.PetApp.license.onChange((st) => {
+            if (!st.isPro && activeChar && activeChar.proOnly) {
+              api.setCharacter('cowboy-panda');
+            }
+          });
+        }
         panelTitle.textContent = activeChar.shortTitle || `✨ ${activeChar.name}`;
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
