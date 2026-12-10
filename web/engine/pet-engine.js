@@ -40,6 +40,7 @@ window.PetApp = window.PetApp || {};
     let thunderboltMode = false;
     let thunderboltHolding = false;
     let thunderboltHoldTimer = 0;
+    let thunderboltArmedAt = 0;
     let thunderboltVoiceCooldownUntil = 0;
     let thunderboltSfxCooldownUntil = 0;
     let pointerX = Math.round(window.innerWidth * 0.5);
@@ -47,6 +48,17 @@ window.PetApp = window.PetApp || {};
     const lightningBolts = [];
     const impactRings = [];
     let zapAudioCtx = null;
+
+    // Shared Electron mouse-ignore state (prevents desync between Thunderbolt mode & blur/mousemove)
+    let electronIsIgnoring = true;
+    function setElectronIgnoreMouse(flag, force = false) {
+      if (!IS_ELECTRON || !window.desktopPet || !window.desktopPet.setIgnoreMouse) return;
+      const next = Boolean(flag);
+      if (force || electronIsIgnoring !== next) {
+        electronIsIgnoring = next;
+        window.desktopPet.setIgnoreMouse(next);
+      }
+    }
 
     // Create floating pixel HUD banner for Thunderbolt aim mode
     let thunderboltHud = document.getElementById('thunderbolt-hud');
@@ -232,48 +244,69 @@ window.PetApp = window.PetApp || {};
       pet.dir = tx >= pet.x ? 1 : -1;
       pet.idleTime = 0;
       pet.state = 'thunderbolt';
-      pet.stateTimer = isSweep ? 0.35 : 0.72;
+      pet.stateTimer = isSweep ? 0.35 : 0.78;
 
       if (!isSweep) {
-        pet.squashX = 1.18;
-        pet.squashY = 0.84;
+        pet.squashX = 1.2;
+        pet.squashY = 0.82;
       }
 
       // Launch from Pikachu's charged cheeks/body
       const ox = pet.x + pet.dir * sz * 0.16;
       const oy = pet.y - sz * 0.52;
-      const geom = buildBoltGeometry(ox, oy, tx, ty, isSweep);
+      const dist = Math.hypot(tx - ox, ty - oy);
 
-      lightningBolts.push({
-        x1: ox,
-        y1: oy,
-        x2: tx,
-        y2: ty,
-        main: geom.main,
-        branches: geom.branches,
-        isSweep,
-        life: 0,
-        maxLife: isSweep ? 0.14 : 0.42,
-        rejitTimer: 0
-      });
+      if (!isSweep && dist < Math.max(44, sz * 0.32)) {
+        // Clicking directly on Pikachu unleashes a 360° radial Discharge burst!
+        const burstCount = 6;
+        const burstRadius = Math.max(130, sz * 1.15);
+        for (let k = 0; k < burstCount; k++) {
+          const ang = (k / burstCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+          const bx = ox + Math.cos(ang) * burstRadius;
+          const by = oy + Math.sin(ang) * burstRadius;
+          const g = buildBoltGeometry(ox, oy, bx, by, false);
+          lightningBolts.push({
+            x1: ox, y1: oy, x2: bx, y2: by,
+            main: g.main, branches: g.branches,
+            isSweep: false, life: 0, maxLife: 0.45, rejitTimer: 0
+          });
+        }
+        impactRings.push({ x: ox, y: oy, maxR: Math.max(84, sz * 0.75), life: 0, maxLife: 0.42 });
+        spawnParticles('electricSpark', 18, ox, oy);
+      } else {
+        const geom = buildBoltGeometry(ox, oy, tx, ty, isSweep);
+        lightningBolts.push({
+          x1: ox,
+          y1: oy,
+          x2: tx,
+          y2: ty,
+          main: geom.main,
+          branches: geom.branches,
+          isSweep,
+          life: 0,
+          maxLife: isSweep ? 0.16 : 0.48,
+          rejitTimer: 0
+        });
 
-      impactRings.push({
-        x: tx,
-        y: ty,
-        maxR: isSweep ? 32 : 62,
-        life: 0,
-        maxLife: isSweep ? 0.22 : 0.38
-      });
+        impactRings.push({
+          x: tx,
+          y: ty,
+          maxR: isSweep ? 34 : 68,
+          life: 0,
+          maxLife: isSweep ? 0.24 : 0.42
+        });
 
-      // Explosive pixel electric sparks at impact target + Pikachu cheeks
-      spawnParticles('electricSpark', isSweep ? 5 : 14, tx, ty);
-      spawnParticles('electricSpark', isSweep ? 2 : 5, ox, oy);
+        // Explosive pixel electric sparks at impact target + Pikachu cheeks
+        spawnParticles('electricSpark', isSweep ? 5 : 16, tx, ty);
+        spawnParticles('electricSpark', isSweep ? 2 : 6, ox, oy);
+      }
+
       playThunderboltSfx(isSweep);
 
       const nowMs = performance.now();
       if (!isSweep || nowMs >= thunderboltVoiceCooldownUntil) {
         if (nowMs >= thunderboltVoiceCooldownUntil) {
-          thunderboltVoiceCooldownUntil = nowMs + 2200;
+          thunderboltVoiceCooldownUntil = nowMs + 2000;
           say(THUNDERBOLT_LINES[Math.floor(Math.random() * THUNDERBOLT_LINES.length)], 2000, true);
         }
       }
@@ -294,17 +327,17 @@ window.PetApp = window.PetApp || {};
       stage.classList.toggle('thunderbolt-aiming', thunderboltMode);
 
       if (thunderboltMode) {
+        thunderboltArmedAt = performance.now() + 90;
         pet.idleTime = 0;
         if (pet.state === 'nap' || pet.state === 'walk') pet.state = 'idle';
         stage.style.cursor = 'crosshair';
-        if (IS_ELECTRON && window.desktopPet && window.desktopPet.setIgnoreMouse) {
-          window.desktopPet.setIgnoreMouse(false);
-        }
+        setElectronIgnoreMouse(false, true);
         spawnParticles('electricSpark', 8);
         playThunderboltSfx(true);
         say('⚡ 十万伏特蓄电完成！鼠标点哪里我就电哪里！（右键或按 ESC 退出）', 3200, true);
       } else {
         stage.style.cursor = 'default';
+        setElectronIgnoreMouse(true, true);
         say('皮卡~ 十万伏特收工啦！⚡', 1800, true);
       }
       emitThunderboltChange();
@@ -867,9 +900,44 @@ window.PetApp = window.PetApp || {};
       }
     }
 
+    function drawThunderboltReticle(mx, my, t) {
+      ctx.save();
+      const pulse = 1 + 0.14 * Math.sin(t * 14);
+      const r = 13 * pulse;
+      ctx.strokeStyle = 'rgba(255, 224, 40, 0.92)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(mx, my, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.lineWidth = 1.5;
+      const g = 6;
+      const l = 19;
+      ctx.beginPath();
+      ctx.moveTo(mx - l, my); ctx.lineTo(mx - g, my);
+      ctx.moveTo(mx + g, my); ctx.lineTo(mx + l, my);
+      ctx.moveTo(mx, my - l); ctx.lineTo(mx, my - g);
+      ctx.moveTo(mx, my + g); ctx.lineTo(mx, my + l);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff566';
+      ctx.fillRect(Math.round(mx - 2), Math.round(my - 2), 4, 4);
+      ctx.restore();
+    }
+
     function render() {
       ctx.clearRect(0, 0, W, H);
       ctx.imageSmoothingEnabled = false;
+
+      // CRITICAL for Windows Electron transparent windows:
+      // Pixels with alpha === 0 are treated as click-through by Windows DWM even when
+      // setIgnoreMouseEvents(false) is set. A 0.012 alpha veil is invisible to human eyes
+      // yet guarantees 100% of screen pixels catch left/right clicks during Thunderbolt mode!
+      if (thunderboltMode) {
+        ctx.fillStyle = 'rgba(255, 238, 110, 0.014)';
+        ctx.fillRect(0, 0, W, H);
+      }
 
       const groundY = getGroundY();
       const sz = getSpriteSize();
@@ -892,6 +960,9 @@ window.PetApp = window.PetApp || {};
       });
 
       drawLightningFX();
+      if (thunderboltMode) {
+        drawThunderboltReticle(pointerX, pointerY, pet.animTime);
+      }
 
       for (const p of particles) {
         const alpha = Math.max(0, 1 - p.life / p.maxLife);
@@ -964,6 +1035,7 @@ window.PetApp = window.PetApp || {};
     stage.addEventListener('mousedown', (e) => {
       hideCtxMenu();
       if (thunderboltMode) {
+        if (performance.now() < thunderboltArmedAt) return;
         if (e.button === 2) {
           e.preventDefault();
           setThunderboltMode(false);
@@ -1173,20 +1245,23 @@ window.PetApp = window.PetApp || {};
 
     // Electron Smart Mouse Passthrough
     if (IS_ELECTRON) {
-      let isIgnoring = true;
       let pointerDown = false;
       let lastCheck = 0;
 
-      const setIgnore = (flag) => {
-        if (isIgnoring !== flag) {
-          isIgnoring = flag;
-          window.desktopPet.setIgnoreMouse(flag);
+      window.addEventListener('mousedown', () => { pointerDown = true; setElectronIgnoreMouse(false); }, true);
+      window.addEventListener('mouseup', () => {
+        pointerDown = false;
+        if (thunderboltMode) setElectronIgnoreMouse(false);
+      }, true);
+      window.addEventListener('blur', () => {
+        pointerDown = false;
+        // Never restore mouse passthrough while Thunderbolt aiming is active!
+        if (!thunderboltMode) {
+          setElectronIgnoreMouse(true);
+        } else {
+          setElectronIgnoreMouse(false, true);
         }
-      };
-
-      window.addEventListener('mousedown', () => { pointerDown = true; setIgnore(false); }, true);
-      window.addEventListener('mouseup', () => { pointerDown = false; }, true);
-      window.addEventListener('blur', () => { pointerDown = false; setIgnore(true); });
+      });
 
       const isInteractivePoint = (mx, my) => {
         if (thunderboltMode) return true;
@@ -1204,11 +1279,15 @@ window.PetApp = window.PetApp || {};
       };
 
       window.addEventListener('mousemove', (e) => {
+        if (thunderboltMode) {
+          setElectronIgnoreMouse(false);
+          return;
+        }
         if (pointerDown) return;
         const now = performance.now();
         if (now - lastCheck < 25) return;
         lastCheck = now;
-        setIgnore(!isInteractivePoint(e.clientX, e.clientY));
+        setElectronIgnoreMouse(!isInteractivePoint(e.clientX, e.clientY));
       }, { passive: true });
     }
 

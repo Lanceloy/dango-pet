@@ -730,6 +730,8 @@ html.electron-mode #browser-taskbar { display: none !important; }
 /* === Pikachu Thunderbolt (十万伏特 · 指哪电哪) HUD & Skill Box === */
 #stage.thunderbolt-aiming {
   cursor: crosshair !important;
+  /* Non-zero alpha keeps Windows transparent Electron window clickable across 100% of screen */
+  background: rgba(255, 238, 110, 0.015) !important;
 }
 
 #thunderbolt-hud {
