@@ -33,7 +33,34 @@ window.PetApp = window.PetApp || {};
     const scaleListeners = [];
     const prefListeners = [];
     const affectionListeners = [];
+    const thunderboltListeners = [];
     let dragLineCooldownUntil = 0;
+
+    // === Thunderbolt (十万伏特 · 指哪电哪) State ===
+    let thunderboltMode = false;
+    let thunderboltHolding = false;
+    let thunderboltHoldTimer = 0;
+    let thunderboltVoiceCooldownUntil = 0;
+    let thunderboltSfxCooldownUntil = 0;
+    let pointerX = Math.round(window.innerWidth * 0.5);
+    let pointerY = Math.round(window.innerHeight * 0.5);
+    const lightningBolts = [];
+    const impactRings = [];
+    let zapAudioCtx = null;
+
+    // Create floating pixel HUD banner for Thunderbolt aim mode
+    let thunderboltHud = document.getElementById('thunderbolt-hud');
+    if (!thunderboltHud) {
+      thunderboltHud = document.createElement('div');
+      thunderboltHud.id = 'thunderbolt-hud';
+      thunderboltHud.className = 'hidden';
+      thunderboltHud.innerHTML = `
+        <span class="tb-hud-text">⚡ 十万伏特瞄准中：左键点哪电哪（按住可扫射）｜ 右键 / ESC 退出</span>
+        <button class="icon-btn tb-hud-exit" id="btn-exit-thunderbolt">✖ 退出</button>
+      `;
+      document.body.appendChild(thunderboltHud);
+    }
+    const btnExitThunderbolt = thunderboltHud.querySelector('#btn-exit-thunderbolt');
 
     function emitPrefChange() {
       prefListeners.forEach((fn) => {
@@ -89,6 +116,207 @@ window.PetApp = window.PetApp || {};
     const foods = [];
     const particles = [];
 
+    const THUNDERBOLT_LINES = [
+      '皮卡——丘——！！⚡',
+      '十万伏特！！⚡⚡',
+      '噼里啪啦！精准命中！⚡',
+      '皮卡皮卡！高压电流发射！⚡✨',
+      '看招！十万伏特全功率输出！⚡'
+    ];
+
+    function playThunderboltSfx(isSweep = false) {
+      if (quietMode) return;
+      if (audio && typeof audio.isMuted === 'function' && audio.isMuted()) return;
+      const nowMs = performance.now();
+      if (nowMs < thunderboltSfxCooldownUntil) return;
+      thunderboltSfxCooldownUntil = nowMs + (isSweep ? 150 : 90);
+
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!zapAudioCtx) zapAudioCtx = new AC();
+        if (zapAudioCtx.state === 'suspended') zapAudioCtx.resume();
+
+        const t0 = zapAudioCtx.currentTime;
+        const dur = isSweep ? 0.14 : 0.34;
+
+        // 1. Filtered electric noise crackle
+        const bufSize = Math.floor(zapAudioCtx.sampleRate * dur);
+        const buf = zapAudioCtx.createBuffer(1, bufSize, zapAudioCtx.sampleRate);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          const env = Math.pow(1 - i / bufSize, 1.3);
+          const crackle = (Math.random() < 0.12 ? 1.8 : 0.65);
+          ch[i] = (Math.random() * 2 - 1) * env * crackle;
+        }
+        const noise = zapAudioCtx.createBufferSource();
+        noise.buffer = buf;
+
+        const bp = zapAudioCtx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(isSweep ? 2600 : 3400, t0);
+        bp.frequency.exponentialRampToValueAtTime(700, t0 + dur);
+        bp.Q.value = 1.4;
+
+        const nGain = zapAudioCtx.createGain();
+        nGain.gain.setValueAtTime(isSweep ? 0.12 : 0.22, t0);
+        nGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+
+        noise.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(zapAudioCtx.destination);
+        noise.start(t0);
+
+        // 2. Electric sawtooth zap sweep
+        const osc = zapAudioCtx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(isSweep ? 480 : 660, t0);
+        osc.frequency.exponentialRampToValueAtTime(120, t0 + dur * 0.9);
+
+        const oGain = zapAudioCtx.createGain();
+        oGain.gain.setValueAtTime(isSweep ? 0.05 : 0.095, t0);
+        oGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur * 0.9);
+
+        osc.connect(oGain);
+        oGain.connect(zapAudioCtx.destination);
+        osc.start(t0);
+        osc.stop(t0 + dur);
+      } catch (_) {}
+    }
+
+    // Build jagged lightning polyline between (x1, y1) and (x2, y2)
+    function buildJaggedPolyline(x1, y1, x2, y2, segments, spread) {
+      const pts = [{ x: x1, y: y1 }];
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      for (let i = 1; i < segments; i++) {
+        const t = i / segments;
+        // Taper displacement slightly at endpoints so origin & target stay pinpoint accurate
+        const taper = Math.sin(t * Math.PI);
+        const offset = (Math.random() - 0.5) * 2 * spread * taper;
+        pts.push({
+          x: x1 + dx * t + nx * offset,
+          y: y1 + dy * t + ny * offset
+        });
+      }
+      pts.push({ x: x2, y: y2 });
+      return pts;
+    }
+
+    function buildBoltGeometry(x1, y1, x2, y2, isSweep) {
+      const dist = Math.hypot(x2 - x1, y2 - y1);
+      const segs = Math.max(6, Math.min(20, Math.round(dist / 36)));
+      const spread = Math.min(54, Math.max(14, dist * 0.11));
+      const main = buildJaggedPolyline(x1, y1, x2, y2, segs, spread);
+
+      const branches = [];
+      const branchCount = isSweep ? 2 : 4;
+      for (let b = 0; b < branchCount; b++) {
+        const idx = Math.max(1, Math.min(main.length - 2, Math.floor((0.2 + Math.random() * 0.65) * main.length)));
+        const origin = main[idx];
+        const baseAngle = Math.atan2(y2 - y1, x2 - x1);
+        const sideAngle = baseAngle + (Math.random() < 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.65);
+        const bLen = Math.max(28, Math.min(130, dist * (0.18 + Math.random() * 0.2)));
+        const bx2 = origin.x + Math.cos(sideAngle) * bLen;
+        const by2 = origin.y + Math.sin(sideAngle) * bLen;
+        branches.push(buildJaggedPolyline(origin.x, origin.y, bx2, by2, 4, 16));
+      }
+      return { main, branches };
+    }
+
+    function fireThunderboltAt(tx, ty, isSweep = false) {
+      const sz = getSpriteSize();
+      pet.dir = tx >= pet.x ? 1 : -1;
+      pet.idleTime = 0;
+      pet.state = 'thunderbolt';
+      pet.stateTimer = isSweep ? 0.35 : 0.72;
+
+      if (!isSweep) {
+        pet.squashX = 1.18;
+        pet.squashY = 0.84;
+      }
+
+      // Launch from Pikachu's charged cheeks/body
+      const ox = pet.x + pet.dir * sz * 0.16;
+      const oy = pet.y - sz * 0.52;
+      const geom = buildBoltGeometry(ox, oy, tx, ty, isSweep);
+
+      lightningBolts.push({
+        x1: ox,
+        y1: oy,
+        x2: tx,
+        y2: ty,
+        main: geom.main,
+        branches: geom.branches,
+        isSweep,
+        life: 0,
+        maxLife: isSweep ? 0.14 : 0.42,
+        rejitTimer: 0
+      });
+
+      impactRings.push({
+        x: tx,
+        y: ty,
+        maxR: isSweep ? 32 : 62,
+        life: 0,
+        maxLife: isSweep ? 0.22 : 0.38
+      });
+
+      // Explosive pixel electric sparks at impact target + Pikachu cheeks
+      spawnParticles('electricSpark', isSweep ? 5 : 14, tx, ty);
+      spawnParticles('electricSpark', isSweep ? 2 : 5, ox, oy);
+      playThunderboltSfx(isSweep);
+
+      const nowMs = performance.now();
+      if (!isSweep || nowMs >= thunderboltVoiceCooldownUntil) {
+        if (nowMs >= thunderboltVoiceCooldownUntil) {
+          thunderboltVoiceCooldownUntil = nowMs + 2200;
+          say(THUNDERBOLT_LINES[Math.floor(Math.random() * THUNDERBOLT_LINES.length)], 2000, true);
+        }
+      }
+    }
+
+    function emitThunderboltChange() {
+      thunderboltListeners.forEach((fn) => {
+        try { fn(thunderboltMode); } catch (_) {}
+      });
+    }
+
+    function setThunderboltMode(flag) {
+      const next = Boolean(flag);
+      if (thunderboltMode === next) return;
+      thunderboltMode = next;
+      thunderboltHolding = false;
+      thunderboltHud.classList.toggle('hidden', !thunderboltMode);
+      stage.classList.toggle('thunderbolt-aiming', thunderboltMode);
+
+      if (thunderboltMode) {
+        pet.idleTime = 0;
+        if (pet.state === 'nap' || pet.state === 'walk') pet.state = 'idle';
+        stage.style.cursor = 'crosshair';
+        if (IS_ELECTRON && window.desktopPet && window.desktopPet.setIgnoreMouse) {
+          window.desktopPet.setIgnoreMouse(false);
+        }
+        spawnParticles('electricSpark', 8);
+        playThunderboltSfx(true);
+        say('⚡ 十万伏特蓄电完成！鼠标点哪里我就电哪里！（右键或按 ESC 退出）', 3200, true);
+      } else {
+        stage.style.cursor = 'default';
+        say('皮卡~ 十万伏特收工啦！⚡', 1800, true);
+      }
+      emitThunderboltChange();
+    }
+
+    if (btnExitThunderbolt) {
+      btnExitThunderbolt.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setThunderboltMode(false);
+      });
+    }
+
     function resizeCanvas() {
       W = window.innerWidth;
       H = window.innerHeight;
@@ -123,6 +351,22 @@ window.PetApp = window.PetApp || {};
       for (let i = 0; i < count; i++) {
         const isBat = type === 'bat';
         const isArcane = type === 'arcane';
+        const isSpark = type === 'electricSpark';
+        if (isSpark) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 95 + Math.random() * 210;
+          particles.push({
+            type,
+            x: ox + (Math.random() - 0.5) * 14,
+            y: oy + (Math.random() - 0.5) * 14,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 35,
+            life: 0,
+            maxLife: 0.28 + Math.random() * 0.28,
+            size: Math.random() < 0.4 ? 5 : 3
+          });
+          continue;
+        }
         particles.push({
           type,
           x: ox + (Math.random() - 0.5) * (isBat || isArcane ? 64 : 36),
@@ -319,6 +563,106 @@ window.PetApp = window.PetApp || {};
       ctx.restore();
     }
 
+    function drawElectricSpark(p, alpha) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const s = p.size || 4;
+      const ox = Math.round(p.x);
+      const oy = Math.round(p.y);
+      ctx.fillStyle = '#ffbf00';
+      ctx.fillRect(ox - 1, oy - 1, s + 2, s + 2);
+      ctx.fillStyle = alpha > 0.55 ? '#ffffff' : '#fff04d';
+      ctx.fillRect(ox, oy, s, s);
+      ctx.restore();
+    }
+
+    function strokePolyline(pts) {
+      if (!pts || pts.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.stroke();
+    }
+
+    function drawLightningFX() {
+      if (lightningBolts.length === 0 && impactRings.length === 0) return;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // 1. Impact shockwave rings & target flash
+      for (const ring of impactRings) {
+        const prog = ring.life / ring.maxLife;
+        const alpha = Math.max(0, 1 - prog);
+        const r = 8 + ring.maxR * (1 - Math.pow(1 - prog, 2));
+
+        // Bright golden radial blast at target
+        if (prog < 0.55) {
+          const blastA = (1 - prog / 0.55) * 0.65;
+          const g = ctx.createRadialGradient(ring.x, ring.y, 2, ring.x, ring.y, r * 0.9);
+          g.addColorStop(0, `rgba(255, 255, 255, ${blastA.toFixed(2)})`);
+          g.addColorStop(0.45, `rgba(255, 232, 56, ${(blastA * 0.8).toFixed(2)})`);
+          g.addColorStop(1, 'rgba(255, 200, 0, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(ring.x, ring.y, r * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Outer electric ring
+        ctx.strokeStyle = `rgba(255, 224, 48, ${(alpha * 0.9).toFixed(2)})`;
+        ctx.lineWidth = Math.max(1.5, 4.5 * alpha);
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Crisp inner white ring
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.85).toFixed(2)})`;
+        ctx.lineWidth = Math.max(1, 2 * alpha);
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, r * 0.68, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 2. Multi-layer jagged Thunderbolt beams
+      for (const b of lightningBolts) {
+        const alpha = Math.max(0, 1 - b.life / b.maxLife);
+        const baseW = b.isSweep ? 0.72 : 1.0;
+
+        // Layer 1: Wide warm electric outer glow
+        ctx.strokeStyle = `rgba(255, 210, 20, ${(alpha * 0.36).toFixed(2)})`;
+        ctx.lineWidth = 17 * baseW * (0.55 + 0.45 * alpha);
+        strokePolyline(b.main);
+
+        // Layer 2: Intense golden-yellow main bolt + forks
+        ctx.strokeStyle = `rgba(255, 238, 64, ${(alpha * 0.95).toFixed(2)})`;
+        ctx.lineWidth = 6.5 * baseW * (0.5 + 0.5 * alpha);
+        strokePolyline(b.main);
+
+        ctx.lineWidth = 3.2 * baseW * alpha;
+        for (const br of b.branches) strokePolyline(br);
+
+        // Layer 3: Blinding white-hot inner core
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 2.6 * baseW * alpha;
+        strokePolyline(b.main);
+
+        ctx.lineWidth = 1.3 * baseW * alpha;
+        for (const br of b.branches) strokePolyline(br);
+
+        // Origin electric burst star at Pikachu
+        const starR = (b.isSweep ? 11 : 18) * alpha;
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(b.x1, b.y1, starR * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
     let lastTime = performance.now();
     let zzzTimer = 0;
 
@@ -450,7 +794,10 @@ window.PetApp = window.PetApp || {};
         } else {
           pet.idleTime += dt;
           pet.stateTimer -= dt;
-          if (pet.idleTime > 26 && !focusMode && !quietMode) {
+          if (thunderboltMode) {
+            pet.dir = pointerX >= pet.x ? 1 : -1;
+            pet.stateTimer = 2;
+          } else if (pet.idleTime > 26 && !focusMode && !quietMode) {
             pet.state = 'nap';
             say(activeChar.lines.nap || '打个盹… Zzz', 2400);
           } else if (pet.stateTimer <= 0) {
@@ -467,6 +814,42 @@ window.PetApp = window.PetApp || {};
         }
       }
 
+      // Continuous sweeping Thunderbolt when holding left mouse button
+      if (thunderboltMode && thunderboltHolding) {
+        thunderboltHoldTimer += dt;
+        if (thunderboltHoldTimer >= 0.068) {
+          thunderboltHoldTimer = 0;
+          fireThunderboltAt(pointerX, pointerY, true);
+        }
+      }
+
+      // Update active lightning bolts & dynamic crackle re-jitter
+      for (let i = lightningBolts.length - 1; i >= 0; i--) {
+        const b = lightningBolts[i];
+        b.life += dt;
+        if (b.life >= b.maxLife) {
+          lightningBolts.splice(i, 1);
+          continue;
+        }
+        b.rejitTimer += dt;
+        if (b.rejitTimer >= 0.045) {
+          b.rejitTimer = 0;
+          const ox = pet.x + pet.dir * sz * 0.16;
+          const oy = pet.y - sz * 0.52;
+          b.x1 = ox;
+          b.y1 = oy;
+          const g = buildBoltGeometry(ox, oy, b.x2, b.y2, b.isSweep);
+          b.main = g.main;
+          b.branches = g.branches;
+        }
+      }
+
+      for (let i = impactRings.length - 1; i >= 0; i--) {
+        const r = impactRings[i];
+        r.life += dt;
+        if (r.life >= r.maxLife) impactRings.splice(i, 1);
+      }
+
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.life += dt;
@@ -477,6 +860,10 @@ window.PetApp = window.PetApp || {};
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         if (p.type === 'dust' || p.type === 'crumb') p.vy += 180 * dt;
+        else if (p.type === 'electricSpark') {
+          p.vx *= Math.pow(0.18, dt);
+          p.vy += 260 * dt;
+        }
       }
     }
 
@@ -500,12 +887,16 @@ window.PetApp = window.PetApp || {};
       window.PetApp.spriteRenderer.drawCharacter(ctx, activeChar, pet, {
         userScale,
         isFocus: focusMode,
-        accessories: getCharAccessories()
+        accessories: getCharAccessories(),
+        thunderboltReady: thunderboltMode
       });
+
+      drawLightningFX();
 
       for (const p of particles) {
         const alpha = Math.max(0, 1 - p.life / p.maxLife);
         if (p.type === 'heart') drawPixelHeart(p.x, p.y, alpha);
+        else if (p.type === 'electricSpark') drawElectricSpark(p, alpha);
         else if (p.type === 'crimsonHeart') drawCrimsonHeart(p.x, p.y, alpha);
         else if (p.type === 'bat') drawPixelBat(p.x, p.y, alpha, p.life);
         else if (p.type === 'arcane') drawArcaneSparkle(p.x, p.y, alpha, p.life);
@@ -572,6 +963,22 @@ window.PetApp = window.PetApp || {};
 
     stage.addEventListener('mousedown', (e) => {
       hideCtxMenu();
+      if (thunderboltMode) {
+        if (e.button === 2) {
+          e.preventDefault();
+          setThunderboltMode(false);
+          return;
+        }
+        if (e.button === 0) {
+          pointerX = e.clientX;
+          pointerY = e.clientY;
+          thunderboltHolding = true;
+          thunderboltHoldTimer = 0;
+          fireThunderboltAt(e.clientX, e.clientY, false);
+          return;
+        }
+        return;
+      }
       if (e.button !== 0 || !hitTestPet(e.clientX, e.clientY)) return;
       pet.isDragging = true;
       pet.dragMoved = false;
@@ -586,6 +993,13 @@ window.PetApp = window.PetApp || {};
     });
 
     window.addEventListener('mousemove', (e) => {
+      pointerX = e.clientX;
+      pointerY = e.clientY;
+      if (thunderboltMode) {
+        pet.dir = pointerX >= pet.x ? 1 : -1;
+        stage.style.cursor = 'crosshair';
+        return;
+      }
       if (pet.isDragging) {
         const dx = e.clientX - pet.lastMouseX;
         const dy = e.clientY - pet.lastMouseY;
@@ -644,6 +1058,7 @@ window.PetApp = window.PetApp || {};
     });
 
     window.addEventListener('mouseup', () => {
+      thunderboltHolding = false;
       if (!pet.isDragging) return;
       pet.isDragging = false;
       stage.style.cursor = 'grab';
@@ -673,10 +1088,22 @@ window.PetApp = window.PetApp || {};
 
     window.addEventListener('blur', () => {
       pet.isDragging = false;
-      stage.style.cursor = 'default';
+      thunderboltHolding = false;
+      stage.style.cursor = thunderboltMode ? 'crosshair' : 'default';
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && thunderboltMode) {
+        setThunderboltMode(false);
+      }
     });
 
     stage.addEventListener('contextmenu', (e) => {
+      if (thunderboltMode) {
+        e.preventDefault();
+        setThunderboltMode(false);
+        return;
+      }
       if (!hitTestPet(e.clientX, e.clientY)) return;
       e.preventDefault();
       buildContextMenu();
@@ -762,7 +1189,8 @@ window.PetApp = window.PetApp || {};
       window.addEventListener('blur', () => { pointerDown = false; setIgnore(true); });
 
       const isInteractivePoint = (mx, my) => {
-        const uiNodes = [pillBtn, panel, ctxMenu];
+        if (thunderboltMode) return true;
+        const uiNodes = [pillBtn, panel, ctxMenu, thunderboltHud];
         for (const node of uiNodes) {
           if (node.classList.contains('hidden')) continue;
           const r = node.getBoundingClientRect();
@@ -837,6 +1265,11 @@ window.PetApp = window.PetApp || {};
         });
       },
       onAffectionChanged(fn) { affectionListeners.push(fn); },
+      getThunderboltMode() { return thunderboltMode; },
+      setThunderboltMode,
+      toggleThunderboltMode() { setThunderboltMode(!thunderboltMode); },
+      fireThunderboltAt,
+      onThunderboltChanged(fn) { thunderboltListeners.push(fn); },
       isCharacterLocked: isCharLocked,
       getCharacter() { return activeChar; },
       setCharacter(charId) {
@@ -847,6 +1280,9 @@ window.PetApp = window.PetApp || {};
           if (!quietMode) audio.pop();
           say(next.proTeaser || `👑「${next.name}」为 Pro 专属角色，输入激活码即可解锁！`, 3400, true);
           return false;
+        }
+        if (thunderboltMode && !next.hasThunderbolt) {
+          setThunderboltMode(false);
         }
         activeChar = next;
         storage.set('characterId', activeChar.id);

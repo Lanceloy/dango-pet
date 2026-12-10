@@ -1,6 +1,6 @@
 {
   "name": "dango-desktop-pet",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Modular Pixel Desktop Pet (Thin Shell + Cloud Hot-Update)",
   "main": "main.js",
   "scripts": {

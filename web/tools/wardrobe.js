@@ -21,6 +21,15 @@ window.PetApp.tools.register({
         <div class="bond-hint" id="bond-hint">单击 / 连点3次 / 摸头 / 投喂 / 右键互动可提升心动值</div>
       </div>
 
+      <div id="skill-section" class="skill-box" style="display:none;">
+        <div class="skill-head">
+          <span>⚡ 专属技能 · 十万伏特</span>
+          <span id="skill-state-tag">待命</span>
+        </div>
+        <button class="px-btn thunder-btn" id="btn-thunderbolt-toggle" style="width:100%;">⚡ 开启十万伏特（点哪电哪）</button>
+        <div class="skill-hint">开启后左键点击或按住拖动屏幕任意位置放电，右键或按 ESC 退出</div>
+      </div>
+
       <div id="acc-section">
         <div class="section-label"><span>当前角色配件</span></div>
         <div class="acc-grid" id="acc-grid"></div>
@@ -77,6 +86,9 @@ window.PetApp.tools.register({
     const bondValueEl = container.querySelector('#bond-value');
     const bondBarFillEl = container.querySelector('#bond-bar-fill');
     const bondHintEl = container.querySelector('#bond-hint');
+    const skillSectionEl = container.querySelector('#skill-section');
+    const skillStateTagEl = container.querySelector('#skill-state-tag');
+    const btnThunderboltToggle = container.querySelector('#btn-thunderbolt-toggle');
     const accSectionEl = container.querySelector('#acc-section');
     const accGridEl = container.querySelector('#acc-grid');
     const motionSectionEl = container.querySelector('#motion-section');
@@ -233,6 +245,18 @@ window.PetApp.tools.register({
 
       renderBond();
 
+      if (activeChar && activeChar.hasThunderbolt && typeof api.getThunderboltMode === 'function') {
+        const tbOn = api.getThunderboltMode();
+        skillSectionEl.style.display = 'block';
+        skillStateTagEl.textContent = tbOn ? '⚡ 瞄准中' : '待命';
+        btnThunderboltToggle.classList.toggle('active', tbOn);
+        btnThunderboltToggle.textContent = tbOn
+          ? '✖ 退出十万伏特瞄准模式'
+          : '⚡ 开启十万伏特（点哪电哪）';
+      } else {
+        skillSectionEl.style.display = 'none';
+      }
+
       const accList = activeChar.accessories || [];
       if (accList.length === 0) {
         accSectionEl.style.display = 'none';
@@ -295,6 +319,18 @@ window.PetApp.tools.register({
     btnPrefQuiet.addEventListener('click', () => {
       api.setQuietMode(!api.getQuietMode());
       renderPrefs();
+    });
+
+    btnThunderboltToggle.addEventListener('click', () => {
+      if (typeof api.toggleThunderboltMode !== 'function') return;
+      const willEnable = !api.getThunderboltMode();
+      api.toggleThunderboltMode();
+      if (willEnable) {
+        // Collapse panel automatically so user has full screen to zap anywhere!
+        const panelEl = document.getElementById('toolbox-panel');
+        if (panelEl) panelEl.classList.add('hidden');
+      }
+      renderWardrobe();
     });
 
     shellStatusEl.addEventListener('click', () => {
@@ -361,6 +397,7 @@ window.PetApp.tools.register({
     api.onScaleChanged(renderWardrobe);
     api.onPrefChanged(renderPrefs);
     if (api.onAffectionChanged) api.onAffectionChanged(renderBond);
+    if (api.onThunderboltChanged) api.onThunderboltChanged(renderWardrobe);
     if (window.PetApp.license) window.PetApp.license.onChange(renderWardrobe);
     renderWardrobe();
   }

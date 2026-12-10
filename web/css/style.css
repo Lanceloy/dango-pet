@@ -726,3 +726,66 @@ html.electron-mode #browser-taskbar { display: none !important; }
   color: #7a3e65;
   line-height: 1.35;
 }
+
+/* === Pikachu Thunderbolt (十万伏特 · 指哪电哪) HUD & Skill Box === */
+#stage.thunderbolt-aiming {
+  cursor: crosshair !important;
+}
+
+#thunderbolt-hud {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: linear-gradient(90deg, #fff59d 0%, #ffe033 100%);
+  color: #2e1c13;
+  border: 3px solid #3a2318;
+  box-shadow: 4px 4px 0 rgba(58, 35, 24, 0.35), 0 0 18px rgba(255, 224, 51, 0.75);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+#thunderbolt-hud.hidden {
+  display: none;
+}
+.tb-hud-exit {
+  background: #fff8ee !important;
+  color: #d9383a !important;
+}
+
+.skill-box {
+  margin-bottom: 10px;
+  padding: 8px 9px;
+  background: linear-gradient(135deg, #fffbe0 0%, #fff0a8 100%);
+  border: 2px solid #b57a00;
+  box-shadow: 2px 2px 0 rgba(181, 122, 0, 0.25);
+}
+.skill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  color: #7c4d00;
+  margin-bottom: 6px;
+}
+.thunder-btn {
+  background: linear-gradient(180deg, #ffe84d 0%, #f5b800 100%) !important;
+  color: #2e1c13 !important;
+  border-color: #3a2318 !important;
+}
+.thunder-btn.active {
+  background: #d9383a !important;
+  color: #fff !important;
+}
+.skill-hint {
+  margin-top: 5px;
+  font-size: 10px;
+  color: #7c5812;
+  line-height: 1.35;
+}

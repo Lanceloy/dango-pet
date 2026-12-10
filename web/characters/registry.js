@@ -18,6 +18,10 @@ window.PetApp = window.PetApp || {};
     { id: 'chill', label: '🌿 佛系', desc: '佛系摇摆（不倒翁慢晃，不跳跃）' }
   ];
 
+  function isElectricMouseName(name) {
+    return /皮卡丘|pikachu|比卡超|pika|雷丘|raichu/i.test(String(name || ''));
+  }
+
   function getDefaultRowMap(rows) {
     const r = Math.max(1, Number(rows) || 1);
     if (r === 1) return { idle: 0, walk: 0, happy: 0, drag: 0, nap: 0 };
@@ -46,7 +50,8 @@ window.PetApp = window.PetApp || {};
       salute: { row: clampRow(rm.happy), frames: cols, fps: Math.max(1.5, fps * 0.8) },
       eat:    { row: clampRow(rm.happy), frames: cols, fps: Math.max(1.5, fps * 0.8) },
       drag:   { row: clampRow(rm.drag),  frames: cols, fps: Math.max(2, fps) },
-      nap:    { row: clampRow(rm.nap),   frames: cols, fps: Math.max(0.8, fps * 0.35) }
+      nap:    { row: clampRow(rm.nap),   frames: cols, fps: Math.max(0.8, fps * 0.35) },
+      thunderbolt: { row: clampRow(rm.happy), frames: cols, fps: Math.max(4, fps * 1.4) }
     };
 
     const mergedAnims = Object.assign(defaultAnims, raw.animations || {});
@@ -67,8 +72,10 @@ window.PetApp = window.PetApp || {};
       wake: '醒来啦！继续陪你~'
     };
 
-    const customActions = Array.isArray(raw.customActions) && raw.customActions.length > 0
-      ? raw.customActions
+    const hasThunderbolt = Boolean(raw.hasThunderbolt) || isElectricMouseName(raw.name);
+
+    const baseActions = Array.isArray(raw.customActions) && raw.customActions.length > 0
+      ? raw.customActions.slice()
       : [
           {
             id: 'salute',
@@ -80,6 +87,20 @@ window.PetApp = window.PetApp || {};
           }
         ];
 
+    if (hasThunderbolt && !baseActions.some((a) => a.id === 'thunderbolt-mode')) {
+      baseActions.unshift({
+        id: 'thunderbolt-mode',
+        label: '⚡ 十万伏特（点哪电哪）',
+        run(api) {
+          if (typeof api.toggleThunderboltMode === 'function') {
+            api.toggleThunderboltMode();
+          }
+        }
+      });
+    }
+
+    const customActions = baseActions;
+
     const validPresets = MOTION_PRESETS.map((p) => p.id);
     const motionPreset = validPresets.includes(raw.motionPreset) ? raw.motionPreset : 'jelly';
 
@@ -89,6 +110,7 @@ window.PetApp = window.PetApp || {};
       shortTitle: raw.shortTitle || `✨ ${raw.name || '自定义伙伴'} 的工具箱`,
       badge: raw.badge || '自定义',
       isCustom: true,
+      hasThunderbolt,
       hidden: Boolean(raw.hidden),
       type: 'spritesheet',
       sheetUrl: raw.sheetDataUrl,

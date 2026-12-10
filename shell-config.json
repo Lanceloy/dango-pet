@@ -1,5 +1,5 @@
 {
-  "shellVersion": "1.0.0",
+  "shellVersion": "1.0.1",
   "remoteUrl": "https://dango-pet.hongtaoyu94.workers.dev/",
   "fallbackToLocal": true,
   "remoteTimeoutMs": 6000,

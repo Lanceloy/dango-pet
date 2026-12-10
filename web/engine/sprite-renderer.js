@@ -260,6 +260,90 @@ window.PetApp = window.PetApp || {};
   }
 
   // =========================================================
+  // Electric Charge / Thunderbolt Aura (works for both spritesheet & 1x1 PNG)
+  // =========================================================
+  function drawElectricAura(ctx, cx, headTopY, contentW, contentH, userScale, t, isFiring) {
+    const p = Math.max(2, Math.round(2.2 * userScale));
+    const midY = headTopY + contentH * 0.52;
+    const radX = Math.max(24, contentW * 0.58);
+    const radY = Math.max(24, contentH * 0.52);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    // 1. Soft electric yellow aura halo behind/around character
+    const pulse = 0.5 + 0.5 * Math.sin(t * (isFiring ? 34 : 10));
+    const haloGrad = ctx.createRadialGradient(cx, midY, radX * 0.25, cx, midY, radX * (isFiring ? 1.45 : 1.15));
+    haloGrad.addColorStop(0, isFiring
+      ? `rgba(255, 245, 110, ${(0.42 + pulse * 0.2).toFixed(2)})`
+      : `rgba(255, 232, 70, ${(0.18 + pulse * 0.1).toFixed(2)})`);
+    haloGrad.addColorStop(0.6, isFiring ? 'rgba(255, 210, 30, 0.22)' : 'rgba(255, 210, 30, 0.08)');
+    haloGrad.addColorStop(1, 'rgba(255, 210, 30, 0)');
+    ctx.fillStyle = haloGrad;
+    ctx.beginPath();
+    ctx.arc(cx, midY, radX * (isFiring ? 1.45 : 1.15), 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Glowing electric cheek sparks
+    const cheekY = Math.round(headTopY + contentH * 0.44);
+    const cheekOffX = Math.round(contentW * 0.22);
+    const cheekR = (isFiring ? 6.5 : 4.2) * userScale * (0.85 + 0.3 * pulse);
+    for (const side of [-1, 1]) {
+      const chx = cx + side * cheekOffX;
+      const cg = ctx.createRadialGradient(chx, cheekY, 1, chx, cheekY, cheekR * 1.9);
+      cg.addColorStop(0, isFiring ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 240, 120, 0.85)');
+      cg.addColorStop(0.45, 'rgba(255, 95, 65, 0.72)');
+      cg.addColorStop(1, 'rgba(255, 220, 40, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(chx, cheekY, cheekR * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. Crackling mini lightning arcs orbiting character
+    const arcCount = isFiring ? 5 : 3;
+    const stepTick = Math.floor(t * (isFiring ? 24 : 11));
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (let i = 0; i < arcCount; i++) {
+      const seed = (stepTick * 17 + i * 53) % 360;
+      const a0 = (seed * Math.PI) / 180;
+      const a1 = a0 + (isFiring ? 0.95 : 0.7);
+      const r0 = radX * (0.82 + ((seed % 7) * 0.05));
+      const x0 = cx + Math.cos(a0) * r0;
+      const y0 = midY + Math.sin(a0) * radY * 0.92;
+      const x2 = cx + Math.cos(a1) * r0;
+      const y2 = midY + Math.sin(a1) * radY * 0.92;
+      const jitter = (isFiring ? 13 : 7) * userScale;
+      const xm = (x0 + x2) * 0.5 + (((seed % 11) - 5) / 5) * jitter;
+      const ym = (y0 + y2) * 0.5 + ((((seed * 3) % 11) - 5) / 5) * jitter;
+
+      ctx.strokeStyle = isFiring ? 'rgba(255, 230, 50, 0.95)' : 'rgba(255, 225, 60, 0.85)';
+      ctx.lineWidth = Math.max(2, (isFiring ? 3.4 : 2.2) * userScale);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(xm, ym);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1, (isFiring ? 1.5 : 1.0) * userScale);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(xm, ym);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      // Tiny pixel spark dot at tip
+      ctx.fillStyle = '#fff9c4';
+      ctx.fillRect(Math.round(x2 - p * 0.5), Math.round(y2 - p * 0.5), p, p);
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================
   // State-Specific Pixel Emotion Overlays (for 1x1 single PNGs)
   // =========================================================
   function drawEmotionOverlay(ctx, stateKey, cx, headTopY, contentW, contentH, dir, userScale, t, extra) {
@@ -604,24 +688,50 @@ window.PetApp = window.PetApp || {};
 
       const bounds = getContentBounds(img, sx, sy, fw, fh, `${charDef.id}:${anim.row || 0}:${frameIdx}`);
 
-      // Multi-frame spritesheet (non-1x1): crisp normal rendering + universal headgear accessories
+      // Multi-frame spritesheet (non-1x1): crisp normal rendering + universal headgear + electric aura
       if (!charDef.isStaticSingle) {
-        ctx.save();
-        ctx.translate(Math.round(pet.x), Math.round(pet.y));
-        ctx.scale(pet.dir * facingFlip * pet.squashX, pet.squashY);
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(img, sx, sy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
+        const isFiringBolt = stateKey === 'thunderbolt';
+        const isBoltReady = Boolean(options.thunderboltReady);
+        const jitterX = isFiringBolt ? Math.sin(pet.animTime * 68) * 3.5 * userScale : 0;
+        const jitterY = isFiringBolt ? Math.cos(pet.animTime * 54) * 2.2 * userScale : 0;
+        const electricFlash = isFiringBolt && (Math.floor(pet.animTime * 22) % 2 === 0);
+        const mfSrc = electricFlash
+          ? prepareTintedSource(img, sx, sy, fw, fh, 'rgba(255, 245, 130, 0.45)')
+          : img;
+        const mfSx = electricFlash ? 0 : sx;
+        const mfSy = electricFlash ? 0 : sy;
 
         const contentW = drawW * (bounds.maxX - bounds.minX);
         const contentH = drawH * (bounds.maxY - bounds.minY);
         const headTopY = -drawH + yOffset + drawH * bounds.minY;
         const centerX = -drawW / 2 + drawW * ((bounds.minX + bounds.maxX) / 2);
 
+        ctx.save();
+        ctx.translate(Math.round(pet.x + jitterX), Math.round(pet.y + jitterY));
+        ctx.save();
+        ctx.scale(pet.dir * facingFlip * pet.squashX, pet.squashY);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(mfSrc, mfSx, mfSy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
+
         ['halo', 'sprout', 'crown', 'shades'].forEach((accId) => {
           if (accessories[accId]) {
             drawPixelAccessory(ctx, accId, centerX, headTopY, contentW, contentH, userScale, pet.animTime);
           }
         });
+        ctx.restore();
+
+        if (isFiringBolt || isBoltReady) {
+          drawElectricAura(
+            ctx,
+            centerX * pet.dir * facingFlip * pet.squashX,
+            headTopY * pet.squashY,
+            contentW * pet.squashX,
+            contentH * pet.squashY,
+            userScale,
+            pet.animTime,
+            isFiringBolt
+          );
+        }
         ctx.restore();
         return;
       }
@@ -719,6 +829,15 @@ window.PetApp = window.PetApp || {};
           headSquish = 0.1 * Math.sin(p * Math.PI);
           bellyBulge = 0.05;
         }
+      } else if (stateKey === 'thunderbolt') {
+        // High-energy electric discharge pose: vibrating jelly puff + forward lean
+        const pulse = Math.sin(t * 48);
+        extraHopY = -Math.abs(Math.sin(t * 18)) * 5 * userScale;
+        wobbleX = pulse * 4.5 * userScale;
+        topLeanX = 9 * userScale;
+        extraScaleY = 0.92 + Math.abs(pulse) * 0.14;
+        extraScaleX = 1.09 - Math.abs(pulse) * 0.08;
+        bellyBulge = 0.09;
       } else if (stateKey === 'drag') {
         wobbleX = Math.sin(t * 17) * 3.5 * userScale;
         extraScaleY = 1.05 + Math.sin(t * 14) * 0.03;
@@ -766,12 +885,18 @@ window.PetApp = window.PetApp || {};
         }
       }
 
-      // Compute final source image (apply soft twilight blue tint during nap)
-      const srcImg = (stateKey === 'nap')
-        ? prepareTintedSource(img, sx, sy, fw, fh, 'rgba(46, 78, 158, 0.25)')
-        : img;
-      const srcX = (stateKey === 'nap') ? 0 : sx;
-      const srcY = (stateKey === 'nap') ? 0 : sy;
+      // Compute final source image (twilight blue during nap, electric gold strobe during thunderbolt)
+      const isElectricFlash1x1 = (stateKey === 'thunderbolt') && (Math.floor(t * 22) % 2 === 0);
+      let srcImg = img;
+      let srcX = sx;
+      let srcY = sy;
+      if (stateKey === 'nap') {
+        srcImg = prepareTintedSource(img, sx, sy, fw, fh, 'rgba(46, 78, 158, 0.25)');
+        srcX = 0; srcY = 0;
+      } else if (isElectricFlash1x1) {
+        srcImg = prepareTintedSource(img, sx, sy, fw, fh, 'rgba(255, 245, 130, 0.45)');
+        srcX = 0; srcY = 0;
+      }
 
       // Record & render translucent ghost afterimages for 'float' preset when moving
       if (preset === 'float') {
@@ -885,6 +1010,19 @@ window.PetApp = window.PetApp || {};
           microProgress: animState.microType ? clamp(animState.microElapsed / animState.microDuration, 0, 1) : 0
         }
       );
+
+      if (stateKey === 'thunderbolt' || options.thunderboltReady) {
+        drawElectricAura(
+          ctx,
+          overlayCenterX,
+          overlayHeadTopY,
+          contentW * pet.squashX * extraScaleX,
+          contentH * pet.squashY * extraScaleY,
+          userScale,
+          t,
+          stateKey === 'thunderbolt'
+        );
+      }
 
       ctx.restore();
     }

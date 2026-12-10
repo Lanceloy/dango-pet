@@ -137,8 +137,9 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     x,
     y,
-    width,
-    height,
+    // 宽或高少 1px（视觉完全无感），防止 Windows DWM 判定为全屏遮挡窗口而掐断底层视频渲染
+    width: width - 1,
+    height: height - 1,
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
@@ -146,8 +147,6 @@ function createWindow() {
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
-    movable: false,
-    focusable: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -156,7 +155,7 @@ function createWindow() {
     }
   });
 
-  mainWindow.setAlwaysOnTop(true, 'screen-saver');
+  mainWindow.setAlwaysOnTop(true, 'floating');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
 
@@ -295,6 +294,11 @@ ipcMain.on('notify', (_event, payload) => {
 
 ipcMain.on('reload-app', () => loadPetUI());
 ipcMain.on('quit-app', () => app.quit());
+
+// 关闭外壳 GPU 硬件加速，彻底避免与 Chrome/Edge 的硬件视频叠加层 (MPO) 冲突导致黑屏
+// （2D 像素桌宠纯软渲染占用极低，还能顺便省下 50~100MB 内存）
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 app.whenReady().then(() => {
   createWindow();
