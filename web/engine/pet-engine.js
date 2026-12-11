@@ -19,6 +19,7 @@ window.PetApp = window.PetApp || {};
     let userScale = Number(storage.get('scale', 1.0)) || 1.0;
     let showShadow = storage.get('showShadow', true) !== false;
     let quietMode = Boolean(storage.get('quietMode', false));
+    let autoHotUpdate = storage.get('autoHotUpdate', true) !== false;
     const showHiddenChars = Boolean(storage.get('showHiddenChars', false));
     function isCharLocked(ch) {
       if (!ch || !ch.proOnly) return false;
@@ -74,6 +75,199 @@ window.PetApp = window.PetApp || {};
       document.body.appendChild(thunderboltHud);
     }
     const btnExitThunderbolt = thunderboltHud.querySelector('#btn-exit-thunderbolt');
+
+    // === Cloud Hot-Update Silent Auto-Poller & Banner ===
+    const IS_REMOTE_HTTP = window.location && /^https?:$/i.test(window.location.protocol);
+    const UPDATE_POLL_INTERVAL_MS = 30 * 60 * 1000; // 每 30 分钟后台静默检测一次
+    const UPDATE_IDLE_CHECK_MS = 8000;
+    const updateListeners = [];
+    const updateState = {
+      supported: IS_REMOTE_HTTP,
+      loadedVersion: null,
+      remoteVersion: null,
+      note: '',
+      available: false,
+      checking: false,
+      dismissed: false,
+      lastCheckedAt: 0
+    };
+
+    let updateBanner = document.getElementById('update-banner');
+    if (!updateBanner) {
+      updateBanner = document.createElement('div');
+      updateBanner.id = 'update-banner';
+      updateBanner.className = 'hidden';
+      updateBanner.innerHTML = `
+        <span class="upd-text" id="upd-text">✨ 发现云端新版本！</span>
+        <button class="px-btn primary upd-btn-now" id="btn-upd-now">↻ 立即更新</button>
+        <button class="icon-btn upd-btn-later" id="btn-upd-later" title="稍后更新">稍后</button>
+      `;
+      document.body.appendChild(updateBanner);
+    }
+    const updTextEl = updateBanner.querySelector('#upd-text');
+    const btnUpdNow = updateBanner.querySelector('#btn-upd-now');
+    const btnUpdLater = updateBanner.querySelector('#btn-upd-later');
+
+    function emitUpdateChange() {
+      const snap = Object.assign({}, updateState);
+      updateListeners.forEach((fn) => {
+        try { fn(snap); } catch (_) {}
+      });
+    }
+
+    function refreshUpdateBanner() {
+      const showBanner = updateState.available && !updateState.dismissed && !thunderboltMode;
+      updateBanner.classList.toggle('hidden', !showBanner);
+      if (showBanner && updTextEl) {
+        const shortNote = updateState.note ? `：${updateState.note.slice(0, 22)}` : '';
+        updTextEl.textContent = `✨ 发现新版本${shortNote}`;
+      }
+    }
+
+    function applyUpdate(isAuto = false) {
+      try {
+        if (updateState.remoteVersion) {
+          sessionStorage.setItem('dango_last_auto_reload_ver', String(updateState.remoteVersion));
+        }
+      } catch (_) {}
+      if (typeof storage.flush === 'function') {
+        try { storage.flush(); } catch (_) {}
+      }
+      updateBanner.classList.add('hidden');
+      const delay = isAuto ? 1400 : 250;
+      if (isAuto) {
+        const noteTip = updateState.note ? `（${updateState.note}）` : '';
+        say(`✨ 检测到云端新版本${noteTip}，正在无感升级…`, 1800, true);
+      }
+      setTimeout(() => {
+        if (IS_ELECTRON && window.desktopPet && typeof window.desktopPet.reloadApp === 'function') {
+          window.desktopPet.reloadApp();
+        } else {
+          window.location.reload();
+        }
+      }, delay);
+    }
+
+    function isSafeForAutoReload() {
+      if (!updateState.available || !autoHotUpdate) return false;
+      if (focusMode || pet.isDragging || thunderboltMode) return false;
+      if (foods.length > 0) return false;
+      if (panel && !panel.classList.contains('hidden')) return false;
+      if (ctxMenu && !ctxMenu.classList.contains('hidden')) return false;
+      // Guard against infinite reload loop if CDN briefly returns cached bundle
+      try {
+        if (sessionStorage.getItem('dango_last_auto_reload_ver') === String(updateState.remoteVersion)) {
+          return false;
+        }
+      } catch (_) {}
+      return true;
+    }
+
+    async function fetchRemoteVersion() {
+      if (!IS_REMOTE_HTTP) return null;
+      const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data || !data.version) return null;
+      return {
+        version: String(data.version).trim(),
+        note: String(data.note || '').trim(),
+        updatedAt: String(data.updatedAt || '')
+      };
+    }
+
+    async function checkForUpdate(manual = false) {
+      if (!IS_REMOTE_HTTP) {
+        if (manual && IS_ELECTRON && window.desktopPet && typeof window.desktopPet.reloadApp === 'function') {
+          window.desktopPet.reloadApp();
+        }
+        return { ok: false, status: 'offline-local', message: '本地预览模式无需云端检测' };
+      }
+      if (updateState.checking) return { ok: false, status: 'busy', message: '正在检测中...' };
+
+      updateState.checking = true;
+      emitUpdateChange();
+      try {
+        const info = await fetchRemoteVersion();
+        updateState.lastCheckedAt = Date.now();
+        if (!info) {
+          return { ok: false, status: 'unavailable', message: '暂未获取到云端版本信息' };
+        }
+        if (!updateState.loadedVersion) {
+          updateState.loadedVersion = info.version;
+          return { ok: true, status: 'latest', version: info.version, message: '✅ 当前已是最新版本' };
+        }
+        if (info.version !== updateState.loadedVersion) {
+          const isNewlyFound = updateState.remoteVersion !== info.version;
+          updateState.remoteVersion = info.version;
+          updateState.note = info.note;
+          updateState.available = true;
+          if (isNewlyFound || manual) updateState.dismissed = false;
+          refreshUpdateBanner();
+
+          if (manual) {
+            say(`✨ 发现新版本（${info.note || info.version}），正在刷新升级…`, 2200, true);
+            applyUpdate(false);
+            return { ok: true, status: 'updating', version: info.version, message: '✨ 发现新版本，正在升级...' };
+          }
+
+          if (isSafeForAutoReload()) {
+            applyUpdate(true);
+          } else if (isNewlyFound) {
+            const noteTip = info.note ? `（${info.note}）` : '';
+            say(`✨ 发现云端新版本${noteTip}！点击顶部「立即更新」即可秒升级~`, 4500, true);
+          }
+          return { ok: true, status: 'available', version: info.version, note: info.note, message: '✨ 发现新版本！' };
+        }
+
+        if (manual) {
+          say('✅ 当前已经是最新云端版本啦！', 2200, true);
+        }
+        return { ok: true, status: 'latest', version: info.version, message: '✅ 当前已是最新版本' };
+      } catch (_) {
+        if (manual) {
+          say('☁️ 暂时连不上更新服务器，请稍后再试~', 2400, true);
+        }
+        return { ok: false, status: 'error', message: '网络暂时不可用' };
+      } finally {
+        updateState.checking = false;
+        emitUpdateChange();
+      }
+    }
+
+    function startAutoUpdatePoller() {
+      if (!IS_REMOTE_HTTP) return;
+      // Record initial version baseline shortly after startup
+      setTimeout(() => { checkForUpdate(false); }, 4000);
+      // Periodic silent check every 30 minutes
+      setInterval(() => { checkForUpdate(false); }, UPDATE_POLL_INTERVAL_MS);
+      // When an update is waiting for user to become idle, check every 8 seconds
+      setInterval(() => {
+        if (updateState.available && isSafeForAutoReload()) {
+          applyUpdate(true);
+        }
+      }, UPDATE_IDLE_CHECK_MS);
+      // Also check after computer wakes up / window returns to foreground (>10 min since last check)
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && Date.now() - updateState.lastCheckedAt > 10 * 60 * 1000) {
+          checkForUpdate(false);
+        }
+      });
+    }
+
+    if (btnUpdNow) {
+      btnUpdNow.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyUpdate(false);
+      });
+    }
+    if (btnUpdLater) {
+      btnUpdLater.addEventListener('click', (e) => {
+        e.stopPropagation();
+        updateState.dismissed = true;
+        refreshUpdateBanner();
+      });
+    }
 
     function emitPrefChange() {
       prefListeners.forEach((fn) => {
@@ -355,6 +549,7 @@ window.PetApp = window.PetApp || {};
         setElectronIgnoreMouse(true, true);
         say('皮卡~ 十万伏特收工啦！⚡', 1800, true);
       }
+      refreshUpdateBanner();
       emitThunderboltChange();
     }
 
@@ -1281,7 +1476,7 @@ window.PetApp = window.PetApp || {};
 
       const isInteractivePoint = (mx, my) => {
         if (thunderboltMode) return true;
-        const uiNodes = [pillBtn, panel, ctxMenu, thunderboltHud];
+        const uiNodes = [pillBtn, panel, ctxMenu, thunderboltHud, updateBanner];
         for (const node of uiNodes) {
           if (node.classList.contains('hidden')) continue;
           const r = node.getBoundingClientRect();
@@ -1348,6 +1543,16 @@ window.PetApp = window.PetApp || {};
         }
         emitPrefChange();
       },
+      getAutoUpdate() { return autoHotUpdate; },
+      setAutoUpdate(flag) {
+        autoHotUpdate = Boolean(flag);
+        storage.set('autoHotUpdate', autoHotUpdate);
+        emitPrefChange();
+      },
+      getUpdateInfo() { return Object.assign({}, updateState); },
+      checkForUpdate,
+      applyUpdate,
+      onUpdateChanged(fn) { updateListeners.push(fn); },
       onPrefChanged(fn) { prefListeners.push(fn); },
       setState(stateName, duration) {
         pet.state = stateName;
@@ -1439,6 +1644,7 @@ window.PetApp = window.PetApp || {};
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
         requestAnimationFrame(loop);
+        startAutoUpdatePoller();
         setTimeout(() => {
           const seen = Boolean(storage.get('hasSeenOnboarding', false));
           if (!seen) {

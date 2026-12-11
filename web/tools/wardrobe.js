@@ -88,6 +88,7 @@ window.PetApp.tools.register({
       <div class="acc-grid" style="margin-bottom:8px;">
         <button class="acc-toggle" id="btn-pref-shadow" title="开启或关闭脚底的柔和椭圆形阴影">🌫️ 脚底阴影</button>
         <button class="acc-toggle" id="btn-pref-quiet" title="开启后宠物原地安静陪伴，不乱走、不主动弹窗">🤫 安静勿扰</button>
+        <button class="acc-toggle full-span" id="btn-pref-autoupd" title="后台每30分钟静默检测云端热更新；开启时会在你空闲时自动无感升级，关闭则仅弹条提醒">🔄 空闲自动热更: 开</button>
       </div>
 
       <div class="license-box" id="license-box">
@@ -142,6 +143,7 @@ window.PetApp.tools.register({
     const scaleBtns = container.querySelectorAll('#scale-row .preset-btn');
     const btnPrefShadow = container.querySelector('#btn-pref-shadow');
     const btnPrefQuiet = container.querySelector('#btn-pref-quiet');
+    const btnPrefAutoUpd = container.querySelector('#btn-pref-autoupd');
     const shellStatusEl = container.querySelector('#shell-status');
     const hotReloadBtn = container.querySelector('#btn-hot-reload');
 
@@ -208,10 +210,17 @@ window.PetApp.tools.register({
     const renderPrefs = () => {
       const shOn = api.getShadowEnabled();
       const qOn = api.getQuietMode();
+      const autoOn = typeof api.getAutoUpdate === 'function' ? api.getAutoUpdate() : true;
       btnPrefShadow.classList.toggle('on', shOn);
       btnPrefShadow.textContent = shOn ? '🌫️ 脚底阴影: 开' : '🌫️ 脚底阴影: 关';
       btnPrefQuiet.classList.toggle('on', qOn);
       btnPrefQuiet.textContent = qOn ? '🤫 安静勿扰: 开' : '🤫 安静勿扰: 关';
+      if (btnPrefAutoUpd) {
+        btnPrefAutoUpd.classList.toggle('on', autoOn);
+        btnPrefAutoUpd.textContent = autoOn
+          ? '🔄 空闲自动热更: 开（后台静默同步）'
+          : '🔄 空闲自动热更: 关（仅提示不自动刷新）';
+      }
     };
 
     const renderWardrobe = () => {
@@ -495,6 +504,16 @@ window.PetApp.tools.register({
       renderPrefs();
     });
 
+    if (btnPrefAutoUpd) {
+      btnPrefAutoUpd.addEventListener('click', () => {
+        if (typeof api.setAutoUpdate !== 'function') return;
+        const next = !api.getAutoUpdate();
+        api.setAutoUpdate(next);
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
+
     btnThunderboltToggle.addEventListener('click', () => {
       if (typeof api.toggleThunderboltMode !== 'function') return;
       const willEnable = !api.getThunderboltMode();
@@ -558,21 +577,63 @@ window.PetApp.tools.register({
       });
     });
 
-    if (window.desktopPet && window.desktopPet.isElectron) {
+    const renderUpdateBtn = () => {
+      const info = typeof api.getUpdateInfo === 'function' ? api.getUpdateInfo() : null;
+      const isElectron = Boolean(window.desktopPet && window.desktopPet.isElectron);
+      if (!isElectron && !(info && info.supported)) {
+        hotReloadBtn.style.display = 'none';
+        return;
+      }
       hotReloadBtn.style.display = 'inline-block';
-      hotReloadBtn.addEventListener('click', () => window.desktopPet.reloadApp());
+      if (info && info.checking) {
+        hotReloadBtn.disabled = true;
+        hotReloadBtn.classList.remove('update-ready');
+        hotReloadBtn.textContent = '↻ 检测中...';
+      } else if (info && info.available) {
+        hotReloadBtn.disabled = false;
+        hotReloadBtn.classList.add('update-ready');
+        hotReloadBtn.textContent = '✨ 有新版 · 立即更新';
+      } else {
+        hotReloadBtn.disabled = false;
+        hotReloadBtn.classList.remove('update-ready');
+        hotReloadBtn.textContent = '↻ 检查更新';
+      }
+    };
+
+    hotReloadBtn.addEventListener('click', async () => {
+      const info = typeof api.getUpdateInfo === 'function' ? api.getUpdateInfo() : null;
+      if (info && info.available && typeof api.applyUpdate === 'function') {
+        api.applyUpdate(false);
+        return;
+      }
+      if (typeof api.checkForUpdate === 'function' && info && info.supported) {
+        const res = await api.checkForUpdate(true);
+        if (res && res.status === 'latest') {
+          hotReloadBtn.textContent = '✅ 已是最新';
+          setTimeout(renderUpdateBtn, 2000);
+        }
+        return;
+      }
+      if (window.desktopPet && window.desktopPet.reloadApp) {
+        window.desktopPet.reloadApp();
+      }
+    });
+
+    if (window.desktopPet && window.desktopPet.isElectron) {
       window.desktopPet.getShellInfo().then((info) => {
         const modeText = info.mode === 'remote' ? '☁️ 云端热更' : '💾 本地离线';
         shellStatusEl.textContent = `外壳 v${info.shellVersion} · ${modeText}`;
       }).catch(() => {});
     }
 
-    this.onShow = renderWardrobe;
+    this.onShow = () => { renderWardrobe(); renderUpdateBtn(); };
     api.onScaleChanged(renderWardrobe);
     api.onPrefChanged(renderPrefs);
     if (api.onAffectionChanged) api.onAffectionChanged(renderBond);
     if (api.onThunderboltChanged) api.onThunderboltChanged(renderWardrobe);
+    if (api.onUpdateChanged) api.onUpdateChanged(renderUpdateBtn);
     if (window.PetApp.license) window.PetApp.license.onChange(renderWardrobe);
     renderWardrobe();
+    renderUpdateBtn();
   }
 });

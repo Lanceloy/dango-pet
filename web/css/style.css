@@ -891,3 +891,50 @@ html.electron-mode #browser-taskbar { display: none !important; }
   margin-bottom: 5px;
   line-height: 1.3;
 }
+
+/* === Cloud Auto-Update Floating Banner & Controls === */
+.acc-toggle.full-span {
+  grid-column: span 2;
+  justify-content: center;
+}
+
+#update-banner {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--px-bg);
+  color: var(--px-text);
+  border: 3px solid var(--px-border);
+  box-shadow: 4px 4px 0 rgba(46, 28, 19, 0.28);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+#update-banner.hidden {
+  display: none;
+}
+.upd-btn-now {
+  flex: 0 0 auto !important;
+  padding: 3px 8px !important;
+  font-size: 11px !important;
+}
+.upd-btn-later {
+  font-size: 11px !important;
+}
+
+.icon-btn.update-ready {
+  background: #ffe047 !important;
+  color: #2e1c13 !important;
+  border-color: #3a2318 !important;
+  animation: updPulse 1.4s ease-in-out infinite;
+}
+@keyframes updPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(216, 90, 38, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(216, 90, 38, 0); }
+}
