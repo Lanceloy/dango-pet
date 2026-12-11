@@ -30,6 +30,7 @@ window.PetApp = window.PetApp || {};
       activeChar = window.PetApp.characters.get('cowboy-panda', showHiddenChars);
     }
     let accessoriesMap = storage.get('accessories', {});
+    let accessoryAdjustMap = storage.get('accessoryAdjust', {});
     const scaleListeners = [];
     const prefListeners = [];
     const affectionListeners = [];
@@ -95,6 +96,20 @@ window.PetApp = window.PetApp || {};
         merged[a.id] = Object.prototype.hasOwnProperty.call(saved, a.id) ? Boolean(saved[a.id]) : Boolean(a.default);
       });
       return merged;
+    }
+
+    function getCharAccessoryAdjust(charId) {
+      const id = charId || activeChar.id;
+      const raw = (accessoryAdjustMap && accessoryAdjustMap[id]) || {};
+      const norm = (g) => ({
+        dx: Number(g && g.dx) || 0,
+        dy: Number(g && g.dy) || 0,
+        scale: g && g.scale !== undefined ? Number(g.scale) : 1
+      });
+      return {
+        shades: norm(raw.shades),
+        headgear: norm(raw.headgear)
+      };
     }
 
     const pet = {
@@ -956,6 +971,7 @@ window.PetApp = window.PetApp || {};
         userScale,
         isFocus: focusMode,
         accessories: getCharAccessories(),
+        accessoryAdjust: getCharAccessoryAdjust(activeChar.id),
         thunderboltReady: thunderboltMode
       });
 
@@ -1384,6 +1400,22 @@ window.PetApp = window.PetApp || {};
         storage.set('accessories', accessoriesMap);
         if (!quietMode) audio.pop();
         spawnParticles('star', 3);
+      },
+      getAccessoryAdjust(charId) { return getCharAccessoryAdjust(charId); },
+      setAccessoryAdjust(group, patch) {
+        const key = group === 'headgear' ? 'headgear' : 'shades';
+        const cur = getCharAccessoryAdjust(activeChar.id);
+        cur[key] = Object.assign({}, cur[key], patch);
+        accessoryAdjustMap[activeChar.id] = cur;
+        storage.set('accessoryAdjust', accessoryAdjustMap);
+      },
+      resetAccessoryAdjust(group) {
+        const key = group === 'headgear' ? 'headgear' : 'shades';
+        const cur = getCharAccessoryAdjust(activeChar.id);
+        cur[key] = { dx: 0, dy: 0, scale: 1 };
+        accessoryAdjustMap[activeChar.id] = cur;
+        storage.set('accessoryAdjust', accessoryAdjustMap);
+        if (!quietMode) audio.pop();
       },
       getScale() { return userScale; },
       setScale(val) {

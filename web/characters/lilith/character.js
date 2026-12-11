@@ -175,6 +175,12 @@ window.PetApp = window.PetApp || {};
       charm:  { row: 7, frames: 4, fps: 6.0 }
     },
 
+    accessoryAnchors: {
+      eyes: { x: 0.538, y: 0.342, width: 0.215 },
+      headTop: { x: 0.515, y: 0.125 },
+      hideShadesInStates: ['nap']
+    },
+
     accessories: [
       { id: 'crown',  label: '👑 小皇冠', default: false },
       { id: 'halo',   label: '😇 天使环', default: false },

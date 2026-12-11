@@ -791,3 +791,103 @@ html.electron-mode #browser-taskbar { display: none !important; }
   color: #7c5812;
   line-height: 1.35;
 }
+
+/* === Accessory Precision Alignment Micro-Tuner === */
+.acc-tune-box {
+  margin-top: -4px;
+  margin-bottom: 10px;
+  padding: 7px 8px;
+  background: #fffdf8;
+  border: 2px solid var(--px-border);
+  box-shadow: 2px 2px 0 rgba(46, 28, 19, 0.16);
+}
+.acc-tune-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.acc-tune-tabs {
+  display: flex;
+  gap: 4px;
+}
+.acc-tune-tab {
+  border: 2px solid var(--px-border);
+  background: var(--px-bg-2);
+  color: var(--px-text);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.acc-tune-tab.selected {
+  background: #ffe1b8;
+  color: var(--px-accent-2);
+}
+.acc-tune-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.acc-tune-row:last-child {
+  margin-bottom: 0;
+}
+.acc-tune-lbl {
+  flex: 0 0 26px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--px-muted);
+}
+.acc-slider {
+  flex: 1;
+  accent-color: var(--px-accent);
+  height: 14px;
+  cursor: pointer;
+  margin: 0;
+}
+.acc-tune-val {
+  flex: 0 0 34px;
+  text-align: right;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--px-text);
+  font-family: "Courier New", monospace;
+}
+
+.acc-tune-stage-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.acc-tune-canvas {
+  flex: 0 0 108px;
+  width: 108px;
+  height: 108px;
+  border: 2px solid var(--px-border);
+  cursor: crosshair;
+  image-rendering: pixelated;
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg, #ece4da 25%, transparent 25%),
+    linear-gradient(-45deg, #ece4da 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #ece4da 75%),
+    linear-gradient(-45deg, transparent 75%, #ece4da 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+.acc-tune-canvas:hover {
+  border-color: var(--px-accent);
+}
+.acc-tune-sliders {
+  flex: 1;
+  min-width: 0;
+}
+.acc-tune-tip {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--px-accent-2);
+  margin-bottom: 5px;
+  line-height: 1.3;
+}

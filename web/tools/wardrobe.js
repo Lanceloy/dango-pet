@@ -33,6 +33,37 @@ window.PetApp.tools.register({
       <div id="acc-section">
         <div class="section-label"><span>当前角色配件</span></div>
         <div class="acc-grid" id="acc-grid"></div>
+
+        <div id="acc-tune-box" class="acc-tune-box" style="display:none;">
+          <div class="acc-tune-head">
+            <div class="acc-tune-tabs">
+              <button class="acc-tune-tab selected" id="tune-tab-shades" data-group="shades">🕶️ 墨镜对齐</button>
+              <button class="acc-tune-tab" id="tune-tab-headgear" data-group="headgear">👑 头饰对齐</button>
+            </div>
+            <button class="icon-btn" id="btn-tune-reset" title="恢复智能自动对齐">↺ 复位</button>
+          </div>
+          <div class="acc-tune-stage-wrap">
+            <canvas id="acc-tune-canvas" class="acc-tune-canvas" width="108" height="108" title="直接点击或拖动到眼睛/帽顶位置即可精准对齐"></canvas>
+            <div class="acc-tune-sliders">
+              <div class="acc-tune-tip" id="acc-tune-tip">👆 直接点击或拖动左图到眼睛位置</div>
+              <div class="acc-tune-row">
+                <span class="acc-tune-lbl">左右</span>
+                <input type="range" id="tune-dx" class="acc-slider" min="-90" max="90" step="1" value="0" />
+                <span class="acc-tune-val" id="tune-dx-val">0</span>
+              </div>
+              <div class="acc-tune-row">
+                <span class="acc-tune-lbl">上下</span>
+                <input type="range" id="tune-dy" class="acc-slider" min="-90" max="90" step="1" value="0" />
+                <span class="acc-tune-val" id="tune-dy-val">0</span>
+              </div>
+              <div class="acc-tune-row">
+                <span class="acc-tune-lbl">大小</span>
+                <input type="range" id="tune-scale" class="acc-slider" min="40" max="200" step="2" value="100" />
+                <span class="acc-tune-val" id="tune-scale-val">100%</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div id="motion-section" style="display:none;">
@@ -91,6 +122,19 @@ window.PetApp.tools.register({
     const btnThunderboltToggle = container.querySelector('#btn-thunderbolt-toggle');
     const accSectionEl = container.querySelector('#acc-section');
     const accGridEl = container.querySelector('#acc-grid');
+    const accTuneBoxEl = container.querySelector('#acc-tune-box');
+    const tuneTabShades = container.querySelector('#tune-tab-shades');
+    const tuneTabHeadgear = container.querySelector('#tune-tab-headgear');
+    const btnTuneReset = container.querySelector('#btn-tune-reset');
+    const tuneCanvasEl = container.querySelector('#acc-tune-canvas');
+    const tuneTipEl = container.querySelector('#acc-tune-tip');
+    const tuneDxEl = container.querySelector('#tune-dx');
+    const tuneDyEl = container.querySelector('#tune-dy');
+    const tuneScaleEl = container.querySelector('#tune-scale');
+    const tuneDxValEl = container.querySelector('#tune-dx-val');
+    const tuneDyValEl = container.querySelector('#tune-dy-val');
+    const tuneScaleValEl = container.querySelector('#tune-scale-val');
+    let activeTuneGroup = 'shades';
     const motionSectionEl = container.querySelector('#motion-section');
     const motionLabelEl = container.querySelector('#motion-label');
     const motionBtns = container.querySelectorAll('#motion-row .preset-btn');
@@ -191,9 +235,11 @@ window.PetApp.tools.register({
         avatar.width = 34;
         avatar.height = 34;
         avatar.className = 'char-avatar';
+        avatar.dataset.charId = ch.id;
         if (window.PetApp.spriteRenderer && window.PetApp.spriteRenderer.renderThumbnail) {
           const accMap = api.storage.get('accessories', {});
-          window.PetApp.spriteRenderer.renderThumbnail(avatar, ch, accMap[ch.id] || {});
+          const adj = typeof api.getAccessoryAdjust === 'function' ? api.getAccessoryAdjust(ch.id) : null;
+          window.PetApp.spriteRenderer.renderThumbnail(avatar, ch, accMap[ch.id] || {}, adj);
         }
 
         const nameSpan = document.createElement('span');
@@ -270,11 +316,33 @@ window.PetApp.tools.register({
           btn.className = 'acc-toggle' + (isOn ? ' on' : '');
           btn.textContent = item.label;
           btn.addEventListener('click', () => {
+            const turningOn = !isOn;
             api.toggleAccessory(item.id);
+            if (turningOn) {
+              if (item.id === 'shades') activeTuneGroup = 'shades';
+              else if (['crown', 'halo', 'sprout'].includes(item.id)) activeTuneGroup = 'headgear';
+            }
             renderWardrobe();
           });
           accGridEl.appendChild(btn);
         });
+
+        // Show live alignment sliders whenever a spritesheet character has shades or headgear enabled
+        const supportsTune = activeChar.type === 'spritesheet' && typeof api.getAccessoryAdjust === 'function';
+        const shadesOn = Boolean(accState.shades);
+        const headgearOn = Boolean(accState.crown || accState.halo || accState.sprout);
+        if (supportsTune && (shadesOn || headgearOn)) {
+          if (activeTuneGroup === 'shades' && !shadesOn) activeTuneGroup = 'headgear';
+          if (activeTuneGroup === 'headgear' && !headgearOn) activeTuneGroup = 'shades';
+          accTuneBoxEl.style.display = 'block';
+          tuneTabShades.style.display = shadesOn ? 'inline-block' : 'none';
+          tuneTabHeadgear.style.display = headgearOn ? 'inline-block' : 'none';
+          tuneTabShades.classList.toggle('selected', activeTuneGroup === 'shades');
+          tuneTabHeadgear.classList.toggle('selected', activeTuneGroup === 'headgear');
+          syncTuneSliders();
+        } else {
+          accTuneBoxEl.style.display = 'none';
+        }
       }
 
       if (activeChar.isCustom && activeChar.isStaticSingle) {
@@ -297,6 +365,112 @@ window.PetApp.tools.register({
       renderPrefs();
       renderLicense();
     };
+
+    function renderTuneCanvasPreview() {
+      if (!tuneCanvasEl || !window.PetApp.spriteRenderer || !window.PetApp.spriteRenderer.renderTunerPreview) return;
+      const activeChar = api.getCharacter();
+      const adj = typeof api.getAccessoryAdjust === 'function' ? api.getAccessoryAdjust(activeChar.id) : null;
+      window.PetApp.spriteRenderer.renderTunerPreview(
+        tuneCanvasEl,
+        activeChar,
+        api.getAccessories(),
+        adj,
+        activeTuneGroup
+      );
+    }
+
+    function syncTuneSliders() {
+      if (typeof api.getAccessoryAdjust !== 'function') return;
+      const activeChar = api.getCharacter();
+      const adj = api.getAccessoryAdjust(activeChar.id);
+      const g = adj[activeTuneGroup] || { dx: 0, dy: 0, scale: 1 };
+      tuneDxEl.value = String(Math.round(g.dx));
+      tuneDyEl.value = String(Math.round(g.dy));
+      tuneScaleEl.value = String(Math.round((g.scale || 1) * 100));
+      tuneDxValEl.textContent = `${g.dx > 0 ? '+' : ''}${Math.round(g.dx)}`;
+      tuneDyValEl.textContent = `${g.dy > 0 ? '+' : ''}${Math.round(g.dy)}`;
+      tuneScaleValEl.textContent = `${Math.round((g.scale || 1) * 100)}%`;
+      if (tuneTipEl) {
+        tuneTipEl.textContent = activeTuneGroup === 'shades'
+          ? '👆 直接点击或拖动左图到眼睛位置'
+          : '👆 直接点击或拖动左图到头顶/帽顶';
+      }
+      renderTuneCanvasPreview();
+    }
+
+    function refreshActiveAvatarThumb() {
+      const activeChar = api.getCharacter();
+      const avatar = charListEl.querySelector(`canvas.char-avatar[data-char-id="${activeChar.id}"]`);
+      if (avatar && window.PetApp.spriteRenderer && window.PetApp.spriteRenderer.renderThumbnail) {
+        const adj = typeof api.getAccessoryAdjust === 'function' ? api.getAccessoryAdjust(activeChar.id) : null;
+        window.PetApp.spriteRenderer.renderThumbnail(avatar, activeChar, api.getAccessories(), adj);
+      }
+      renderTuneCanvasPreview();
+    }
+
+    function handleTuneInput() {
+      if (typeof api.setAccessoryAdjust !== 'function') return;
+      const dx = Number(tuneDxEl.value) || 0;
+      const dy = Number(tuneDyEl.value) || 0;
+      const scalePct = Number(tuneScaleEl.value) || 100;
+      tuneDxValEl.textContent = `${dx > 0 ? '+' : ''}${dx}`;
+      tuneDyValEl.textContent = `${dy > 0 ? '+' : ''}${dy}`;
+      tuneScaleValEl.textContent = `${scalePct}%`;
+      api.setAccessoryAdjust(activeTuneGroup, { dx, dy, scale: Number((scalePct / 100).toFixed(2)) });
+      refreshActiveAvatarThumb();
+    }
+
+    // Direct click-or-drag alignment on the 108x108 character preview canvas!
+    let isDraggingTuneCanvas = false;
+    function applyTuneCanvasPointer(e) {
+      if (!tuneCanvasEl || !window.PetApp.spriteRenderer || !window.PetApp.spriteRenderer.canvasPointToAdjust) return;
+      if (typeof api.setAccessoryAdjust !== 'function') return;
+      const rect = tuneCanvasEl.getBoundingClientRect();
+      const mx = (e.clientX - rect.left) * (tuneCanvasEl.width / Math.max(1, rect.width));
+      const my = (e.clientY - rect.top) * (tuneCanvasEl.height / Math.max(1, rect.height));
+      const activeChar = api.getCharacter();
+      const res = window.PetApp.spriteRenderer.canvasPointToAdjust(tuneCanvasEl, activeChar, activeTuneGroup, mx, my);
+      if (!res) return;
+      api.setAccessoryAdjust(activeTuneGroup, { dx: res.dx, dy: res.dy });
+      syncTuneSliders();
+      refreshActiveAvatarThumb();
+    }
+
+    if (tuneCanvasEl) {
+      tuneCanvasEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        isDraggingTuneCanvas = true;
+        applyTuneCanvasPointer(e);
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!isDraggingTuneCanvas) return;
+        applyTuneCanvasPointer(e);
+      });
+      window.addEventListener('mouseup', () => {
+        isDraggingTuneCanvas = false;
+      });
+    }
+
+    [tuneTabShades, tuneTabHeadgear].forEach((tab) => {
+      tab.addEventListener('click', () => {
+        activeTuneGroup = tab.dataset.group;
+        tuneTabShades.classList.toggle('selected', activeTuneGroup === 'shades');
+        tuneTabHeadgear.classList.toggle('selected', activeTuneGroup === 'headgear');
+        syncTuneSliders();
+      });
+    });
+
+    [tuneDxEl, tuneDyEl, tuneScaleEl].forEach((slider) => {
+      slider.addEventListener('input', handleTuneInput);
+    });
+
+    btnTuneReset.addEventListener('click', () => {
+      if (typeof api.resetAccessoryAdjust !== 'function') return;
+      api.resetAccessoryAdjust(activeTuneGroup);
+      syncTuneSliders();
+      refreshActiveAvatarThumb();
+    });
 
     motionBtns.forEach((btn) => {
       btn.addEventListener('click', () => {

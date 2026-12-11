@@ -58,10 +58,16 @@ window.PetApp = window.PetApp || {};
     return img;
   }
 
-  // Fast one-time alpha bounding-box scan so headgear & emotion overlays hug real character edges
+  // Smart one-time color & silhouette scan:
+  // 1) Detects skin-tone face clusters so tall hats (e.g., Reborn fedora), horns, hair & patting hands never pull sunglasses up!
+  // 2) For non-human sprites (Pikachu, Gengar, cats), skips narrow top ears/antennas to locate the true skull/eye line.
   function getContentBounds(img, sx, sy, fw, fh, cacheKey) {
     if (boundsCache.has(cacheKey)) return boundsCache.get(cacheKey);
-    const fallback = { minX: 0.14, maxX: 0.86, minY: 0.12, maxY: 0.94 };
+    const fallback = {
+      minX: 0.14, maxX: 0.86, minY: 0.12, maxY: 0.94,
+      headCenterX: 0.5, headWidth: 0.42, headCrownY: 0.15,
+      eyeCenterX: 0.5, estEyeY: 0.35, estEyeWidth: 0.25
+    };
     if (!img || !img.complete || img.naturalWidth <= 0 || fw <= 0 || fh <= 0) return fallback;
 
     try {
@@ -73,10 +79,13 @@ window.PetApp = window.PetApp || {};
       scanCtx.clearRect(0, 0, S, S);
       scanCtx.drawImage(img, sx, sy, fw, fh, 0, 0, S, S);
       const data = scanCtx.getImageData(0, 0, S, S).data;
+      const mask = new Uint8Array(S * S);
+
       let minX = S, maxX = -1, minY = S, maxY = -1;
       for (let y = 0; y < S; y++) {
         for (let x = 0; x < S; x++) {
           if (data[(y * S + x) * 4 + 3] > 28) {
+            mask[y * S + x] = 1;
             if (x < minX) minX = x;
             if (x > maxX) maxX = x;
             if (y < minY) minY = y;
@@ -88,11 +97,165 @@ window.PetApp = window.PetApp || {};
         boundsCache.set(cacheKey, fallback);
         return fallback;
       }
+
+      const bodyW = Math.max(1, maxX - minX + 1);
+      const bodyH = Math.max(1, maxY - minY + 1);
+
+      // Step A: Scan upper body band for core head center & width (ignoring protruding wings/arms)
+      const yStart = Math.max(0, Math.floor(minY + bodyH * 0.18));
+      const yEnd = Math.min(S - 1, Math.ceil(minY + bodyH * 0.48));
+      const centers = [];
+      const widths = [];
+
+      for (let y = yStart; y <= yEnd; y++) {
+        let bestLen = 0;
+        let bestCenter = 0;
+        let runStart = -1;
+        for (let x = 0; x <= S; x++) {
+          const solid = (x < S) && mask[y * S + x] === 1;
+          if (solid && runStart === -1) {
+            runStart = x;
+          } else if (!solid && runStart !== -1) {
+            const len = x - runStart;
+            if (len > bestLen) {
+              bestLen = len;
+              bestCenter = (runStart + x - 1) * 0.5;
+            }
+            runStart = -1;
+          }
+        }
+        if (bestLen >= 4) {
+          centers.push(bestCenter);
+          widths.push(bestLen);
+        }
+      }
+
+      let headCenterPx = (minX + maxX) * 0.5;
+      let headWidthPx = bodyW * 0.58;
+      if (centers.length > 0) {
+        centers.sort((a, b) => a - b);
+        widths.sort((a, b) => a - b);
+        headCenterPx = centers[Math.floor(centers.length * 0.5)];
+        const rawW = widths[Math.floor(widths.length * 0.65)];
+        headWidthPx = clamp(rawW, bodyW * 0.28, bodyW * 0.78);
+      }
+
+      // Find actual top crown Y along central strip (skips tall side ears/horns)
+      const cxInt = Math.round(headCenterPx);
+      let crownY = minY;
+      let foundCrown = false;
+      for (let y = minY; y <= maxY && !foundCrown; y++) {
+        for (let x = Math.max(0, cxInt - 2); x <= Math.min(S - 1, cxInt + 2); x++) {
+          if (mask[y * S + x]) {
+            crownY = y;
+            foundCrown = true;
+            break;
+          }
+        }
+      }
+
+      // Step B: Skin-tone Face Cluster Detection (completely bypasses tall hats, crowns, helmets, dark hair!)
+      const xLoFace = Math.max(0, Math.floor(minX + bodyW * 0.14));
+      const xHiFace = Math.min(S - 1, Math.ceil(maxX - bodyW * 0.14));
+      const yHiFace = Math.min(S - 1, Math.ceil(minY + bodyH * 0.72));
+      const skinRows = [];
+
+      for (let y = minY; y <= yHiFace; y++) {
+        const rxs = [];
+        for (let x = xLoFace; x <= xHiFace; x++) {
+          const idx = (y * S + x) * 4;
+          const a = data[idx + 3];
+          if (a <= 120) continue;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          if (r > 246 && g > 246 && b > 246) continue;
+          if (r >= 180 && g >= 120 && b >= 80 && r > g + 3 && g >= b - 12 && (r - b) >= 12 && (r - b) <= 110) {
+            rxs.push(x);
+          }
+        }
+        if (rxs.length >= 3) {
+          skinRows.push({ y, rxs });
+        }
+      }
+
+      // Group skin rows into contiguous vertical clusters (allow <= 2px vertical gap for bangs/eyes)
+      const clusters = [];
+      for (let i = 0; i < skinRows.length; i++) {
+        const row = skinRows[i];
+        if (clusters.length === 0 || row.y - clusters[clusters.length - 1][clusters[clusters.length - 1].length - 1].y > 3) {
+          clusters.push([row]);
+        } else {
+          clusters[clusters.length - 1].push(row);
+        }
+      }
+
+      // Score clusters: prefer dense face cluster in 14%..62% height (handles both normal heads & tall hats like Reborn!)
+      let bestCluster = null;
+      let bestScore = -1;
+      for (let i = 0; i < clusters.length; i++) {
+        const cl = clusters[i];
+        let totalPx = 0;
+        for (let j = 0; j < cl.length; j++) totalPx += cl[j].rxs.length;
+        const hSpan = cl[cl.length - 1].y - cl[0].y + 1;
+        if (totalPx < 12 || hSpan < 3) continue;
+        const midFrac = ((cl[0].y + cl[cl.length - 1].y) * 0.5 - minY) / bodyH;
+        const posWeight = midFrac < 0.14 ? 0.25 : (midFrac <= 0.62 ? 1.0 : 0.45);
+        const score = totalPx * posWeight;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCluster = cl;
+        }
+      }
+
+      let eyeCenterPx = headCenterPx;
+      let estEyePx = crownY + (maxY - crownY) * 0.27;
+      let estEyeWidthPx = clamp(headWidthPx * 0.62, bodyW * 0.22, bodyW * 0.56);
+
+      if (bestCluster) {
+        const allFxs = [];
+        const spans = [];
+        for (let j = 0; j < bestCluster.length; j++) {
+          const rxs = bestCluster[j].rxs;
+          for (let k = 0; k < rxs.length; k++) allFxs.push(rxs[k]);
+          spans.push(rxs[rxs.length - 1] - rxs[0] + 1);
+        }
+        allFxs.sort((a, b) => a - b);
+        spans.sort((a, b) => a - b);
+        const fMinY = bestCluster[0].y;
+        const fMaxY = bestCluster[bestCluster.length - 1].y;
+        eyeCenterPx = allFxs[Math.floor(allFxs.length * 0.5)];
+        const fWidth = spans[Math.floor(spans.length * 0.85)];
+        estEyePx = fMinY + (fMaxY - fMinY) * 0.40;
+        estEyeWidthPx = clamp(fWidth * 0.92, bodyW * 0.22, bodyW * 0.58);
+      } else {
+        // Non-human character fallback (Pikachu, Gengar, cats): skip narrow protruding ears/horns/antennas
+        let skullY = crownY;
+        const skullScanEnd = Math.min(S - 1, Math.floor(minY + bodyH * 0.55));
+        for (let y = crownY; y <= skullScanEnd; y++) {
+          let rowSolid = 0;
+          for (let x = minX; x <= maxX; x++) {
+            if (mask[y * S + x]) rowSolid++;
+          }
+          if (rowSolid >= headWidthPx * 0.55) {
+            skullY = y;
+            break;
+          }
+        }
+        estEyePx = skullY + (maxY - skullY) * 0.30;
+      }
+
       const res = {
         minX: minX / S,
         maxX: (maxX + 1) / S,
         minY: minY / S,
-        maxY: (maxY + 1) / S
+        maxY: (maxY + 1) / S,
+        headCenterX: headCenterPx / S,
+        headWidth: headWidthPx / S,
+        headCrownY: crownY / S,
+        eyeCenterX: eyeCenterPx / S,
+        estEyeY: estEyePx / S,
+        estEyeWidth: estEyeWidthPx / S
       };
       boundsCache.set(cacheKey, res);
       return res;
@@ -157,18 +320,91 @@ window.PetApp = window.PetApp || {};
   }
 
   // =========================================================
-  // Universal Pixel Headgear Accessories (for custom characters)
+  // Universal Pixel Headgear & Precision Eye-Aligned Shades
   // =========================================================
-  function drawPixelAccessory(ctx, accId, anchorX, headTopY, contentW, contentH, userScale, t) {
-    const p = userScale < 0.6 ? 1 : Math.max(2, Math.round(2.5 * userScale));
+  function computeAccessoryAnchors(charDef, bounds, destX, destY, drawW, drawH, extraLeanX, extraSquishY) {
+    const custom = (charDef && charDef.accessoryAnchors) || null;
+    const headCxNorm = (custom && custom.headTop && custom.headTop.x !== undefined)
+      ? custom.headTop.x
+      : (bounds.headCenterX !== undefined ? bounds.headCenterX : (bounds.minX + bounds.maxX) * 0.5);
+    const headTopNorm = (custom && custom.headTop && custom.headTop.y !== undefined)
+      ? custom.headTop.y
+      : (bounds.headCrownY !== undefined ? bounds.headCrownY : bounds.minY);
+
+    const eyeCxNorm = (custom && custom.eyes && custom.eyes.x !== undefined)
+      ? custom.eyes.x
+      : (bounds.eyeCenterX !== undefined ? bounds.eyeCenterX : headCxNorm);
+    const eyeYNorm = (custom && custom.eyes && custom.eyes.y !== undefined)
+      ? custom.eyes.y
+      : (bounds.estEyeY !== undefined ? bounds.estEyeY : (headTopNorm + (bounds.maxY - headTopNorm) * 0.27));
+    const eyeWidthNorm = (custom && custom.eyes && custom.eyes.width !== undefined)
+      ? custom.eyes.width
+      : (bounds.estEyeWidth !== undefined
+          ? clamp(bounds.estEyeWidth, 0.14, 0.46)
+          : clamp((bounds.headWidth !== undefined ? bounds.headWidth : (bounds.maxX - bounds.minX) * 0.5) * 0.62, 0.14, 0.44));
+
+    return {
+      headAnchorX: destX + drawW * headCxNorm + (extraLeanX || 0),
+      headAnchorY: destY + drawH * headTopNorm + (extraSquishY || 0),
+      eyeCenterX: destX + drawW * eyeCxNorm + (extraLeanX || 0) * 0.72,
+      eyeCenterY: destY + drawH * eyeYNorm + (extraSquishY || 0) * 0.72,
+      eyeTargetW: drawW * eyeWidthNorm
+    };
+  }
+
+  // Note: adjDx & adjDy are stored in source-sprite coordinates at userScale=1.0.
+  // Because drawCharacter already applies ctx.scale(pet.dir * facingFlip, 1) around the sprite,
+  // unflipped preview canvas, avatar thumbnail, and both left/right desktop directions stay 100% aligned!
+  function drawPixelAccessory(ctx, accId, anchors, userScale, t, adjustMap) {
+    const isShades = accId === 'shades';
+    const adjGroup = (adjustMap && (isShades ? adjustMap.shades : adjustMap.headgear)) || null;
+    const adjDx = adjGroup ? (Number(adjGroup.dx) || 0) * userScale : 0;
+    const adjDy = adjGroup ? (Number(adjGroup.dy) || 0) * userScale : 0;
+    const adjScale = adjGroup ? clamp(Number(adjGroup.scale) || 1, 0.35, 2.2) : 1;
+
     ctx.save();
     ctx.imageSmoothingEnabled = false;
 
+    if (isShades) {
+      // 🕶️ Crisp pixel sunglasses centered precisely on (eyeCenterX, eyeCenterY) with smooth continuous scaling
+      const map = [
+        'oooooooooooooo',
+        'owwkko..owwkko',
+        'okwkko..okwkko',
+        'okkkoo..okkkoo',
+        '.oooo....oooo.'
+      ];
+      const pal = { o: '#141118', k: '#282436', w: '#e8f6ff' };
+      const cols = 14;
+      const rows = map.length;
+      const pxUnit = Math.max(userScale < 0.5 ? 0.65 : 1.15, (anchors.eyeTargetW * adjScale) / cols);
+
+      ctx.translate(anchors.eyeCenterX + adjDx, anchors.eyeCenterY + adjDy);
+      ctx.scale(pxUnit, pxUnit);
+      const startX = -cols / 2;
+      const startY = -rows / 2;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(startX + c, startY + r, 1.04, 1.04);
+          }
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
+    const baseP = userScale < 0.6 ? 1 : Math.max(1.8, 2.5 * userScale);
+    const p = baseP * adjScale;
+    const ax = anchors.headAnchorX + adjDx;
+    const ay = anchors.headAnchorY + adjDy;
+
     if (accId === 'sprout') {
-      // 🌱 Bouncy pixel sprout right on top of the head
       const sway = Math.sin(t * 4.2) * p * 0.7;
-      const ox = Math.round(anchorX - 4 * p + sway * 0.4);
-      const oy = Math.round(headTopY - 6.5 * p);
+      const ox = ax - 4 * p + sway * 0.4;
+      const oy = ay - 6.2 * p;
       const map = [
         '.gg..gg.',
         'glggglgg',
@@ -179,19 +415,18 @@ window.PetApp = window.PetApp || {};
       ];
       const pal = { g: '#4ea843', l: '#8ce35d', d: '#2f6e2a' };
       for (let r = 0; r < map.length; r++) {
-        const rowShift = Math.round(sway * (1 - r / map.length));
+        const rowShift = sway * (1 - r / map.length);
         for (let c = 0; c < map[r].length; c++) {
           const col = pal[map[r][c]];
           if (col) {
             ctx.fillStyle = col;
-            ctx.fillRect(ox + c * p + rowShift, oy + r * p, p, p);
+            ctx.fillRect(ox + c * p + rowShift, oy + r * p, p + 0.3, p + 0.3);
           }
         }
       }
     } else if (accId === 'crown') {
-      // 👑 Golden 3-prong pixel crown with ruby & sapphire gems
-      const ox = Math.round(anchorX - 5.5 * p);
-      const oy = Math.round(headTopY - 6 * p);
+      const ox = ax - 5.5 * p;
+      const oy = ay - 5.8 * p;
       const map = [
         'o...ooo...o',
         'oy..oyo..yo',
@@ -206,15 +441,14 @@ window.PetApp = window.PetApp || {};
           const col = pal[map[r][c]];
           if (col) {
             ctx.fillStyle = col;
-            ctx.fillRect(ox + c * p, oy + r * p, p, p);
+            ctx.fillRect(ox + c * p, oy + r * p, p + 0.3, p + 0.3);
           }
         }
       }
     } else if (accId === 'halo') {
-      // 😇 Floating glowing golden pixel halo
       const bob = Math.sin(t * 3.8) * 2.5 * userScale;
-      const ox = Math.round(anchorX - 6 * p);
-      const oy = Math.round(headTopY - 7.5 * p + bob);
+      const ox = ax - 6 * p;
+      const oy = ay - 7.5 * p + bob;
       const map = [
         '..gggggggg..',
         '.gllggggllg.',
@@ -229,28 +463,7 @@ window.PetApp = window.PetApp || {};
           const col = pal[map[r][c]];
           if (col) {
             ctx.fillStyle = col;
-            ctx.fillRect(ox + c * p, oy + r * p, p, p);
-          }
-        }
-      }
-    } else if (accId === 'shades') {
-      // 🕶️ Cool pixel sunglasses across upper face
-      const sw = Math.max(userScale < 0.6 ? 1 : 2, Math.round((contentW * 0.56) / 14));
-      const ox = Math.round(anchorX - 7 * sw);
-      const oy = Math.round(headTopY + contentH * 0.28);
-      const map = [
-        'oooooooooooooo',
-        'owkkoo..owkkoo',
-        'okwkoo..okwkoo',
-        '.oooo....oooo.'
-      ];
-      const pal = { o: '#151218', k: '#2b2738', w: '#e8f6ff' };
-      for (let r = 0; r < map.length; r++) {
-        for (let c = 0; c < map[r].length; c++) {
-          const col = pal[map[r][c]];
-          if (col) {
-            ctx.fillStyle = col;
-            ctx.fillRect(ox + c * sw, oy + r * sw, sw, sw);
+            ctx.fillRect(ox + c * p, oy + r * p, p + 0.3, p + 0.3);
           }
         }
       }
@@ -578,7 +791,7 @@ window.PetApp = window.PetApp || {};
       return Math.round(grid * baseScale * (userScale || 1));
     },
 
-    renderThumbnail(targetCanvas, charDef, accessories) {
+    renderThumbnail(targetCanvas, charDef, accessories, accessoryAdjust) {
       if (!targetCanvas || !charDef) return;
       const ctx = targetCanvas.getContext('2d');
       const W = targetCanvas.width;
@@ -588,7 +801,7 @@ window.PetApp = window.PetApp || {};
 
       if (charDef.type === 'spritesheet') {
         const img = getSheetImage(charDef.sheetUrl, () => {
-          this.renderThumbnail(targetCanvas, charDef, accessories);
+          this.renderThumbnail(targetCanvas, charDef, accessories, accessoryAdjust);
         });
         if (!img.complete || img.naturalWidth <= 0) return;
         const fw = charDef.frameWidth || 32;
@@ -601,16 +814,16 @@ window.PetApp = window.PetApp || {};
         const dy = Math.round(H - dh - 1);
         ctx.drawImage(img, 0, idleRow * fh, fw, fh, dx, dy, dw, dh);
 
-        // Mini headgear preview on avatar
+        // Mini headgear & shades preview on avatar (matches desktop pet alignment 1:1)
         if (accessories) {
-          const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:thumb`);
-          const headTopY = dy + dh * bounds.minY;
-          const contentW = dw * (bounds.maxX - bounds.minX);
-          const contentH = dh * (bounds.maxY - bounds.minY);
-          const cx = dx + dw * ((bounds.minX + bounds.maxX) / 2);
+          const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:idle0`);
+          const anchors = computeAccessoryAnchors(charDef, bounds, dx, dy, dw, dh, 0, 0);
+          const fullDrawW = Math.max(1, fw * (charDef.baseScale || 1));
+          const thumbRatio = dw / fullDrawW;
+          const facingFlip = charDef.facing === 'left' ? -1 : 1;
           ['halo', 'sprout', 'crown', 'shades'].forEach((id) => {
             if (accessories[id]) {
-              drawPixelAccessory(ctx, id, cx, headTopY, contentW, contentH, 0.36, 0);
+              drawPixelAccessory(ctx, id, anchors, thumbRatio, 0, accessoryAdjust);
             }
           });
         }
@@ -634,9 +847,93 @@ window.PetApp = window.PetApp || {};
       }
     },
 
+    getTunerLayout(targetCanvas, charDef) {
+      if (!targetCanvas || !charDef || charDef.type !== 'spritesheet') return null;
+      const img = getSheetImage(charDef.sheetUrl);
+      if (!img.complete || img.naturalWidth <= 0) return null;
+      const W = targetCanvas.width;
+      const H = targetCanvas.height;
+      const fw = charDef.frameWidth || 32;
+      const fh = charDef.frameHeight || 32;
+      const idleRow = (charDef.animations && charDef.animations.idle && charDef.animations.idle.row) || 0;
+      const pad = 10;
+      const scale = Math.min((W - pad * 2) / fw, (H - pad * 2) / fh);
+      const dw = Math.max(1, Math.round(fw * scale));
+      const dh = Math.max(1, Math.round(fh * scale));
+      const dx = Math.round((W - dw) / 2);
+      const dy = Math.round(H - dh - 4);
+      const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:idle0`);
+      const anchors = computeAccessoryAnchors(charDef, bounds, dx, dy, dw, dh, 0, 0);
+      const fullDrawW = Math.max(1, fw * (charDef.baseScale || 1));
+      const previewRatio = dw / fullDrawW;
+      return { img, fw, fh, idleRow, dx, dy, dw, dh, anchors, previewRatio };
+    },
+
+    renderTunerPreview(targetCanvas, charDef, accessories, accessoryAdjust, activeGroup) {
+      if (!targetCanvas || !charDef || charDef.type !== 'spritesheet') return;
+      const ctx = targetCanvas.getContext('2d');
+      const W = targetCanvas.width;
+      const H = targetCanvas.height;
+      ctx.clearRect(0, 0, W, H);
+      ctx.imageSmoothingEnabled = false;
+
+      const img = getSheetImage(charDef.sheetUrl, () => {
+        this.renderTunerPreview(targetCanvas, charDef, accessories, accessoryAdjust, activeGroup);
+      });
+      if (!img.complete || img.naturalWidth <= 0) return;
+
+      const layout = this.getTunerLayout(targetCanvas, charDef);
+      if (!layout) return;
+
+      ctx.drawImage(img, 0, layout.idleRow * layout.fh, layout.fw, layout.fh, layout.dx, layout.dy, layout.dw, layout.dh);
+
+      if (accessories) {
+        ['halo', 'sprout', 'crown', 'shades'].forEach((id) => {
+          if (accessories[id]) {
+            drawPixelAccessory(ctx, id, layout.anchors, layout.previewRatio, 0, accessoryAdjust);
+          }
+        });
+      }
+
+      // Draw crisp target crosshair showing exact anchor point of active group
+      const isShades = activeGroup !== 'headgear';
+      const adj = (accessoryAdjust && (isShades ? accessoryAdjust.shades : accessoryAdjust.headgear)) || { dx: 0, dy: 0 };
+      const tx = (isShades ? layout.anchors.eyeCenterX : layout.anchors.headAnchorX) + (Number(adj.dx) || 0) * layout.previewRatio;
+      const ty = (isShades ? layout.anchors.eyeCenterY : layout.anchors.headAnchorY) + (Number(adj.dy) || 0) * layout.previewRatio;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(216, 90, 38, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.moveTo(tx - 10, ty); ctx.lineTo(tx + 10, ty);
+      ctx.moveTo(tx, ty - 10); ctx.lineTo(tx, ty + 10);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fff8ee';
+      ctx.strokeStyle = '#d85a26';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    },
+
+    canvasPointToAdjust(targetCanvas, charDef, activeGroup, mx, my) {
+      const layout = this.getTunerLayout(targetCanvas, charDef);
+      if (!layout || layout.previewRatio <= 0) return null;
+      const isShades = activeGroup !== 'headgear';
+      const baseX = isShades ? layout.anchors.eyeCenterX : layout.anchors.headAnchorX;
+      const baseY = isShades ? layout.anchors.eyeCenterY : layout.anchors.headAnchorY;
+      const dx = Math.round(clamp((mx - baseX) / layout.previewRatio, -90, 90));
+      const dy = Math.round(clamp((my - baseY) / layout.previewRatio, -90, 90));
+      return { dx, dy };
+    },
+
     drawCharacter(ctx, charDef, pet, options) {
       const userScale = options.userScale || 1;
       const accessories = options.accessories || {};
+      const accessoryAdjust = options.accessoryAdjust || null;
       const displaySize = this.getDisplaySize(charDef, userScale);
 
       // 1. Procedural code-drawn characters (e.g., cowboy-panda)
@@ -713,9 +1010,19 @@ window.PetApp = window.PetApp || {};
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(mfSrc, mfSx, mfSy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
 
+        const idleRow = (anims.idle && anims.idle.row) || 0;
+        const idleBounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:idle0`);
+        // Keep accessories rock-steady across walk/happy/gesturing frames; follow large vertical shifts (e.g. crouching/sitting)
+        const verticalShift = Math.abs(bounds.minY - idleBounds.minY) > 0.07 ? (bounds.minY - idleBounds.minY) * drawH : 0;
+        const mfAnchors = computeAccessoryAnchors(charDef, idleBounds, -drawW / 2, -drawH + yOffset, drawW, drawH, 0, verticalShift);
+        const hideShades = Boolean(
+          charDef.accessoryAnchors &&
+          Array.isArray(charDef.accessoryAnchors.hideShadesInStates) &&
+          charDef.accessoryAnchors.hideShadesInStates.includes(stateKey)
+        );
         ['halo', 'sprout', 'crown', 'shades'].forEach((accId) => {
-          if (accessories[accId]) {
-            drawPixelAccessory(ctx, accId, centerX, headTopY, contentW, contentH, userScale, pet.animTime);
+          if (accessories[accId] && !(accId === 'shades' && hideShades)) {
+            drawPixelAccessory(ctx, accId, mfAnchors, userScale, pet.animTime, accessoryAdjust);
           }
         });
         ctx.restore();
@@ -980,12 +1287,22 @@ window.PetApp = window.PetApp || {};
         }
       );
 
-      // Draw Universal Pixel Accessories attached to the deformed head top!
+      // Draw Universal Pixel Accessories attached to the deformed head & eyes!
       const headAnchorX = centerLocalX + combinedLeanX;
       const headAnchorY = headTopLocalY + headSquish * drawH * 0.16;
+      const singleAnchors = computeAccessoryAnchors(
+        charDef,
+        bounds,
+        -drawW / 2,
+        -drawH + yOffset,
+        drawW,
+        drawH,
+        combinedLeanX,
+        headSquish * drawH * 0.16
+      );
       ['halo', 'sprout', 'crown', 'shades'].forEach((accId) => {
         if (accessories[accId]) {
-          drawPixelAccessory(ctx, accId, headAnchorX, headAnchorY, contentW, contentH, userScale, t);
+          drawPixelAccessory(ctx, accId, singleAnchors, userScale, t, accessoryAdjust);
         }
       });
       ctx.restore();
