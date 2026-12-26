@@ -14,8 +14,25 @@ window.PetApp = window.PetApp || {};
 
     // 是否启用本地测试激活码（正式商业发布前改成 false）
     enableDemoKey: false,
-    demoKey: 'DANGO-PRO-DEMO'
+    demoKey: 'DANGO-PRO-DEMO',
+
+    // P0-6 signed-token skeleton (NOT yet enabled — server must issue first):
+    // When the license Worker starts signing tokens as
+    //   base64url(header).base64url(payload).base64url(ed25519-signature)
+    // with payload {deviceId, iat, expiresAt, keyMask}, paste the Ed25519
+    // public key JWK here and flip requireSignedToken to true. From then on
+    // unsigned/forged tokens never grant Pro, online or offline. Until the
+    // server side ships, this stays null/false and the mitigations below
+    // (grace enforcement in isPro, tightened silent re-verify) are what run.
+    // Server接入步骤见 README「Pro 授权签名接入（服务端待办）」。
+    signedTokenPublicKeyJwk: null,
+    requireSignedToken: false
   };
+
+  const DEVICE_ID_RE = /^DP-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
+  const REQUEST_TIMEOUT_MS = 8000;
+  // shortcut: client-side offline grace without cryptographic signature; upgrade when license-worker issues signed Ed25519/JWT tokens
+  const OFFLINE_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
 
   let storageRef = null;
   let state = {
@@ -23,19 +40,162 @@ window.PetApp = window.PetApp || {};
     isPro: false,
     keyMask: '',
     activatedAt: null,
+    verifiedAt: null,
+    expiresAt: null,
     token: null,
     provider: ''
   };
   const listeners = [];
 
   function generateDeviceId() {
-    const seg = () => Math.random().toString(16).slice(2, 6).toUpperCase();
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(6);
+      crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+      return `DP-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+    }
+    const seg = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0').toUpperCase();
     return `DP-${seg()}-${seg()}-${seg()}`;
   }
 
+  function isValidToken(t) {
+    return typeof t === 'string' && t.trim().length >= 8 && t.length <= 2048 && !/\s/.test(t.trim());
+  }
+
+  function base64UrlDecodeToString(seg) {
+    const b64 = String(seg || '').replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    if (typeof atob === 'function') {
+      const bin = atob(padded);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+    // Node/test fallback
+    return Buffer.from(padded, 'base64').toString('utf-8');
+  }
+
+  // Structural validation for signed tokens (P0-6 skeleton): three
+  // base64url segments, JSON header/payload, payload bound to this device
+  // with a sane expiry. Returns {header, payload, signingInput, signature}
+  // or null. Signature cryptography is verifySignedToken() below.
+  function parseTokenStructure(token) {
+    if (!isValidToken(token)) return null;
+    const parts = token.trim().split('.');
+    if (parts.length !== 3) return null;
+    try {
+      const header = JSON.parse(base64UrlDecodeToString(parts[0]));
+      const payload = JSON.parse(base64UrlDecodeToString(parts[1]));
+      if (!header || typeof header !== 'object' || Array.isArray(header)) return null;
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+      if (typeof payload.deviceId !== 'string' || !DEVICE_ID_RE.test(payload.deviceId)) return null;
+      const expMs = parseExpiryMs(payload.expiresAt);
+      if (expMs === null) return null;
+      if (!/^[A-Za-z0-9_-]+$/.test(parts[2]) || parts[2].length < 32) return null;
+      return {
+        header,
+        payload,
+        expiresAtMs: expMs,
+        signingInput: `${parts[0]}.${parts[1]}`,
+        signatureB64Url: parts[2]
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Ed25519 verification via WebCrypto. Returns:
+  //   {checked:false, reason:'not-configured'} when no public key is pinned
+  //   {checked:true, valid:boolean, reason?}   when a key is configured
+  async function verifySignedToken(token) {
+    if (!CONFIG.signedTokenPublicKeyJwk) {
+      return { checked: false, valid: false, reason: 'not-configured' };
+    }
+    const parsed = parseTokenStructure(token);
+    if (!parsed) return { checked: true, valid: false, reason: 'malformed' };
+    if (parsed.payload.deviceId !== state.deviceId) {
+      return { checked: true, valid: false, reason: 'device-mismatch' };
+    }
+    if (Date.now() > parsed.expiresAtMs) {
+      return { checked: true, valid: false, reason: 'expired' };
+    }
+    try {
+      const subtle = (typeof crypto !== 'undefined' && crypto.subtle) ? crypto.subtle : null;
+      if (!subtle) return { checked: true, valid: false, reason: 'no-webcrypto' };
+      const key = await subtle.importKey('jwk', CONFIG.signedTokenPublicKeyJwk, { name: 'Ed25519' }, false, ['verify']);
+      const sigB64 = parsed.signatureB64Url.replace(/-/g, '+').replace(/_/g, '/');
+      const sigPadded = sigB64 + '='.repeat((4 - (sigB64.length % 4)) % 4);
+      let sigBytes;
+      if (typeof atob === 'function') {
+        const bin = atob(sigPadded);
+        sigBytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) sigBytes[i] = bin.charCodeAt(i);
+      } else {
+        sigBytes = new Uint8Array(Buffer.from(sigPadded, 'base64'));
+      }
+      const ok = await subtle.verify(
+        { name: 'Ed25519' },
+        key,
+        sigBytes,
+        new TextEncoder().encode(parsed.signingInput)
+      );
+      return { checked: true, valid: Boolean(ok), reason: ok ? '' : 'bad-signature' };
+    } catch (_) {
+      return { checked: true, valid: false, reason: 'verify-error' };
+    }
+  }
+
+  // Gate used wherever Pro would be granted from a token. While signing is
+  // not required (server not issuing yet) this passes, preserving current
+  // behaviour; once requireSignedToken flips on, only verified tokens pass.
+  async function tokenGrantsPro(token) {
+    if (!CONFIG.requireSignedToken) return true;
+    const res = await verifySignedToken(token);
+    return res.checked && res.valid;
+  }
+
+  function parseExpiryMs(val) {
+    if (val === null || val === undefined || val === '') return null;
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val;
+    if (typeof val === 'string') {
+      const ms = Date.parse(val);
+      return Number.isFinite(ms) ? ms : null;
+    }
+    return null;
+  }
+
+  function isHttpsApiBase() {
+    if (!CONFIG.apiBaseUrl) return false;
+    try {
+      return new URL(CONFIG.apiBaseUrl).protocol === 'https:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function fetchWithTimeout(url, options, timeoutMs = REQUEST_TIMEOUT_MS) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const opts = controller ? Object.assign({}, options, { signal: controller.signal }) : options;
+    return fetch(url, opts).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  }
+
+  function clearLicenseFields() {
+    state.isPro = false;
+    state.keyMask = '';
+    state.activatedAt = null;
+    state.verifiedAt = null;
+    state.expiresAt = null;
+    state.token = null;
+    state.provider = '';
+  }
+
   function emitChange() {
-    listeners.forEach((fn) => {
-      try { fn(getPublicState()); } catch (_) {}
+    const pub = getPublicState();
+    listeners.slice().forEach((fn) => {
+      try { fn(pub); } catch (_) {}
     });
   }
 
@@ -47,42 +207,153 @@ window.PetApp = window.PetApp || {};
       activatedAt: state.activatedAt,
       provider: state.provider || '',
       freeCustomCharLimit: CONFIG.freeCustomCharLimit,
-      apiConfigured: Boolean(CONFIG.apiBaseUrl)
+      apiConfigured: isHttpsApiBase()
     };
   }
 
   function saveState() {
     if (storageRef) {
-      storageRef.set('license', state);
+      // Never persist Pro without a valid token (unless explicit local demo mode)
+      const canPersistPro = Boolean(state.isPro) && (
+        isValidToken(state.token) || (CONFIG.enableDemoKey && state.provider === 'demo')
+      );
+      const snapshot = {
+        deviceId: state.deviceId,
+        isPro: canPersistPro,
+        keyMask: canPersistPro ? state.keyMask : '',
+        activatedAt: canPersistPro ? state.activatedAt : null,
+        verifiedAt: canPersistPro ? state.verifiedAt : null,
+        expiresAt: canPersistPro ? state.expiresAt : null,
+        token: isValidToken(state.token) ? state.token : null,
+        provider: canPersistPro ? state.provider : ''
+      };
+      storageRef.set('license', snapshot);
       if (typeof storageRef.flush === 'function') storageRef.flush();
     }
   }
 
   function maskKey(key) {
     const clean = String(key || '').trim();
-    if (clean.length <= 8) return clean;
+    if (!clean) return '';
+    if (clean.length <= 4) return '*'.repeat(clean.length);
+    if (clean.length <= 8) return clean.slice(0, 1) + '****' + clean.slice(-2);
     return clean.slice(0, 5) + '****' + clean.slice(-4);
   }
 
-  // 联网时后台静默复检（不影响离线使用；仅当服务端明确返回 revoked 时才取消授权）
+  // P0-6 silent re-verify policy (tightened):
+  //  - explicit rejection (401/403, valid===false, revoked) -> revoke now
+  //  - server reachable but answering 5xx / malformed JSON repeatedly
+  //    (>=3 consecutive) -> withhold Pro (keep token) until a clean verify;
+  //    a blocking proxy faking errors can no longer extend Pro forever
+  //  - network unreachable (genuinely offline) -> keep Pro only inside the
+  //    14-day grace window, which isPro() now enforces continuously
+  //  - retries back off 1m -> 5m -> 15m; a 6h periodic re-verify runs while
+  //    the app stays open so long sessions cannot outlive verification
+  let verifyServerFailures = 0;
+  let verifyRetryTimer = null;
+  let verifyPeriodicTimer = null;
+  const VERIFY_RETRY_DELAYS_MS = [60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000];
+  const VERIFY_PERIODIC_MS = 6 * 60 * 60 * 1000;
+  const VERIFY_MAX_SERVER_FAILURES = 3;
+
+  function scheduleVerifyRetry() {
+    if (verifyRetryTimer || !isValidToken(state.token)) return;
+    const delay = VERIFY_RETRY_DELAYS_MS[Math.min(verifyServerFailures, VERIFY_RETRY_DELAYS_MS.length - 1)];
+    verifyRetryTimer = setTimeout(() => {
+      verifyRetryTimer = null;
+      silentVerifyOnline();
+    }, delay);
+    if (verifyRetryTimer && typeof verifyRetryTimer.unref === 'function') verifyRetryTimer.unref();
+  }
+
+  function noteServerVerifyFailure() {
+    verifyServerFailures += 1;
+    if (verifyServerFailures >= VERIFY_MAX_SERVER_FAILURES && state.isPro) {
+      // Withhold (do not delete the token): a later clean verify restores Pro.
+      state.isPro = false;
+      state.verifiedAt = null;
+      saveState();
+      emitChange();
+    }
+    scheduleVerifyRetry();
+  }
+
+  function startPeriodicVerify() {
+    if (verifyPeriodicTimer) return;
+    verifyPeriodicTimer = setInterval(() => {
+      if (isValidToken(state.token)) silentVerifyOnline();
+    }, VERIFY_PERIODIC_MS);
+    if (verifyPeriodicTimer && typeof verifyPeriodicTimer.unref === 'function') verifyPeriodicTimer.unref();
+  }
+
   async function silentVerifyOnline() {
-    if (!state.isPro || !state.token || !CONFIG.apiBaseUrl) return;
+    if (!isValidToken(state.token) || !isHttpsApiBase()) return;
     try {
-      const res = await fetch(`${CONFIG.apiBaseUrl.replace(/\/$/, '')}/api/verify`, {
+      const res = await fetchWithTimeout(`${CONFIG.apiBaseUrl.replace(/\/$/, '')}/api/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: state.token, deviceId: state.deviceId })
       });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && data.valid === false && data.revoked === true) {
-        state.isPro = false;
-        state.token = null;
+      if (res.status === 401 || res.status === 403) {
+        verifyServerFailures = 0;
+        clearLicenseFields();
         saveState();
         emitChange();
+        return;
+      }
+      if (!res.ok) {
+        noteServerVerifyFailure();
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (!data || typeof data !== 'object') {
+        noteServerVerifyFailure();
+        return;
+      }
+      if (data.valid === false || data.ok === false || data.revoked === true) {
+        verifyServerFailures = 0;
+        clearLicenseFields();
+        saveState();
+        emitChange();
+        return;
+      }
+      if (data.valid !== true && data.ok !== true) {
+        // Reachable server, unrecognisable answer: count it, do not extend.
+        noteServerVerifyFailure();
+        return;
+      }
+      if (data.valid === true || data.ok === true) {
+        // Once signed tokens are required, a server "ok" is not enough:
+        // the stored token itself must verify against the pinned key.
+        if (!(await tokenGrantsPro(state.token))) {
+          clearLicenseFields();
+          saveState();
+          emitChange();
+          return;
+        }
+        verifyServerFailures = 0;
+        const expMs = parseExpiryMs(data.expiresAt);
+        if (expMs !== null && Date.now() > expMs) {
+          clearLicenseFields();
+          saveState();
+          emitChange();
+          return;
+        }
+        const changed = !state.isPro;
+        state.isPro = true;
+        state.verifiedAt = Date.now();
+        if (data.expiresAt !== undefined) state.expiresAt = data.expiresAt || null;
+        if (typeof data.keyMask === 'string' && data.keyMask.trim()) {
+          state.keyMask = data.keyMask.trim().slice(0, 64);
+        }
+        saveState();
+        if (changed) emitChange();
       }
     } catch (_) {
-      // 断网或超时一律放行本地已激活凭证，保证离线体验
+      // Genuinely offline / timeout: keep Pro only inside the grace window
+      // (enforced by isPro), retry with backoff. Not counted as a server
+      // failure so legitimate offline users are not punished.
+      scheduleVerifyRetry();
     }
   }
 
@@ -90,12 +361,70 @@ window.PetApp = window.PetApp || {};
     init(storage) {
       storageRef = storage;
       const saved = storage.get('license', null);
-      if (saved && typeof saved === 'object') {
-        state = Object.assign({}, state, saved);
+      let dirty = false;
+
+      clearLicenseFields();
+      state.deviceId = '';
+
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        if (typeof saved.deviceId === 'string' && DEVICE_ID_RE.test(saved.deviceId)) {
+          state.deviceId = saved.deviceId;
+        }
+
+        const isDemoSaved = CONFIG.enableDemoKey && saved.provider === 'demo' && saved.isPro === true;
+        const savedToken = isValidToken(saved.token) ? saved.token.trim() : null;
+        const expMs = parseExpiryMs(saved.expiresAt);
+        const expired = expMs !== null && Date.now() > expMs;
+
+        if (isDemoSaved) {
+          state.isPro = true;
+          state.provider = 'demo';
+          state.keyMask = typeof saved.keyMask === 'string' ? saved.keyMask.slice(0, 64) : maskKey(CONFIG.demoKey);
+          state.activatedAt = typeof saved.activatedAt === 'string' ? saved.activatedAt.slice(0, 64) : null;
+        } else if (savedToken && !expired) {
+          state.token = savedToken;
+          state.keyMask = typeof saved.keyMask === 'string' ? saved.keyMask.slice(0, 64) : '';
+          state.activatedAt = typeof saved.activatedAt === 'string' ? saved.activatedAt.slice(0, 64) : null;
+          state.expiresAt = expMs !== null ? saved.expiresAt : null;
+          state.provider = typeof saved.provider === 'string' ? saved.provider.slice(0, 32) : 'cloud';
+
+          const vAt = typeof saved.verifiedAt === 'number' && Number.isFinite(saved.verifiedAt) ? saved.verifiedAt : null;
+          const withinGrace = vAt !== null && vAt <= Date.now() + 5 * 60 * 1000 && (Date.now() - vAt) <= OFFLINE_GRACE_MS;
+          if (saved.isPro === true && withinGrace) {
+            state.isPro = true;
+            state.verifiedAt = vAt;
+          } else {
+            // Missing/stale verifiedAt: withhold Pro locally until online verify confirms the token
+            state.isPro = false;
+            state.verifiedAt = null;
+          }
+        } else if (saved.isPro) {
+          // Forged isPro without valid token or expired token: scrub from storage
+          dirty = true;
+        }
       }
+
       if (!state.deviceId) {
         state.deviceId = generateDeviceId();
-        saveState();
+        dirty = true;
+      }
+      if (dirty) saveState();
+
+      startPeriodicVerify();
+      if (state.isPro && CONFIG.requireSignedToken) {
+        // Restored Pro must prove its token signature before it counts.
+        state.isPro = false;
+        tokenGrantsPro(state.token).then((ok) => {
+          if (ok && isValidToken(state.token)) {
+            state.isPro = true;
+            saveState();
+            emitChange();
+          } else {
+            clearLicenseFields();
+            saveState();
+            emitChange();
+          }
+        }).catch(() => {});
       }
       silentVerifyOnline();
       return getPublicState();
@@ -104,11 +433,36 @@ window.PetApp = window.PetApp || {};
     getState: getPublicState,
 
     isPro() {
-      return Boolean(state.isPro);
+      if (!state.isPro) return false;
+      const expMs = parseExpiryMs(state.expiresAt);
+      if (expMs !== null && Date.now() > expMs) {
+        clearLicenseFields();
+        saveState();
+        emitChange();
+        return false;
+      }
+      // P0-6: enforce the offline grace window continuously, not only at
+      // startup — a pet left open for weeks must not stay Pro forever on a
+      // stale verification. Demo mode is exempt (local test only).
+      if (state.provider !== 'demo') {
+        const vAt = (typeof state.verifiedAt === 'number' && Number.isFinite(state.verifiedAt))
+          ? state.verifiedAt
+          : null;
+        const now = Date.now();
+        if (vAt === null || vAt > now + 5 * 60 * 1000 || (now - vAt) > OFFLINE_GRACE_MS) {
+          state.isPro = false;
+          state.verifiedAt = null;
+          saveState();
+          emitChange();
+          silentVerifyOnline();
+          return false;
+        }
+      }
+      return true;
     },
 
     canAddCustomCharacter(currentCustomCount) {
-      if (state.isPro) return { allowed: true };
+      if (this.isPro()) return { allowed: true };
       if (currentCustomCount < CONFIG.freeCustomCharLimit) return { allowed: true };
       return {
         allowed: false,
@@ -125,6 +479,8 @@ window.PetApp = window.PetApp || {};
         state.isPro = true;
         state.keyMask = maskKey(key);
         state.activatedAt = new Date().toISOString();
+        state.verifiedAt = Date.now();
+        state.expiresAt = null;
         state.provider = 'demo';
         state.token = null;
         saveState();
@@ -132,16 +488,16 @@ window.PetApp = window.PetApp || {};
         return { ok: true, message: '演示 Pro 授权已激活！（上线前请关闭 enableDemoKey）' };
       }
 
-      // 2. 走 Cloudflare Worker 在线校验
-      if (!CONFIG.apiBaseUrl) {
+      // 2. 走 Cloudflare Worker 在线校验（仅限 HTTPS）
+      if (!isHttpsApiBase()) {
         return {
           ok: false,
-          message: `尚未配置云端校验地址（测试可先输入 ${CONFIG.demoKey} 体验）`
+          message: `尚未配置有效的 HTTPS 云端校验地址`
         };
       }
 
       try {
-        const res = await fetch(`${CONFIG.apiBaseUrl.replace(/\/$/, '')}/api/activate`, {
+        const res = await fetchWithTimeout(`${CONFIG.apiBaseUrl.replace(/\/$/, '')}/api/activate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ key, deviceId: state.deviceId })
@@ -150,32 +506,62 @@ window.PetApp = window.PetApp || {};
         if (!res.ok || !data.ok) {
           return { ok: false, message: data.message || '激活码无效或已达到绑定设备上限' };
         }
+        if (!isValidToken(data.token)) {
+          return { ok: false, message: '服务端未返回有效授权凭证，请稍后重试' };
+        }
+        if (!(await tokenGrantsPro(data.token.trim()))) {
+          return { ok: false, message: '授权凭证签名校验失败，请更新桌宠或联系支持' };
+        }
 
         state.isPro = true;
-        state.keyMask = data.keyMask || maskKey(key);
+        state.keyMask = (typeof data.keyMask === 'string' && data.keyMask.trim())
+          ? data.keyMask.trim().slice(0, 64)
+          : maskKey(key);
         state.activatedAt = new Date().toISOString();
-        state.token = data.token || null;
-        state.provider = data.provider || 'cloud';
+        state.verifiedAt = Date.now();
+        state.expiresAt = parseExpiryMs(data.expiresAt) !== null ? data.expiresAt : null;
+        state.token = data.token.trim();
+        state.provider = typeof data.provider === 'string' ? data.provider.slice(0, 32) : 'cloud';
         saveState();
         emitChange();
         return { ok: true, message: data.message || 'Pro 授权激活成功！感谢支持~' };
       } catch (err) {
-        return { ok: false, message: '网络连接失败，请稍后重试' };
+        return { ok: false, message: '网络连接失败或超时，请稍后重试' };
       }
     },
 
     deactivate() {
-      state.isPro = false;
-      state.keyMask = '';
-      state.activatedAt = null;
-      state.token = null;
-      state.provider = '';
+      const oldToken = state.token;
+      const oldDeviceId = state.deviceId;
+      clearLicenseFields();
       saveState();
       emitChange();
+
+      // Best-effort notify server to unbind device
+      if (isValidToken(oldToken) && isHttpsApiBase()) {
+        fetchWithTimeout(`${CONFIG.apiBaseUrl.replace(/\/$/, '')}/api/deactivate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: oldToken, deviceId: oldDeviceId })
+        }).catch(() => {});
+      }
+    },
+
+    // Exposed for unit tests / diagnostics; not used by the UI.
+    _internals: {
+      parseTokenStructure,
+      verifySignedToken,
+      OFFLINE_GRACE_MS,
+      config: CONFIG
     },
 
     onChange(fn) {
-      listeners.push(fn);
+      if (typeof fn !== 'function') return () => {};
+      if (!listeners.includes(fn)) listeners.push(fn);
+      return () => {
+        const idx = listeners.indexOf(fn);
+        if (idx >= 0) listeners.splice(idx, 1);
+      };
     }
   };
 })();

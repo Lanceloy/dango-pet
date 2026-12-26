@@ -45,6 +45,8 @@ html.electron-mode body {
 /* Speech Bubble */
 #speech-bubble {
   position: fixed;
+  left: 0;
+  top: 0;
   pointer-events: none;
   z-index: 20;
   max-width: 230px;
@@ -57,14 +59,14 @@ html.electron-mode body {
   font-weight: 700;
   line-height: 1.4;
   opacity: 0;
-  transform: translate(-50%, -100%) scale(0.92);
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  transform: translate3d(-9999px, -9999px, 0) translate(-50%, -100%);
+  will-change: transform, opacity;
+  transition: opacity 0.16s ease;
   white-space: pre-wrap;
 }
 
 #speech-bubble.visible {
   opacity: 1;
-  transform: translate(-50%, -100%) scale(1);
 }
 
 #speech-bubble::after {
@@ -137,6 +139,8 @@ html.electron-mode body {
   right: 16px;
   width: 332px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 76px);
+  overflow: hidden;
   z-index: 40;
   background: var(--px-bg);
   color: var(--px-text);
@@ -177,8 +181,18 @@ html.electron-mode body {
 
 .tabs {
   display: flex;
+  flex-shrink: 0;
+  overflow-x: auto;
   border-bottom: 3px solid var(--px-border);
   background: var(--px-bg-2);
+}
+
+#toolbox-bodies {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .tab-btn {
@@ -202,7 +216,8 @@ html.electron-mode body {
 .tab-body {
   padding: 12px;
   display: none;
-  max-height: 70vh;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 .tab-body.active { display: block; }
@@ -263,6 +278,21 @@ html.electron-mode body {
   border: 2px solid var(--px-border);
   margin-bottom: 10px;
   font-family: "Courier New", monospace;
+}
+
+.pomo-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pomo-custom-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pomo-custom-btn {
+  flex: 0 0 auto;
+  padding: 5px 10px;
 }
 
 /* Water Tracker */
@@ -336,6 +366,8 @@ html.electron-mode body {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 10px;
+  max-height: 210px;
+  overflow-y: auto;
 }
 .char-card {
   display: flex;
@@ -412,7 +444,8 @@ html.electron-mode body {
   align-items: center;
   justify-content: space-between;
 }
-.ctx-item:hover { background: #ffe1b8; }
+.ctx-item:hover,
+.ctx-item:focus { background: #ffe1b8; }
 .ctx-item.danger { color: var(--px-red); }
 .ctx-sep {
   height: 2px;
@@ -454,6 +487,11 @@ html.electron-mode #browser-taskbar { display: none !important; }
 .imp-dropzone:hover,
 .imp-dropzone.dragover {
   background: #ffe8c8;
+}
+.imp-dropzone:focus-visible {
+  background: #ffe8c8;
+  border-color: var(--px-accent);
+  box-shadow: 2px 2px 0 rgba(216, 90, 38, 0.25);
 }
 .imp-sub {
   font-size: 10px;
@@ -590,6 +628,61 @@ html.electron-mode #browser-taskbar { display: none !important; }
   color: var(--px-text);
 }
 
+/* === Importer Progressive Disclosure (Advanced Sprite Settings) === */
+.imp-advanced {
+  margin-bottom: 8px;
+  border: 2px solid var(--px-border);
+  background: #fffdf8;
+  box-shadow: 2px 2px 0 rgba(46, 28, 19, 0.16);
+}
+.imp-advanced-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--px-bg-2);
+  color: var(--px-text);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.imp-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+.imp-advanced-summary::after {
+  content: "";
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid var(--px-border);
+  transition: transform 0.12s ease;
+  flex-shrink: 0;
+}
+.imp-advanced-summary:hover {
+  background: #ffe8c8;
+}
+.imp-advanced-summary:focus-visible {
+  outline: 2px solid var(--px-accent);
+  outline-offset: -2px;
+}
+.imp-advanced[open] > .imp-advanced-summary {
+  border-bottom: 2px solid var(--px-border);
+  background: #ffe4be;
+  color: var(--px-accent-2);
+}
+.imp-advanced[open] > .imp-advanced-summary::after {
+  transform: rotate(90deg);
+}
+.imp-advanced-body {
+  padding: 8px;
+}
+.imp-advanced-body > .imp-field:last-child {
+  margin-bottom: 0;
+}
+
 /* === UX Polish: Avatars, Help Overlay, Responsive & Scrollbar === */
 .tab-body::-webkit-scrollbar,
 .todo-list::-webkit-scrollbar {
@@ -654,6 +747,9 @@ html.electron-mode #browser-taskbar { display: none !important; }
   border-bottom: 3px solid var(--px-border);
   font-size: 12px;
   line-height: 1.5;
+  flex-shrink: 0;
+  max-height: 45vh;
+  overflow-y: auto;
 }
 .help-overlay.hidden {
   display: none;
@@ -742,7 +838,9 @@ html.electron-mode #browser-taskbar { display: none !important; }
   z-index: 70;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  max-width: calc(100vw - 24px);
   padding: 7px 12px;
   background: linear-gradient(90deg, #fff59d 0%, #ffe033 100%);
   color: #2e1c13;
@@ -750,7 +848,6 @@ html.electron-mode #browser-taskbar { display: none !important; }
   box-shadow: 4px 4px 0 rgba(58, 35, 24, 0.35), 0 0 18px rgba(255, 224, 51, 0.75);
   font-size: 12px;
   font-weight: 800;
-  white-space: nowrap;
 }
 #thunderbolt-hud.hidden {
   display: none;
@@ -906,7 +1003,9 @@ html.electron-mode #browser-taskbar { display: none !important; }
   z-index: 65;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: calc(100vw - 24px);
   padding: 6px 10px;
   background: var(--px-bg);
   color: var(--px-text);
@@ -914,7 +1013,6 @@ html.electron-mode #browser-taskbar { display: none !important; }
   box-shadow: 4px 4px 0 rgba(46, 28, 19, 0.28);
   font-size: 12px;
   font-weight: 800;
-  white-space: nowrap;
 }
 #update-banner.hidden {
   display: none;
@@ -937,4 +1035,93 @@ html.electron-mode #browser-taskbar { display: none !important; }
 @keyframes updPulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(216, 90, 38, 0.45); }
   50% { box-shadow: 0 0 0 4px rgba(216, 90, 38, 0); }
+}
+
+/* === Startup / Storage Error Banners & Wardrobe Delete Undo === */
+.app-error-banner,
+.app-info-banner {
+  position: fixed;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 480px);
+  padding: 8px 12px;
+  background: #fff3f0;
+  color: #7a1c1c;
+  border: 3px solid var(--px-border);
+  box-shadow: 4px 4px 0 rgba(46, 28, 19, 0.3);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.wardrobe-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  background: #fff4d6;
+  border: 2px solid var(--px-border);
+  font-size: 11px;
+  font-weight: 700;
+}
+.wardrobe-undo-bar.hidden {
+  display: none;
+}
+
+.todo-del.confirming {
+  background: var(--px-red);
+  color: #fff;
+  border: 1px solid var(--px-border);
+  padding: 1px 5px;
+  font-size: 10px;
+}
+
+.px-btn:disabled,
+.icon-btn:disabled,
+.preset-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Keyboard focus visibility for all interactive controls & inputs */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible,
+.todo-input:focus-visible,
+.px-input:focus-visible,
+.px-textarea:focus-visible,
+.px-select:focus-visible,
+.imp-dropzone:focus-visible,
+.char-card:focus-visible,
+.cup:focus-visible,
+.ctx-item:focus-visible {
+  outline: 2px solid var(--px-accent);
+  outline-offset: 2px;
+}
+
+.todo-input:focus-visible,
+.px-input:focus-visible,
+.px-textarea:focus-visible {
+  border-color: var(--px-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-dot.active,
+  .icon-btn.update-ready {
+    animation: none !important;
+  }
+  #speech-bubble,
+  .bond-bar-fill,
+  .imp-advanced-summary::after {
+    transition: none !important;
+  }
 }

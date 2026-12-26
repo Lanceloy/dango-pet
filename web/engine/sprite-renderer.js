@@ -1,14 +1,279 @@
 window.PetApp = window.PetApp || {};
 
 (function () {
+  const MAX_IMAGE_CACHE = 32;
+  const MAX_BOUNDS_CACHE = 256;
   const imageCache = new Map();
   const boundsCache = new Map();
   const offCanvas = document.createElement('canvas');
   const offCtx = offCanvas.getContext('2d');
   const tintCanvas = document.createElement('canvas');
   const tintCtx = tintCanvas.getContext('2d');
+  let lastTintImg = null;
+  let lastTintKey = '';
   const scanCanvas = document.createElement('canvas');
   const scanCtx = scanCanvas.getContext('2d');
+
+  // Hoisted pixel art maps & palettes (avoids per-frame allocation)
+  const ACC_SHADES_MAP = [
+    'oooooooooooooo',
+    'owwkko..owwkko',
+    'okwkko..okwkko',
+    'okkkoo..okkkoo',
+    '.oooo....oooo.'
+  ];
+  const ACC_SHADES_PAL = { o: '#141118', k: '#282436', w: '#e8f6ff' };
+  const ACC_SPROUT_MAP = [
+    '.gg..gg.',
+    'glggglgg',
+    '.gg..gg.',
+    '...dd...',
+    '...dd...',
+    '...dd...'
+  ];
+  const ACC_SPROUT_PAL = { g: '#4ea843', l: '#8ce35d', d: '#2f6e2a' };
+  const ACC_CROWN_MAP = [
+    'o...ooo...o',
+    'oy..oyo..yo',
+    'oyyooyyooyo',
+    'oyryoybyryo',
+    'oyyyyyyyyyo',
+    '.ooooooooo.'
+  ];
+  const ACC_CROWN_PAL = { o: '#3a2318', y: '#ffd447', r: '#e84359', b: '#4fa3f7' };
+  const ACC_HALO_MAP = [
+    '..gggggggg..',
+    '.gllggggllg.',
+    'gg........gg',
+    '.gllggggllg.',
+    '..gggggggg..'
+  ];
+  const ACC_HALO_PAL = { g: '#ffcf40', l: '#fff4a3' };
+  const OVERLAY_SWEAT_MAP = [
+    '..b..',
+    '.bwb.',
+    'bwwbb',
+    'bbbbb',
+    '.bbb.'
+  ];
+  const OVERLAY_QMARK_MAP = [
+    '.ooo.',
+    'o...o',
+    '...o.',
+    '..o..',
+    '.....',
+    '..o..'
+  ];
+  const OVERLAY_PAW_MAP = [
+    '.o.o.',
+    'o.o.o',
+    '.ooo.',
+    '.ooo.'
+  ];
+  const UNIVERSAL_ACC_IDS = ['halo', 'sprout', 'crown', 'shades'];
+
+  // Pre-allocated hot-path scratch objects (zero per-frame allocation)
+  const scratchAnchors = {
+    headTopX: 0.5, headTopY: 0.14,
+    feetX: 0.5, feetY: 0.94,
+    comX: 0.5, comY: 0.54,
+    eyeX: 0.5, eyeY: 0.34,
+    facing: null
+  };
+  const scratchPoseOpts = {
+    userScale: 1,
+    reducedMotion: false,
+    isMultiFrame: false,
+    ampScale: 1,
+    animTime: 0,
+    stateKey: 'idle',
+    petDir: 1
+  };
+  const scratchPoseDeform = {
+    hopY: 0,
+    screenLeanX: 0,
+    topLeanX: 0,
+    wobbleX: 0,
+    rot: 0,
+    scaleX: 1,
+    scaleY: 1,
+    bellyBulge: 0,
+    headSquish: 0,
+    reactionOverlay: '',
+    idleOverlay: '',
+    napOverlay: '',
+    showSweat: 0,
+    pawTap: 0,
+    pawSide: 0,
+    starePerk: 0,
+    beat: 0,
+    patDir: 0,
+    suppressMicro: false,
+    isLifted: false
+  };
+  const scratchOverlayAnchors = {
+    headX: 0, headY: 0,
+    feetX: 0, feetY: 0,
+    eyeX: 0, eyeY: 0,
+    contentW: 0, contentH: 0
+  };
+  const scratchSliceDeform = {
+    topLeanX: 0,
+    wobbleX: 0,
+    bellyBulge: 0,
+    headSquish: 0,
+    bounds: null
+  };
+  const scratchEmotionExtra = {
+    trick: '',
+    microType: null,
+    microDir: 1,
+    microProgress: 0,
+    napEntering: false
+  };
+  const scratchStepOut = { dt: 0, estVx: 0 };
+
+  function resolveAnchorsSafe(charDef, bounds, out) {
+    const sa = window.PetApp.spriteAnchors;
+    if (sa && typeof sa.resolveAnchors === 'function') {
+      return sa.resolveAnchors(charDef, bounds, out);
+    }
+    const midX = bounds ? (bounds.minX + bounds.maxX) * 0.5 : 0.5;
+    const midY = bounds ? (bounds.minY + bounds.maxY) * 0.5 : 0.54;
+    out.headTopX = bounds && Number.isFinite(bounds.headCenterX) ? bounds.headCenterX : midX;
+    out.headTopY = bounds && Number.isFinite(bounds.headCrownY) ? bounds.headCrownY : (bounds ? bounds.minY : 0.14);
+    out.feetX = midX;
+    out.feetY = bounds ? bounds.maxY : 0.94;
+    out.comX = midX;
+    out.comY = midY;
+    out.eyeX = bounds && Number.isFinite(bounds.eyeCenterX) ? bounds.eyeCenterX : out.headTopX;
+    out.eyeY = bounds && Number.isFinite(bounds.estEyeY) ? bounds.estEyeY : 0.34;
+    out.facing = null;
+    return out;
+  }
+
+  function computePoseDeformSafe(pose, opts, out) {
+    const sa = window.PetApp.spriteAnchors;
+    if (sa && typeof sa.computePoseDeform === 'function') {
+      return sa.computePoseDeform(pose, opts, out);
+    }
+    out.hopY = 0; out.screenLeanX = 0; out.topLeanX = 0; out.wobbleX = 0;
+    out.rot = 0; out.scaleX = 1; out.scaleY = 1; out.bellyBulge = 0; out.headSquish = 0;
+    out.reactionOverlay = ''; out.idleOverlay = ''; out.napOverlay = '';
+    out.showSweat = 0; out.pawTap = 0; out.pawSide = 0; out.starePerk = 0;
+    out.beat = 0; out.patDir = 0; out.suppressMicro = false; out.isLifted = false;
+    return out;
+  }
+
+  function clampStretchYSafe(baseY, extraY, reducedMotion) {
+    const sa = window.PetApp.spriteAnchors;
+    if (sa && typeof sa.clampCombinedStretchY === 'function') {
+      return sa.clampCombinedStretchY(baseY, extraY, reducedMotion);
+    }
+    const b = (Number.isFinite(baseY) && baseY > 0) ? baseY : 1;
+    const e = (Number.isFinite(extraY) && extraY > 0) ? extraY : 1;
+    return clamp(b * e, 0.68, reducedMotion ? 1.15 : 1.25);
+  }
+
+  function clampScaleXSafe(baseX, extraX) {
+    const sa = window.PetApp.spriteAnchors;
+    if (sa && typeof sa.clampCombinedScaleX === 'function') {
+      return sa.clampCombinedScaleX(baseX, extraX);
+    }
+    const b = (Number.isFinite(baseX) && baseX > 0) ? baseX : 1;
+    const e = (Number.isFinite(extraX) && extraX > 0) ? extraX : 1;
+    return clamp(b * e, 0.72, 1.32);
+  }
+
+  // Cached radial sprites for electric aura (replaces 3 per-frame createRadialGradient calls)
+  function makeRadialSprite(size, stops) {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const gctx = c.getContext('2d');
+    const r = size / 2;
+    const grad = gctx.createRadialGradient(r, r, r * 0.08, r, r, r);
+    for (let i = 0; i < stops.length; i++) {
+      grad.addColorStop(stops[i][0], stops[i][1]);
+    }
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  let electricHaloSprite = null;
+  let electricCheekSprite = null;
+  function getElectricHaloSprite() {
+    if (!electricHaloSprite) {
+      electricHaloSprite = makeRadialSprite(96, [
+        [0, 'rgba(255, 245, 110, 0.95)'],
+        [0.6, 'rgba(255, 210, 30, 0.38)'],
+        [1, 'rgba(255, 210, 30, 0)']
+      ]);
+    }
+    return electricHaloSprite;
+  }
+  function getElectricCheekSprite() {
+    if (!electricCheekSprite) {
+      electricCheekSprite = makeRadialSprite(48, [
+        [0, 'rgba(255, 255, 255, 0.95)'],
+        [0.45, 'rgba(255, 95, 65, 0.72)'],
+        [1, 'rgba(255, 220, 40, 0)']
+      ]);
+    }
+    return electricCheekSprite;
+  }
+
+  function lruGet(map, key) {
+    if (!map.has(key)) return undefined;
+    const val = map.get(key);
+    map.delete(key);
+    map.set(key, val);
+    return val;
+  }
+
+  function lruSet(map, key, val, maxSize) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, val);
+    while (map.size > maxSize) {
+      const oldestKey = map.keys().next().value;
+      map.delete(oldestKey);
+    }
+  }
+
+  function hashStr(str) {
+    const s = String(str || '');
+    let h = 2166136261;
+    const step = s.length > 2048 ? Math.floor(s.length / 512) : 1;
+    for (let i = 0; i < s.length; i += step) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `${s.length.toString(36)}_${(h >>> 0).toString(36)}`;
+  }
+
+  function makeBoundsKey(charDef, img, suffix) {
+    const fw = charDef.frameWidth || 32;
+    const fh = charDef.frameHeight || 32;
+    return `${charDef.id}|${img.naturalWidth}x${img.naturalHeight}|${fw}x${fh}|${hashStr(charDef.sheetUrl)}|${suffix}`;
+  }
+
+  function drawBrokenSpritePlaceholder(ctx, x, y, w, h) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 244, 224, 0.9)';
+    ctx.strokeStyle = '#d9383a';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x + 1, y + 1, Math.max(2, w - 2), Math.max(2, h - 2));
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#d9383a';
+    ctx.font = `bold ${Math.max(12, Math.round(Math.min(w, h) * 0.42))}px "Courier New", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', x + w / 2, y + h / 2);
+    ctx.restore();
+  }
 
   // Persistent per-frame procedural animation state (soft physics, micro-behaviors, trails)
   const animState = {
@@ -46,14 +311,24 @@ window.PetApp = window.PetApp || {};
   }
 
   function getSheetImage(url, onLoadCb) {
-    if (!imageCache.has(url)) {
-      const img = new Image();
+    if (!url || typeof url !== 'string') return null;
+    let img = lruGet(imageCache, url);
+    if (!img) {
+      img = new Image();
+      img._loadFailed = false;
+      img.addEventListener('error', () => {
+        img._loadFailed = true;
+        console.warn('[SpriteRenderer] Failed to load sheet image:', url.slice(0, 80));
+      });
+      img.addEventListener('load', () => {
+        img._loadFailed = false;
+      });
       img.src = url;
-      imageCache.set(url, img);
+      lruSet(imageCache, url, img, MAX_IMAGE_CACHE);
     }
-    const img = imageCache.get(url);
-    if (onLoadCb && !img.complete) {
+    if (onLoadCb && !img.complete && !img._loadFailed) {
       img.addEventListener('load', onLoadCb, { once: true });
+      img.addEventListener('error', onLoadCb, { once: true });
     }
     return img;
   }
@@ -62,13 +337,14 @@ window.PetApp = window.PetApp || {};
   // 1) Detects skin-tone face clusters so tall hats (e.g., Reborn fedora), horns, hair & patting hands never pull sunglasses up!
   // 2) For non-human sprites (Pikachu, Gengar, cats), skips narrow top ears/antennas to locate the true skull/eye line.
   function getContentBounds(img, sx, sy, fw, fh, cacheKey) {
-    if (boundsCache.has(cacheKey)) return boundsCache.get(cacheKey);
+    const cached = lruGet(boundsCache, cacheKey);
+    if (cached) return cached;
     const fallback = {
       minX: 0.14, maxX: 0.86, minY: 0.12, maxY: 0.94,
       headCenterX: 0.5, headWidth: 0.42, headCrownY: 0.15,
       eyeCenterX: 0.5, estEyeY: 0.35, estEyeWidth: 0.25
     };
-    if (!img || !img.complete || img.naturalWidth <= 0 || fw <= 0 || fh <= 0) return fallback;
+    if (!img || !img.complete || img._loadFailed || img.naturalWidth <= 0 || fw <= 0 || fh <= 0) return fallback;
 
     try {
       const S = 64;
@@ -94,7 +370,7 @@ window.PetApp = window.PetApp || {};
         }
       }
       if (maxX < minX || maxY < minY) {
-        boundsCache.set(cacheKey, fallback);
+        lruSet(boundsCache, cacheKey, fallback, MAX_BOUNDS_CACHE);
         return fallback;
       }
 
@@ -257,15 +533,19 @@ window.PetApp = window.PetApp || {};
         estEyeY: estEyePx / S,
         estEyeWidth: estEyeWidthPx / S
       };
-      boundsCache.set(cacheKey, res);
+      lruSet(boundsCache, cacheKey, res, MAX_BOUNDS_CACHE);
       return res;
     } catch (_) {
-      boundsCache.set(cacheKey, fallback);
+      // Do not permanently cache transient getImageData failures
       return fallback;
     }
   }
 
   function prepareTintedSource(img, sx, sy, fw, fh, tintColor) {
+    const key = `${sx},${sy},${fw},${fh},${tintColor}`;
+    if (lastTintImg === img && lastTintKey === key && tintCanvas.width === fw && tintCanvas.height === fh) {
+      return tintCanvas;
+    }
     if (tintCanvas.width !== fw || tintCanvas.height !== fh) {
       tintCanvas.width = fw;
       tintCanvas.height = fh;
@@ -278,6 +558,8 @@ window.PetApp = window.PetApp || {};
     tintCtx.fillStyle = tintColor;
     tintCtx.fillRect(0, 0, fw, fh);
     tintCtx.globalCompositeOperation = 'source-over';
+    lastTintImg = img;
+    lastTintKey = key;
     return tintCanvas;
   }
 
@@ -367,14 +649,8 @@ window.PetApp = window.PetApp || {};
 
     if (isShades) {
       // 🕶️ Crisp pixel sunglasses centered precisely on (eyeCenterX, eyeCenterY) with smooth continuous scaling
-      const map = [
-        'oooooooooooooo',
-        'owwkko..owwkko',
-        'okwkko..okwkko',
-        'okkkoo..okkkoo',
-        '.oooo....oooo.'
-      ];
-      const pal = { o: '#141118', k: '#282436', w: '#e8f6ff' };
+      const map = ACC_SHADES_MAP;
+      const pal = ACC_SHADES_PAL;
       const cols = 14;
       const rows = map.length;
       const pxUnit = Math.max(userScale < 0.5 ? 0.65 : 1.15, (anchors.eyeTargetW * adjScale) / cols);
@@ -405,15 +681,8 @@ window.PetApp = window.PetApp || {};
       const sway = Math.sin(t * 4.2) * p * 0.7;
       const ox = ax - 4 * p + sway * 0.4;
       const oy = ay - 6.2 * p;
-      const map = [
-        '.gg..gg.',
-        'glggglgg',
-        '.gg..gg.',
-        '...dd...',
-        '...dd...',
-        '...dd...'
-      ];
-      const pal = { g: '#4ea843', l: '#8ce35d', d: '#2f6e2a' };
+      const map = ACC_SPROUT_MAP;
+      const pal = ACC_SPROUT_PAL;
       for (let r = 0; r < map.length; r++) {
         const rowShift = sway * (1 - r / map.length);
         for (let c = 0; c < map[r].length; c++) {
@@ -427,15 +696,8 @@ window.PetApp = window.PetApp || {};
     } else if (accId === 'crown') {
       const ox = ax - 5.5 * p;
       const oy = ay - 5.8 * p;
-      const map = [
-        'o...ooo...o',
-        'oy..oyo..yo',
-        'oyyooyyooyo',
-        'oyryoybyryo',
-        'oyyyyyyyyyo',
-        '.ooooooooo.'
-      ];
-      const pal = { o: '#3a2318', y: '#ffd447', r: '#e84359', b: '#4fa3f7' };
+      const map = ACC_CROWN_MAP;
+      const pal = ACC_CROWN_PAL;
       for (let r = 0; r < map.length; r++) {
         for (let c = 0; c < map[r].length; c++) {
           const col = pal[map[r][c]];
@@ -449,14 +711,8 @@ window.PetApp = window.PetApp || {};
       const bob = Math.sin(t * 3.8) * 2.5 * userScale;
       const ox = ax - 6 * p;
       const oy = ay - 7.5 * p + bob;
-      const map = [
-        '..gggggggg..',
-        '.gllggggllg.',
-        'gg........gg',
-        '.gllggggllg.',
-        '..gggggggg..'
-      ];
-      const pal = { g: '#ffcf40', l: '#fff4a3' };
+      const map = ACC_HALO_MAP;
+      const pal = ACC_HALO_PAL;
       ctx.globalAlpha = 0.92;
       for (let r = 0; r < map.length; r++) {
         for (let c = 0; c < map[r].length; c++) {
@@ -475,7 +731,7 @@ window.PetApp = window.PetApp || {};
   // =========================================================
   // Electric Charge / Thunderbolt Aura (works for both spritesheet & 1x1 PNG)
   // =========================================================
-  function drawElectricAura(ctx, cx, headTopY, contentW, contentH, userScale, t, isFiring) {
+  function drawElectricAura(ctx, cx, headTopY, contentW, contentH, userScale, t, isFiring, reducedMotion = false) {
     const p = Math.max(2, Math.round(2.2 * userScale));
     const midY = headTopY + contentH * 0.52;
     const radX = Math.max(24, contentW * 0.58);
@@ -484,38 +740,30 @@ window.PetApp = window.PetApp || {};
     ctx.save();
     ctx.imageSmoothingEnabled = false;
 
-    // 1. Soft electric yellow aura halo behind/around character
-    const pulse = 0.5 + 0.5 * Math.sin(t * (isFiring ? 34 : 10));
-    const haloGrad = ctx.createRadialGradient(cx, midY, radX * 0.25, cx, midY, radX * (isFiring ? 1.45 : 1.15));
-    haloGrad.addColorStop(0, isFiring
-      ? `rgba(255, 245, 110, ${(0.42 + pulse * 0.2).toFixed(2)})`
-      : `rgba(255, 232, 70, ${(0.18 + pulse * 0.1).toFixed(2)})`);
-    haloGrad.addColorStop(0.6, isFiring ? 'rgba(255, 210, 30, 0.22)' : 'rgba(255, 210, 30, 0.08)');
-    haloGrad.addColorStop(1, 'rgba(255, 210, 30, 0)');
-    ctx.fillStyle = haloGrad;
-    ctx.beginPath();
-    ctx.arc(cx, midY, radX * (isFiring ? 1.45 : 1.15), 0, Math.PI * 2);
-    ctx.fill();
+    // 1. Soft electric yellow aura halo behind/around character (cached radial sprite)
+    const pulse = reducedMotion ? 0.5 : (0.5 + 0.5 * Math.sin(t * (isFiring ? 34 : 10)));
+    const haloR = radX * (isFiring ? 1.45 : 1.15);
+    const haloAlpha = isFiring
+      ? (reducedMotion ? 0.36 : 0.44 + pulse * 0.22)
+      : (0.2 + pulse * 0.12);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = haloAlpha;
+    ctx.drawImage(getElectricHaloSprite(), cx - haloR, midY - haloR, haloR * 2, haloR * 2);
 
-    // 2. Glowing electric cheek sparks
+    // 2. Glowing electric cheek sparks (cached radial sprite)
     const cheekY = Math.round(headTopY + contentH * 0.44);
     const cheekOffX = Math.round(contentW * 0.22);
-    const cheekR = (isFiring ? 6.5 : 4.2) * userScale * (0.85 + 0.3 * pulse);
-    for (const side of [-1, 1]) {
-      const chx = cx + side * cheekOffX;
-      const cg = ctx.createRadialGradient(chx, cheekY, 1, chx, cheekY, cheekR * 1.9);
-      cg.addColorStop(0, isFiring ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 240, 120, 0.85)');
-      cg.addColorStop(0.45, 'rgba(255, 95, 65, 0.72)');
-      cg.addColorStop(1, 'rgba(255, 220, 40, 0)');
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(chx, cheekY, cheekR * 1.9, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    const cheekR = (isFiring ? 6.5 : 4.2) * userScale * (0.85 + 0.3 * pulse) * 1.9;
+    const cheekSprite = getElectricCheekSprite();
+    ctx.globalAlpha = isFiring ? 1.0 : 0.85;
+    ctx.drawImage(cheekSprite, cx - cheekOffX - cheekR, cheekY - cheekR, cheekR * 2, cheekR * 2);
+    ctx.drawImage(cheekSprite, cx + cheekOffX - cheekR, cheekY - cheekR, cheekR * 2, cheekR * 2);
+    ctx.restore();
 
-    // 3. Crackling mini lightning arcs orbiting character
-    const arcCount = isFiring ? 5 : 3;
-    const stepTick = Math.floor(t * (isFiring ? 24 : 11));
+    // 3. Crackling mini lightning arcs orbiting character (reduced frequency under reduced-motion)
+    const arcCount = reducedMotion ? 2 : (isFiring ? 5 : 3);
+    const stepTick = Math.floor(t * (reducedMotion ? 2 : (isFiring ? 24 : 11)));
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -565,6 +813,10 @@ window.PetApp = window.PetApp || {};
     ctx.imageSmoothingEnabled = false;
 
     if (stateKey === 'nap') {
+      if (extra && extra.napEntering) {
+        ctx.restore();
+        return;
+      }
       // Pulsating translucent pixel snot bubble near face side
       const breath = (Math.sin(t * 2.1 - 0.6) + 1) * 0.5; // 0..1
       const r = (4 + breath * 6.5) * userScale;
@@ -623,13 +875,7 @@ window.PetApp = window.PetApp || {};
       const jitterY = Math.sin(t * 22) * 2.2 * userScale;
       const dx = Math.round(cx - contentW * 0.44);
       const dy = Math.round(headTopY + contentH * 0.14 + jitterY);
-      const drop = [
-        '..b..',
-        '.bwb.',
-        'bwwbb',
-        'bbbbb',
-        '.bbb.'
-      ];
+      const drop = OVERLAY_SWEAT_MAP;
       for (let r = 0; r < drop.length; r++) {
         for (let c = 0; c < drop[r].length; c++) {
           if (drop[r][c] === 'b') {
@@ -666,14 +912,7 @@ window.PetApp = window.PetApp || {};
       // Tiny curious pixel question mark ?
       const qx = Math.round(cx + extra.microDir * contentW * 0.36);
       const qy = Math.round(headTopY - 12 * userScale);
-      const qmap = [
-        '.ooo.',
-        'o...o',
-        '...o.',
-        '..o..',
-        '.....',
-        '..o..'
-      ];
+      const qmap = OVERLAY_QMARK_MAP;
       ctx.fillStyle = '#d85a26';
       for (let r = 0; r < qmap.length; r++) {
         for (let c = 0; c < qmap[r].length; c++) {
@@ -685,9 +924,294 @@ window.PetApp = window.PetApp || {};
     ctx.restore();
   }
 
+  // =========================================================
+  // Shared Pose Pixel FX Overlays (single-image & multi-frame)
+  // Uses resolved anchors: headTop (loading/bell/Zz/stars), eye (cup/sound/yawn), feet (dust/paw)
+  // =========================================================
+  function drawSweatDrop(ctx, x, y, p) {
+    const drop = OVERLAY_SWEAT_MAP;
+    for (let r = 0; r < drop.length; r++) {
+      for (let c = 0; c < drop[r].length; c++) {
+        const ch = drop[r][c];
+        if (ch === 'b') {
+          ctx.fillStyle = '#53b7ff';
+          ctx.fillRect(x + c * p, y + r * p, p, p);
+        } else if (ch === 'w') {
+          ctx.fillStyle = '#e8f8ff';
+          ctx.fillRect(x + c * p, y + r * p, p, p);
+        }
+      }
+    }
+  }
+
+  function drawPixelPawStamp(ctx, x, y, p, accent) {
+    const map = OVERLAY_PAW_MAP;
+    for (let r = 0; r < map.length; r++) {
+      for (let c = 0; c < map[r].length; c++) {
+        if (map[r][c] === 'o') {
+          ctx.fillStyle = '#3a2318';
+          ctx.fillRect(x + c * p - 1, y + r * p - 1, p + 2, p + 2);
+        }
+      }
+    }
+    ctx.fillStyle = accent || '#ff9fb2';
+    for (let r = 0; r < map.length; r++) {
+      for (let c = 0; c < map[r].length; c++) {
+        if (map[r][c] === 'o') {
+          ctx.fillRect(x + c * p, y + r * p, p, p);
+        }
+      }
+    }
+  }
+
+  function drawPoseOverlay(ctx, pd, ov, dir, userScale, t, reducedMotion) {
+    if (
+      !pd.reactionOverlay &&
+      !pd.idleOverlay &&
+      !pd.napOverlay &&
+      pd.showSweat < 0.5 &&
+      pd.pawTap <= 0 &&
+      pd.starePerk <= 0
+    ) {
+      return;
+    }
+
+    const p = Math.max(2, Math.round(2.2 * userScale));
+    const headX = ov.headX;
+    const headY = ov.headY;
+    const feetX = ov.feetX;
+    const feetY = ov.feetY;
+    const eyeX = ov.eyeX;
+    const eyeY = ov.eyeY;
+    const cw = Math.max(24, ov.contentW);
+    const ch = Math.max(24, ov.contentH);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    // 1. Annoyed sweat drop near headTop side
+    if (pd.showSweat >= 0.5) {
+      const jitterY = (pd.showSweat >= 1 && !reducedMotion) ? Math.round(Math.sin(t * 20) * p * 0.8) : 0;
+      const sx = Math.round(headX + dir * cw * 0.36);
+      const sy = Math.round(headY + ch * 0.06 + jitterY);
+      drawSweatDrop(ctx, sx, sy, p);
+    }
+
+    // 2. Poke/tap rhythmic pixel paw & impact ticks at feet/side
+    if (pd.pawTap > 0) {
+      const side = pd.pawSide !== 0 ? pd.pawSide : dir;
+      const px = Math.round(feetX + side * cw * 0.42 - p * 2.5);
+      const py = Math.round(feetY - p * 4 + (pd.pawTap >= 0.5 ? p : 0));
+      drawPixelPawStamp(ctx, px, py, p, '#ff9fb2');
+      if (pd.pawTap >= 0.5) {
+        ctx.fillStyle = '#ffd447';
+        ctx.fillRect(px + (side > 0 ? p * 6 : -p * 2), py + p, p, p);
+        ctx.fillRect(px + (side > 0 ? p * 5 : -p), py - p, p, p);
+      }
+    }
+
+    // 3. Stare curious perk glint above headTop
+    if (pd.starePerk > 0) {
+      const kx = Math.round(headX + dir * cw * 0.24);
+      const ky = Math.round(headY - p * 4);
+      ctx.fillStyle = '#3a2318';
+      ctx.fillRect(kx - 1, ky - 1, p + 2, p * 2 + 2);
+      ctx.fillStyle = '#ffd447';
+      ctx.fillRect(kx, ky, p, p * 2);
+      ctx.fillRect(kx + dir * p, ky + p, p, p);
+    }
+
+    // 4. Reaction FX overlays
+    const rId = pd.reactionOverlay;
+    if (rId === 'loading') {
+      const lx = Math.round(headX - p * 2);
+      const ly = Math.round(headY - p * 7);
+      if (reducedMotion) {
+        const qmap = OVERLAY_QMARK_MAP;
+        ctx.fillStyle = '#3a2318';
+        for (let r = 0; r < qmap.length; r++) {
+          for (let c = 0; c < qmap[r].length; c++) {
+            if (qmap[r][c] === 'o') ctx.fillRect(lx + c * p, ly + r * p, p, p);
+          }
+        }
+      } else {
+        const step = Math.floor(t * 6) % 4;
+        ctx.fillStyle = '#3a2318';
+        ctx.fillRect(lx + p - 1, ly - 1, p * 2 + 2, p + 2);
+        ctx.fillRect(lx + p * 3 - 1, ly + p - 1, p + 2, p * 2 + 2);
+        ctx.fillRect(lx + p - 1, ly + p * 3 - 1, p * 2 + 2, p + 2);
+        ctx.fillRect(lx - 1, ly + p - 1, p + 2, p * 2 + 2);
+        ctx.fillStyle = step === 0 ? '#ffd447' : '#fff8ee';
+        ctx.fillRect(lx + p, ly, p * 2, p);
+        ctx.fillStyle = step === 1 ? '#ffd447' : '#fff8ee';
+        ctx.fillRect(lx + p * 3, ly + p, p, p * 2);
+        ctx.fillStyle = step === 2 ? '#ffd447' : '#fff8ee';
+        ctx.fillRect(lx + p, ly + p * 3, p * 2, p);
+        ctx.fillStyle = step === 3 ? '#ffd447' : '#fff8ee';
+        ctx.fillRect(lx, ly + p, p, p * 2);
+      }
+    } else if (rId === 'water-remind') {
+      const bob = pd.beat >= 0.5 ? -p : 0;
+      const cxCup = Math.round(eyeX + dir * cw * 0.44 - p * 3);
+      const cyCup = Math.round(eyeY - p + bob);
+      ctx.fillStyle = '#3a2318';
+      ctx.fillRect(cxCup, cyCup, p * 6, p * 6);
+      ctx.fillRect(cxCup + p * 6, cyCup + p, p, p * 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cxCup + p, cyCup + p, p * 4, p * 4);
+      ctx.fillStyle = '#53b7ff';
+      ctx.fillRect(cxCup + p, cyCup + p * 2, p * 4, p * 3);
+      ctx.fillStyle = '#b8ecff';
+      ctx.fillRect(cxCup + p, cyCup + p * 2, p * 2, p);
+    } else if (rId === 'water-done') {
+      const dx = Math.round(eyeX + dir * cw * 0.36);
+      const dy = Math.round(eyeY - p * 2);
+      ctx.fillStyle = '#53b7ff';
+      ctx.fillRect(dx, dy, p, p * 2);
+      ctx.fillRect(dx + dir * p * 2, dy - p, p, p);
+      ctx.fillStyle = '#e8f8ff';
+      ctx.fillRect(dx, dy, p, p);
+    } else if (rId === 'hourly-chime') {
+      const swing = (pd.beat >= 0.5 && !reducedMotion) ? p : 0;
+      const bx = Math.round(headX + dir * cw * 0.28 + swing - p * 3);
+      const by = Math.round(headY - p * 7);
+      ctx.fillStyle = '#3a2318';
+      ctx.fillRect(bx + p, by, p * 4, p);
+      ctx.fillRect(bx, by + p, p * 6, p * 4);
+      ctx.fillRect(bx + p * 2, by + p * 5, p * 2, p);
+      ctx.fillStyle = '#ffd447';
+      ctx.fillRect(bx + p, by + p, p * 4, p * 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bx + p, by + p, p, p);
+      if (pd.beat >= 0.5 && !reducedMotion) {
+        ctx.fillStyle = '#ffd447';
+        ctx.fillRect(bx + p * 7, by + p, p, p * 2);
+        ctx.fillRect(bx - p * 2, by + p, p, p * 2);
+      }
+    } else if (rId === 'volume-change') {
+      const vx = Math.round(eyeX + dir * cw * 0.42);
+      const vy = Math.round(eyeY - p * 2);
+      ctx.fillStyle = '#3a2318';
+      ctx.fillRect(vx - 1, vy + p - 1, p + 2, p * 2 + 2);
+      ctx.fillStyle = '#ffd447';
+      ctx.fillRect(vx, vy + p, p, p * 2);
+      if (!reducedMotion) {
+        const vx2 = vx + dir * p * 2;
+        ctx.fillStyle = '#3a2318';
+        ctx.fillRect(vx2 - 1, vy - 1, p + 2, p * 4 + 2);
+        ctx.fillStyle = '#ff9f43';
+        ctx.fillRect(vx2, vy, p, p * 4);
+      }
+    } else if (rId === 'paw-pat') {
+      const patDir = pd.patDir !== 0 ? pd.patDir : dir;
+      const px = Math.round(feetX + patDir * cw * 0.46 - p * 2.5);
+      const py = Math.round(eyeY + ch * 0.14 + (pd.beat >= 0.5 ? p : 0));
+      drawPixelPawStamp(ctx, px, py, p, '#ffbe76');
+    } else if (rId === 'todo-done') {
+      const tx = Math.round(headX + dir * cw * 0.24);
+      const ty = Math.round(headY - p * 6 - (pd.beat >= 0.5 ? p : 0));
+      ctx.fillStyle = '#3a2318';
+      ctx.fillRect(tx - 1, ty + p * 2 - 1, p * 2 + 2, p + 2);
+      ctx.fillRect(tx + p - 1, ty + p * 3 - 1, p + 2, p + 2);
+      ctx.fillRect(tx + p * 2 - 1, ty + p - 1, p + 2, p * 2 + 2);
+      ctx.fillRect(tx + p * 3 - 1, ty - 1, p + 2, p + 2);
+      ctx.fillStyle = '#58c964';
+      ctx.fillRect(tx, ty + p * 2, p, p);
+      ctx.fillRect(tx + p, ty + p * 3, p, p);
+      ctx.fillRect(tx + p * 2, ty + p, p, p * 2);
+      ctx.fillRect(tx + p * 3, ty, p, p);
+    } else if (rId === 'pomodoro-done') {
+      const pulse = pd.beat >= 0.5 ? -p : 0;
+      const s1x = Math.round(headX - cw * 0.36);
+      const s1y = Math.round(headY - p * 4 + pulse);
+      ctx.fillStyle = '#ffd447';
+      ctx.fillRect(s1x + p, s1y, p, p * 3);
+      ctx.fillRect(s1x, s1y + p, p * 3, p);
+      const s2x = Math.round(headX + cw * 0.30);
+      const s2y = Math.round(headY - p * 5 - pulse);
+      ctx.fillStyle = '#ff6b6b';
+      ctx.fillRect(s2x + p, s2y, p, p * 3);
+      ctx.fillRect(s2x, s2y + p, p * 3, p);
+    } else if (rId === 'dodge') {
+      // Crisp pixel dust puff near feet anchor
+      const dx = Math.round(feetX - dir * cw * 0.30);
+      const dy = Math.round(feetY - p * 2);
+      ctx.fillStyle = 'rgba(255, 248, 238, 0.85)';
+      ctx.fillRect(dx, dy, p * 2, p);
+      ctx.fillRect(dx - dir * p * 2, dy - p, p, p);
+      ctx.fillStyle = '#d4c3b0';
+      ctx.fillRect(dx + dir * p, dy + p, p, p);
+    }
+
+    // 5. Idle variant FX overlays
+    const iId = pd.idleOverlay;
+    if (iId === 'sky') {
+      const drift = reducedMotion ? 0 : Math.round(Math.sin(t * 2.2) * p);
+      const cx = Math.round(headX - dir * cw * 0.16 + drift);
+      const cy = Math.round(headY - p * 6);
+      ctx.fillStyle = 'rgba(232, 246, 255, 0.88)';
+      ctx.fillRect(cx + p, cy, p * 3, p);
+      ctx.fillRect(cx, cy + p, p * 5, p);
+    } else if (iId === 'scratch') {
+      const shift = (pd.beat >= 0.5 && !reducedMotion) ? p : 0;
+      const sx = Math.round(headX + dir * cw * 0.38);
+      const sy = Math.round(eyeY - p + shift);
+      ctx.fillStyle = '#d85a26';
+      ctx.fillRect(sx, sy, p, p);
+      ctx.fillRect(sx + dir * p, sy + p, p, p);
+      ctx.fillRect(sx, sy + p * 3, p, p);
+      ctx.fillRect(sx + dir * p, sy + p * 4, p, p);
+    } else if (iId === 'yawn') {
+      const yx = Math.round(eyeX + dir * cw * 0.30);
+      const yy = Math.round(eyeY + p);
+      const r = (3.5 + pd.beat * 3) * userScale;
+      ctx.fillStyle = 'rgba(205, 238, 255, 0.65)';
+      ctx.strokeStyle = 'rgba(110, 175, 225, 0.88)';
+      ctx.lineWidth = Math.max(1.2, 1.5 * userScale);
+      ctx.beginPath();
+      ctx.arc(yx, yy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(yx - r * 0.35), Math.round(yy - r * 0.35), p, p);
+    } else if (iId === 'tailPlay') {
+      const tx = Math.round(feetX - dir * cw * 0.42);
+      const ty = Math.round(feetY - ch * 0.24 + (pd.beat >= 0.5 ? -p : 0));
+      ctx.fillStyle = '#ffd447';
+      ctx.fillRect(tx, ty, p, p);
+      ctx.fillRect(tx - dir * p, ty - p, p, p);
+      ctx.fillRect(tx, ty - p * 2, p, p);
+    } else if (iId === 'countStars') {
+      const blink = pd.beat >= 0.5;
+      const s1x = Math.round(headX - cw * 0.26);
+      const s1y = Math.round(headY - p * 7);
+      ctx.fillStyle = blink ? '#fff4a3' : '#ffd447';
+      ctx.fillRect(s1x + p, s1y, p, p * 3);
+      ctx.fillRect(s1x, s1y + p, p * 3, p);
+      const s2x = Math.round(headX + cw * 0.28);
+      const s2y = Math.round(headY - p * 5);
+      ctx.fillStyle = blink ? '#ffd447' : '#fff4a3';
+      ctx.fillRect(s2x, s2y, p, p);
+      ctx.fillRect(s2x + p, s2y - p, p, p);
+    }
+
+    // 6. Nap entering mini pixel 'z' above headTop
+    if (pd.napOverlay === 'entering') {
+      const zx = Math.round(headX + dir * cw * 0.26);
+      const zy = Math.round(headY - p * 5);
+      ctx.fillStyle = '#5a463a';
+      ctx.fillRect(zx, zy, p * 3, p);
+      ctx.fillRect(zx + p, zy + p, p, p);
+      ctx.fillRect(zx, zy + p * 2, p * 3, p);
+    }
+
+    ctx.restore();
+  }
+
   // Update per-frame procedural physics & autonomous micro-behaviors
-  function stepProceduralState(charDef, pet, effectiveState) {
-    const dt = clamp(pet.animTime - animState.lastAnimTime, 0, 0.06);
+  function stepProceduralState(charDef, pet, effectiveState, suppressMicro, isLifted) {
+    const dt = clamp(pet.animTime - animState.lastAnimTime, 0, 0.25);
+    const physDt = Math.min(dt, 0.05);
     animState.lastAnimTime = pet.animTime;
 
     if (animState.lastCharId !== charDef.id) {
@@ -731,30 +1255,33 @@ window.PetApp = window.PetApp || {};
     animState.lastX = pet.x;
     const estVx = dt > 0.0005 ? (dx / dt) : (pet.vx || 0);
 
-    // Drag pendulum spring-damper physics (scruff-hold)
-    if (effectiveState === 'drag') {
+    // Drag / lifted pendulum spring-damper physics (scruff-hold)
+    if (effectiveState === 'drag' || isLifted) {
       const targetAngle = clamp(estVx * 0.0014, -0.52, 0.52) + Math.sin(pet.animTime * 13) * 0.06;
       const stiffness = 90;
       const damping = 7.5;
-      animState.dragAngleVel += ((targetAngle - animState.dragAngle) * stiffness - animState.dragAngleVel * damping) * dt;
-      animState.dragAngle = clamp(animState.dragAngle + animState.dragAngleVel * dt, -0.7, 0.7);
+      animState.dragAngleVel += ((targetAngle - animState.dragAngle) * stiffness - animState.dragAngleVel * damping) * physDt;
+      animState.dragAngle = clamp(animState.dragAngle + animState.dragAngleVel * physDt, -0.7, 0.7);
     } else {
-      animState.dragAngle *= Math.pow(0.0005, dt);
-      animState.dragAngleVel *= Math.pow(0.001, dt);
+      animState.dragAngle *= Math.pow(0.0005, physDt);
+      animState.dragAngleVel *= Math.pow(0.001, physDt);
     }
 
     // Braking overshoot spring decay
     if (Math.abs(animState.brakeImpulse) > 0.05 || Math.abs(animState.brakeVel) > 0.05) {
-      animState.brakeVel += (-animState.brakeImpulse * 120 - animState.brakeVel * 11) * dt;
-      animState.brakeImpulse += animState.brakeVel * dt;
+      animState.brakeVel += (-animState.brakeImpulse * 120 - animState.brakeVel * 11) * physDt;
+      animState.brakeImpulse += animState.brakeVel * physDt;
     } else {
       animState.brakeImpulse = 0;
       animState.brakeVel = 0;
     }
 
-    // Idle autonomous micro-behaviors
+    // Idle autonomous micro-behaviors (suppressed whenever action director is active)
     if (charDef.isStaticSingle && effectiveState === 'idle') {
-      if (animState.microType) {
+      if (suppressMicro) {
+        animState.microType = null;
+        if (animState.nextMicroIn < 2.5) animState.nextMicroIn = 2.5;
+      } else if (animState.microType) {
         animState.microElapsed += dt;
         if (animState.microElapsed >= animState.microDuration) {
           animState.microType = null;
@@ -773,13 +1300,31 @@ window.PetApp = window.PetApp || {};
       }
     }
 
-    return { dt, estVx };
+    scratchStepOut.dt = dt;
+    scratchStepOut.estVx = estVx;
+    return scratchStepOut;
   }
 
   window.PetApp.spriteRenderer = {
     preloadCharacter(charDef) {
       if (charDef && charDef.type === 'spritesheet' && charDef.sheetUrl) {
         getSheetImage(charDef.sheetUrl);
+      }
+    },
+
+    evictCharacter(charDef) {
+      if (!charDef) return;
+      if (charDef.sheetUrl) {
+        const cachedImg = imageCache.get(charDef.sheetUrl);
+        if (cachedImg && cachedImg === lastTintImg) {
+          lastTintImg = null;
+          lastTintKey = '';
+        }
+        imageCache.delete(charDef.sheetUrl);
+      }
+      const prefix = `${charDef.id}|`;
+      for (const k of Array.from(boundsCache.keys())) {
+        if (k.startsWith(prefix)) boundsCache.delete(k);
       }
     },
 
@@ -791,8 +1336,60 @@ window.PetApp = window.PetApp || {};
       return Math.round(grid * baseScale * (userScale || 1));
     },
 
+    getHitBounds(charDef, pet, userScale) {
+      const scale = userScale || 1;
+      if (!charDef || charDef.type !== 'spritesheet') {
+        const sz = this.getDisplaySize(charDef || { gridSize: 40, baseScale: 4 }, scale);
+        const yOffset = Math.round(((charDef && charDef.groundOffset) || 8) * scale);
+        const top = pet.y - sz + yOffset + sz * 0.1;
+        const bottom = pet.y + 4;
+        const halfW = sz * 0.36;
+        return {
+          left: pet.x - halfW,
+          right: pet.x + halfW,
+          top,
+          bottom,
+          headBottom: top + (bottom - top) * 0.48
+        };
+      }
+
+      const fw = charDef.frameWidth || 32;
+      const fh = charDef.frameHeight || 32;
+      const drawW = Math.round(fw * (charDef.baseScale || 1) * scale);
+      const drawH = Math.round(fh * (charDef.baseScale || 1) * scale);
+      const yOffset = Math.round((charDef.groundOffset || 4) * scale);
+      const floatOffsetY = (charDef.isStaticSingle && charDef.motionPreset === 'float') ? -14 * scale : 0;
+      const img = getSheetImage(charDef.sheetUrl);
+      const anims = charDef.animations || {};
+      const idleRow = (anims.idle && anims.idle.row) || 0;
+
+      let bounds = { minX: 0.14, maxX: 0.86, minY: 0.12, maxY: 0.94 };
+      if (img && img.complete && !img._loadFailed && img.naturalWidth > 0) {
+        bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, makeBoundsKey(charDef, img, 'idle0'));
+      }
+
+      const facingFlip = charDef.facing === 'left' ? -1 : 1;
+      const flipX = (pet.dir || 1) * facingFlip;
+      const localMinX = -drawW / 2 + drawW * bounds.minX;
+      const localMaxX = -drawW / 2 + drawW * bounds.maxX;
+      const sx1 = pet.x + localMinX * flipX;
+      const sx2 = pet.x + localMaxX * flipX;
+      const left = Math.min(sx1, sx2);
+      const right = Math.max(sx1, sx2);
+      const top = pet.y + floatOffsetY - drawH + yOffset + drawH * bounds.minY;
+      const bottom = pet.y + floatOffsetY - drawH + yOffset + drawH * bounds.maxY;
+      const h = Math.max(16, bottom - top);
+      return {
+        left,
+        right,
+        top,
+        bottom,
+        headBottom: top + h * 0.46
+      };
+    },
+
     renderThumbnail(targetCanvas, charDef, accessories, accessoryAdjust) {
-      if (!targetCanvas || !charDef) return;
+      if (!targetCanvas || !charDef) return false;
       const ctx = targetCanvas.getContext('2d');
       const W = targetCanvas.width;
       const H = targetCanvas.height;
@@ -803,7 +1400,15 @@ window.PetApp = window.PetApp || {};
         const img = getSheetImage(charDef.sheetUrl, () => {
           this.renderThumbnail(targetCanvas, charDef, accessories, accessoryAdjust);
         });
-        if (!img.complete || img.naturalWidth <= 0) return;
+        if (!img) {
+          drawBrokenSpritePlaceholder(ctx, 2, 2, W - 4, H - 4);
+          return true;
+        }
+        if (img._loadFailed) {
+          drawBrokenSpritePlaceholder(ctx, 2, 2, W - 4, H - 4);
+          return true;
+        }
+        if (!img.complete || img.naturalWidth <= 0) return false;
         const fw = charDef.frameWidth || 32;
         const fh = charDef.frameHeight || 32;
         const idleRow = (charDef.animations && charDef.animations.idle && charDef.animations.idle.row) || 0;
@@ -812,21 +1417,27 @@ window.PetApp = window.PetApp || {};
         const dh = Math.max(1, Math.round(fh * scale));
         const dx = Math.round((W - dw) / 2);
         const dy = Math.round(H - dh - 1);
-        ctx.drawImage(img, 0, idleRow * fh, fw, fh, dx, dy, dw, dh);
+        const facingFlip = charDef.facing === 'left' ? -1 : 1;
+
+        ctx.save();
+        ctx.translate(dx + dw / 2, dy);
+        ctx.scale(facingFlip, 1);
+        ctx.drawImage(img, 0, idleRow * fh, fw, fh, -dw / 2, 0, dw, dh);
 
         // Mini headgear & shades preview on avatar (matches desktop pet alignment 1:1)
         if (accessories) {
-          const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:idle0`);
-          const anchors = computeAccessoryAnchors(charDef, bounds, dx, dy, dw, dh, 0, 0);
+          const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, makeBoundsKey(charDef, img, 'idle0'));
+          const anchors = computeAccessoryAnchors(charDef, bounds, -dw / 2, 0, dw, dh, 0, 0);
           const fullDrawW = Math.max(1, fw * (charDef.baseScale || 1));
           const thumbRatio = dw / fullDrawW;
-          const facingFlip = charDef.facing === 'left' ? -1 : 1;
           ['halo', 'sprout', 'crown', 'shades'].forEach((id) => {
             if (accessories[id]) {
               drawPixelAccessory(ctx, id, anchors, thumbRatio, 0, accessoryAdjust);
             }
           });
         }
+        ctx.restore();
+        return true;
       } else if (typeof charDef.draw === 'function') {
         const grid = charDef.gridSize || 40;
         const tmp = document.createElement('canvas');
@@ -844,13 +1455,15 @@ window.PetApp = window.PetApp || {};
         const dw = Math.round(grid * scale);
         const dh = Math.round(grid * scale);
         ctx.drawImage(tmp, Math.round((W - dw) / 2), Math.round((H - dh) / 2), dw, dh);
+        return true;
       }
+      return false;
     },
 
     getTunerLayout(targetCanvas, charDef) {
       if (!targetCanvas || !charDef || charDef.type !== 'spritesheet') return null;
       const img = getSheetImage(charDef.sheetUrl);
-      if (!img.complete || img.naturalWidth <= 0) return null;
+      if (!img || !img.complete || img._loadFailed || img.naturalWidth <= 0) return null;
       const W = targetCanvas.width;
       const H = targetCanvas.height;
       const fw = charDef.frameWidth || 32;
@@ -862,11 +1475,14 @@ window.PetApp = window.PetApp || {};
       const dh = Math.max(1, Math.round(fh * scale));
       const dx = Math.round((W - dw) / 2);
       const dy = Math.round(H - dh - 4);
-      const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:idle0`);
-      const anchors = computeAccessoryAnchors(charDef, bounds, dx, dy, dw, dh, 0, 0);
+      const centerX = dx + dw / 2;
+      const facingFlip = charDef.facing === 'left' ? -1 : 1;
+      const bounds = getContentBounds(img, 0, idleRow * fh, fw, fh, makeBoundsKey(charDef, img, 'idle0'));
+      // Anchors in sprite-local space (x centered at 0, y at dy) so scale(facingFlip, 1) keeps sprite & accessories 1:1
+      const anchors = computeAccessoryAnchors(charDef, bounds, -dw / 2, dy, dw, dh, 0, 0);
       const fullDrawW = Math.max(1, fw * (charDef.baseScale || 1));
       const previewRatio = dw / fullDrawW;
-      return { img, fw, fh, idleRow, dx, dy, dw, dh, anchors, previewRatio };
+      return { img, fw, fh, idleRow, dx, dy, dw, dh, centerX, facingFlip, anchors, previewRatio };
     },
 
     renderTunerPreview(targetCanvas, charDef, accessories, accessoryAdjust, activeGroup) {
@@ -880,12 +1496,19 @@ window.PetApp = window.PetApp || {};
       const img = getSheetImage(charDef.sheetUrl, () => {
         this.renderTunerPreview(targetCanvas, charDef, accessories, accessoryAdjust, activeGroup);
       });
+      if (!img || img._loadFailed) {
+        drawBrokenSpritePlaceholder(ctx, 10, 10, W - 20, H - 20);
+        return;
+      }
       if (!img.complete || img.naturalWidth <= 0) return;
 
       const layout = this.getTunerLayout(targetCanvas, charDef);
       if (!layout) return;
 
-      ctx.drawImage(img, 0, layout.idleRow * layout.fh, layout.fw, layout.fh, layout.dx, layout.dy, layout.dw, layout.dh);
+      ctx.save();
+      ctx.translate(layout.centerX, 0);
+      ctx.scale(layout.facingFlip, 1);
+      ctx.drawImage(img, 0, layout.idleRow * layout.fh, layout.fw, layout.fh, -layout.dw / 2, layout.dy, layout.dw, layout.dh);
 
       if (accessories) {
         ['halo', 'sprout', 'crown', 'shades'].forEach((id) => {
@@ -894,11 +1517,13 @@ window.PetApp = window.PetApp || {};
           }
         });
       }
+      ctx.restore();
 
-      // Draw crisp target crosshair showing exact anchor point of active group
+      // Draw crisp target crosshair showing exact anchor point of active group in canvas coordinates
       const isShades = activeGroup !== 'headgear';
       const adj = (accessoryAdjust && (isShades ? accessoryAdjust.shades : accessoryAdjust.headgear)) || { dx: 0, dy: 0 };
-      const tx = (isShades ? layout.anchors.eyeCenterX : layout.anchors.headAnchorX) + (Number(adj.dx) || 0) * layout.previewRatio;
+      const localTx = (isShades ? layout.anchors.eyeCenterX : layout.anchors.headAnchorX) + (Number(adj.dx) || 0) * layout.previewRatio;
+      const tx = layout.centerX + localTx * layout.facingFlip;
       const ty = (isShades ? layout.anchors.eyeCenterY : layout.anchors.headAnchorY) + (Number(adj.dy) || 0) * layout.previewRatio;
 
       ctx.save();
@@ -925,7 +1550,8 @@ window.PetApp = window.PetApp || {};
       const isShades = activeGroup !== 'headgear';
       const baseX = isShades ? layout.anchors.eyeCenterX : layout.anchors.headAnchorX;
       const baseY = isShades ? layout.anchors.eyeCenterY : layout.anchors.headAnchorY;
-      const dx = Math.round(clamp((mx - baseX) / layout.previewRatio, -90, 90));
+      const localMx = (mx - layout.centerX) * layout.facingFlip;
+      const dx = Math.round(clamp((localMx - baseX) / layout.previewRatio, -90, 90));
       const dy = Math.round(clamp((my - baseY) / layout.previewRatio, -90, 90));
       return { dx, dy };
     },
@@ -958,7 +1584,13 @@ window.PetApp = window.PetApp || {};
       }
 
       // 2. Spritesheet & 1x1 Single-PNG characters
+      const reducedMotion = Boolean(options.reducedMotion);
       const img = getSheetImage(charDef.sheetUrl);
+      if (!img || img._loadFailed) {
+        const ph = Math.max(40, Math.round(displaySize * 0.6));
+        drawBrokenSpritePlaceholder(ctx, Math.round(pet.x - ph / 2), Math.round(pet.y - ph), ph, ph);
+        return;
+      }
       if (!img.complete || img.naturalWidth <= 0) return;
 
       const fw = charDef.frameWidth || 32;
@@ -971,47 +1603,83 @@ window.PetApp = window.PetApp || {};
       }
 
       const anim = anims[stateKey] || anims.idle || { row: 0, frames: 1, fps: 2 };
-      const seq = Array.isArray(anim.sequence) ? anim.sequence : null;
-      const step = Math.floor(pet.animTime * (anim.fps || 4)) % (seq ? seq.length : (anim.frames || 1));
+      const poseIdleVariant = (pet && pet.pose && typeof pet.pose.idleVariant === 'string') ? pet.pose.idleVariant : '';
+      const isPixelCatLazy = Boolean(charDef.id === 'pixel-cat' && stateKey === 'idle' && poseIdleVariant);
+      // Lazy pixel-cat variant: gently lounge into nap row on yawn/tailPlay without altering sheet assets
+      const effectiveAnim = (isPixelCatLazy && (poseIdleVariant === 'yawn' || poseIdleVariant === 'tailPlay') && anims.nap)
+        ? anims.nap
+        : anim;
+      const effectiveFps = isPixelCatLazy ? Math.max(0.8, (effectiveAnim.fps || 2.2) * 0.65) : (effectiveAnim.fps || 4);
+      const seq = Array.isArray(effectiveAnim.sequence) ? effectiveAnim.sequence : null;
+      const step = Math.floor(pet.animTime * effectiveFps) % (seq ? seq.length : (effectiveAnim.frames || 1));
       const frameIdx = seq ? seq[step] : step;
 
+      const effectiveRow = effectiveAnim.row || 0;
       const sx = frameIdx * fw;
-      const sy = (anim.row || 0) * fh;
+      const sy = effectiveRow * fh;
 
       const drawW = Math.round(fw * (charDef.baseScale || 1) * userScale);
       const drawH = Math.round(fh * (charDef.baseScale || 1) * userScale);
       const yOffset = Math.round((charDef.groundOffset || 4) * userScale);
       const facingFlip = charDef.facing === 'left' ? -1 : 1;
 
-      const bounds = getContentBounds(img, sx, sy, fw, fh, `${charDef.id}:${anim.row || 0}:${frameIdx}`);
+      const bounds = getContentBounds(img, sx, sy, fw, fh, makeBoundsKey(charDef, img, `${effectiveRow}:${frameIdx}`));
+      const resolvedAnchors = resolveAnchorsSafe(charDef, bounds, scratchAnchors);
 
-      // Multi-frame spritesheet (non-1x1): crisp normal rendering + universal headgear + electric aura
+      // Multi-frame spritesheet (non-1x1): crisp rendering + pose equivalence + universal headgear + electric aura
       if (!charDef.isStaticSingle) {
+        scratchPoseOpts.userScale = userScale;
+        scratchPoseOpts.reducedMotion = reducedMotion;
+        scratchPoseOpts.isMultiFrame = true;
+        scratchPoseOpts.ampScale = isPixelCatLazy ? 0.65 : 0.85;
+        scratchPoseOpts.animTime = pet.animTime;
+        scratchPoseOpts.stateKey = stateKey;
+        scratchPoseOpts.petDir = pet.dir === -1 ? -1 : 1;
+        const pd = computePoseDeformSafe(pet.pose, scratchPoseOpts, scratchPoseDeform);
+
         const isFiringBolt = stateKey === 'thunderbolt';
         const isBoltReady = Boolean(options.thunderboltReady);
-        const jitterX = isFiringBolt ? Math.sin(pet.animTime * 68) * 3.5 * userScale : 0;
-        const jitterY = isFiringBolt ? Math.cos(pet.animTime * 54) * 2.2 * userScale : 0;
-        const electricFlash = isFiringBolt && (Math.floor(pet.animTime * 22) % 2 === 0);
+        const jitterX = (isFiringBolt && !reducedMotion) ? Math.sin(pet.animTime * 68) * 3.5 * userScale : 0;
+        const jitterY = (isFiringBolt && !reducedMotion) ? Math.cos(pet.animTime * 54) * 2.2 * userScale : 0;
+        const electricFlash = isFiringBolt && !reducedMotion && (Math.floor(pet.animTime * 22) % 2 === 0);
         const mfSrc = electricFlash
           ? prepareTintedSource(img, sx, sy, fw, fh, 'rgba(255, 245, 130, 0.45)')
           : img;
         const mfSx = electricFlash ? 0 : sx;
         const mfSy = electricFlash ? 0 : sy;
 
+        const mfFlipX = pet.dir * facingFlip;
+        const mfScaleX = clampScaleXSafe(pet.squashX, pd.scaleX);
+        const mfScaleY = clampStretchYSafe(pet.squashY, pd.scaleY, reducedMotion);
+        const mfDir = pet.dir === -1 ? -1 : 1;
+        const mfShiftX = Math.round(jitterX + pd.screenLeanX + pd.topLeanX * mfDir + pd.wobbleX);
+        const mfShiftY = Math.round(jitterY + pd.hopY);
+
         const contentW = drawW * (bounds.maxX - bounds.minX);
         const contentH = drawH * (bounds.maxY - bounds.minY);
-        const headTopY = -drawH + yOffset + drawH * bounds.minY;
+        const headTopY = -drawH + yOffset + drawH * resolvedAnchors.headTopY;
+        const headTopX = -drawW / 2 + drawW * resolvedAnchors.headTopX;
+        const feetX = -drawW / 2 + drawW * resolvedAnchors.feetX;
+        const feetY = -drawH + yOffset + drawH * resolvedAnchors.feetY;
+        const comX = -drawW / 2 + drawW * resolvedAnchors.comX;
+        const eyeX = -drawW / 2 + drawW * resolvedAnchors.eyeX;
+        const eyeY = -drawH + yOffset + drawH * resolvedAnchors.eyeY;
         const centerX = -drawW / 2 + drawW * ((bounds.minX + bounds.maxX) / 2);
 
         ctx.save();
-        ctx.translate(Math.round(pet.x + jitterX), Math.round(pet.y + jitterY));
+        ctx.translate(Math.round(pet.x + mfShiftX), Math.round(pet.y + mfShiftY));
         ctx.save();
-        ctx.scale(pet.dir * facingFlip * pet.squashX, pet.squashY);
+        ctx.scale(mfFlipX * mfScaleX, mfScaleY);
+        if (Math.abs(pd.rot) > 0.002) {
+          ctx.translate(comX, feetY);
+          ctx.rotate(pd.rot * mfFlipX);
+          ctx.translate(-comX, -feetY);
+        }
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(mfSrc, mfSx, mfSy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
 
         const idleRow = (anims.idle && anims.idle.row) || 0;
-        const idleBounds = getContentBounds(img, 0, idleRow * fh, fw, fh, `${charDef.id}:idle0`);
+        const idleBounds = getContentBounds(img, 0, idleRow * fh, fw, fh, makeBoundsKey(charDef, img, 'idle0'));
         // Keep accessories rock-steady across walk/happy/gesturing frames; follow large vertical shifts (e.g. crouching/sitting)
         const verticalShift = Math.abs(bounds.minY - idleBounds.minY) > 0.07 ? (bounds.minY - idleBounds.minY) * drawH : 0;
         const mfAnchors = computeAccessoryAnchors(charDef, idleBounds, -drawW / 2, -drawH + yOffset, drawW, drawH, 0, verticalShift);
@@ -1020,23 +1688,35 @@ window.PetApp = window.PetApp || {};
           Array.isArray(charDef.accessoryAnchors.hideShadesInStates) &&
           charDef.accessoryAnchors.hideShadesInStates.includes(stateKey)
         );
-        ['halo', 'sprout', 'crown', 'shades'].forEach((accId) => {
+        for (let i = 0; i < UNIVERSAL_ACC_IDS.length; i++) {
+          const accId = UNIVERSAL_ACC_IDS[i];
           if (accessories[accId] && !(accId === 'shades' && hideShades)) {
             drawPixelAccessory(ctx, accId, mfAnchors, userScale, pet.animTime, accessoryAdjust);
           }
-        });
+        }
         ctx.restore();
+
+        scratchOverlayAnchors.headX = headTopX * mfFlipX * mfScaleX;
+        scratchOverlayAnchors.headY = headTopY * mfScaleY;
+        scratchOverlayAnchors.feetX = feetX * mfFlipX * mfScaleX;
+        scratchOverlayAnchors.feetY = feetY * mfScaleY;
+        scratchOverlayAnchors.eyeX = eyeX * mfFlipX * mfScaleX;
+        scratchOverlayAnchors.eyeY = eyeY * mfScaleY;
+        scratchOverlayAnchors.contentW = contentW * mfScaleX;
+        scratchOverlayAnchors.contentH = contentH * mfScaleY;
+        drawPoseOverlay(ctx, pd, scratchOverlayAnchors, pet.dir === -1 ? -1 : 1, userScale, pet.animTime, reducedMotion);
 
         if (isFiringBolt || isBoltReady) {
           drawElectricAura(
             ctx,
-            centerX * pet.dir * facingFlip * pet.squashX,
-            headTopY * pet.squashY,
-            contentW * pet.squashX,
-            contentH * pet.squashY,
+            centerX * mfFlipX * mfScaleX,
+            headTopY * mfScaleY,
+            contentW * mfScaleX,
+            contentH * mfScaleY,
             userScale,
             pet.animTime,
-            isFiringBolt
+            isFiringBolt,
+            reducedMotion
           );
         }
         ctx.restore();
@@ -1045,16 +1725,28 @@ window.PetApp = window.PetApp || {};
 
       // =====================================================
       // 3. Enhanced 1x1 Single-PNG Alive Engine
-      //    (Jelly Slicing + Scruff Drag + Presets + Micro-Behaviors + Overlays)
+      //    (Jelly Slicing + Scruff Drag + Presets + Action Director Pose Reuse + Overlays)
       // =====================================================
-      const { dt, estVx } = stepProceduralState(charDef, pet, stateKey);
+      scratchPoseOpts.userScale = userScale;
+      scratchPoseOpts.reducedMotion = reducedMotion;
+      scratchPoseOpts.isMultiFrame = false;
+      scratchPoseOpts.ampScale = 1;
+      scratchPoseOpts.animTime = pet.animTime;
+      scratchPoseOpts.stateKey = stateKey;
+      scratchPoseOpts.petDir = pet.dir === -1 ? -1 : 1;
+      const pd = computePoseDeformSafe(pet.pose, scratchPoseOpts, scratchPoseDeform);
+
+      const stepRes = stepProceduralState(charDef, pet, stateKey, pd.suppressMicro, pd.isLifted);
+      const dt = stepRes.dt;
+      const estVx = stepRes.estVx;
       const t = pet.animTime;
       const preset = charDef.motionPreset || 'jelly';
 
       let extraHopY = 0;
       let extraScaleX = 1;
       let extraScaleY = 1;
-      let extraRot = 0;
+      let localRot = 0;      // local facing-relative rotation
+      let screenRot = 0;     // screen-space rotation (+ leans top right)
       let topLeanX = 0;      // in local flipped space (+ leans toward facing direction)
       let screenLeanX = 0;   // in world screen space (+ leans right)
       let wobbleX = 0;
@@ -1070,25 +1762,25 @@ window.PetApp = window.PetApp || {};
         if (preset === 'float') {
           extraHopY = (-16 + Math.sin(t * 3.4) * 5.5) * userScale;
           topLeanX = 11 * userScale;
-          extraRot = 0.08;
+          localRot = 0.08;
           bellyBulge = Math.sin(t * 3.4) * 0.025;
         } else if (preset === 'trot') {
           const hop = Math.abs(Math.sin(t * 14));
           extraHopY = -hop * 8.5 * userScale;
-          extraRot = Math.sin(t * 14) * 0.11;
+          localRot = Math.sin(t * 14) * 0.11;
           topLeanX = (7 + Math.cos(t * 14) * 4) * userScale;
           extraScaleY = 0.94 + hop * 0.11;
           extraScaleX = 1.05 - hop * 0.08;
         } else if (preset === 'chill') {
           extraHopY = -Math.abs(Math.sin(t * 4.6)) * 1.6 * userScale;
-          extraRot = Math.sin(t * 4.6) * 0.08;
+          localRot = Math.sin(t * 4.6) * 0.08;
           topLeanX = Math.sin(t * 4.6) * 9 * userScale;
           bellyBulge = 0.02;
         } else {
           // Default: jelly
           const hop = Math.abs(Math.sin(t * 8.5));
           extraHopY = -hop * 10.5 * userScale;
-          extraRot = Math.sin(t * 8.5) * 0.065;
+          localRot = Math.sin(t * 8.5) * 0.065;
           topLeanX = (5 + Math.cos(t * 8.5) * 4.5) * userScale;
           extraScaleY = 0.92 + hop * 0.13;
           extraScaleX = 1.07 - hop * 0.10;
@@ -1096,11 +1788,14 @@ window.PetApp = window.PetApp || {};
         }
       } else if (stateKey === 'nap') {
         const breath = Math.sin(t * 2.1);
-        extraHopY = (preset === 'float' ? (-5 + breath * 2.2) : 0) * userScale;
-        extraScaleY = 0.89 + breath * 0.04;
-        extraScaleX = 1.07 - breath * 0.03;
-        bellyBulge = 0.08 - breath * 0.04;
-        headSquish = 0.14 - breath * 0.05;
+        const napP = (pet.pose && pet.pose.napPhase === 'entering' && Number.isFinite(pet.pose.napProgress))
+          ? clamp(pet.pose.napProgress, 0, 1)
+          : 1;
+        extraHopY = (preset === 'float' ? (-5 + breath * 2.2) : 0) * userScale * napP;
+        extraScaleY = 1 - (0.11 - breath * 0.04) * napP;
+        extraScaleX = 1 + (0.07 - breath * 0.03) * napP;
+        bellyBulge = (0.08 - breath * 0.04) * napP;
+        headSquish = (0.14 - breath * 0.05) * napP;
       } else if (stateKey === 'petted') {
         const pWave = Math.sin(t * 9);
         extraHopY = (preset === 'float' ? (-10 + pWave * 3) : 0) * userScale;
@@ -1137,18 +1832,27 @@ window.PetApp = window.PetApp || {};
           bellyBulge = 0.05;
         }
       } else if (stateKey === 'thunderbolt') {
-        // High-energy electric discharge pose: vibrating jelly puff + forward lean
-        const pulse = Math.sin(t * 48);
-        extraHopY = -Math.abs(Math.sin(t * 18)) * 5 * userScale;
-        wobbleX = pulse * 4.5 * userScale;
-        topLeanX = 9 * userScale;
-        extraScaleY = 0.92 + Math.abs(pulse) * 0.14;
-        extraScaleX = 1.09 - Math.abs(pulse) * 0.08;
-        bellyBulge = 0.09;
+        // High-energy electric discharge pose: calm charge under reduced-motion, vibrating puff otherwise
+        if (reducedMotion) {
+          topLeanX = 6 * userScale;
+          extraScaleY = 0.96;
+          extraScaleX = 1.04;
+        } else {
+          const pulse = Math.sin(t * 48);
+          extraHopY = -Math.abs(Math.sin(t * 18)) * 5 * userScale;
+          wobbleX = pulse * 4.5 * userScale;
+          topLeanX = 9 * userScale;
+          extraScaleY = 0.92 + Math.abs(pulse) * 0.14;
+          extraScaleX = 1.09 - Math.abs(pulse) * 0.08;
+          bellyBulge = 0.09;
+        }
       } else if (stateKey === 'drag') {
-        wobbleX = Math.sin(t * 17) * 3.5 * userScale;
-        extraScaleY = 1.05 + Math.sin(t * 14) * 0.03;
-        extraScaleX = 0.95;
+        const isLiftedPose = pd.isLifted;
+        wobbleX = Math.sin(t * 17) * (isLiftedPose ? 2.2 : 3.5) * userScale;
+        if (!isLiftedPose) {
+          extraScaleY = 1.05 + Math.sin(t * 14) * 0.03;
+          extraScaleX = 0.95;
+        }
       } else {
         // Idle + gentle preset breathing + autonomous micro-behaviors
         if (preset === 'float') {
@@ -1166,13 +1870,13 @@ window.PetApp = window.PetApp || {};
           bellyBulge = Math.sin(t * 3.1) * 0.03;
         }
 
-        // Autonomous idle micro-behavior overlay
-        if (animState.microType) {
+        // Autonomous idle micro-behavior overlay (skipped whenever director pose is active)
+        if (!pd.suppressMicro && animState.microType) {
           const mp = clamp(animState.microElapsed / animState.microDuration, 0, 1);
           if (animState.microType === 'tilt') {
             const env = mp < 0.25 ? (mp / 0.25) : (mp > 0.75 ? ((1 - mp) / 0.25) : 1);
             screenLeanX += animState.microDir * 14 * userScale * env;
-            extraRot += animState.microDir * 0.08 * env;
+            screenRot += animState.microDir * 0.08 * env;
           } else if (animState.microType === 'lookAround') {
             if (mp > 0.18 && mp < 0.72) lookFlip = -1;
             if ((mp > 0.15 && mp < 0.25) || (mp > 0.69 && mp < 0.79)) {
@@ -1192,8 +1896,23 @@ window.PetApp = window.PetApp || {};
         }
       }
 
-      // Compute final source image (twilight blue during nap, electric gold strobe during thunderbolt)
-      const isElectricFlash1x1 = (stateKey === 'thunderbolt') && (Math.floor(t * 22) % 2 === 0);
+      // Layer Batch 1-3 Action Director pose deformations onto single-image motion
+      extraHopY += pd.hopY;
+      screenLeanX += pd.screenLeanX;
+      topLeanX += pd.topLeanX;
+      wobbleX += pd.wobbleX;
+      screenRot += pd.rot;
+      extraScaleX *= pd.scaleX;
+      extraScaleY *= pd.scaleY;
+      bellyBulge = clamp(bellyBulge + pd.bellyBulge, -0.08, 0.16);
+      headSquish = clamp(headSquish + pd.headSquish, 0, 0.34);
+
+      // Final combined scales strictly enforce vertical stretch cap (<= 1.25x, reduced <= 1.15x)
+      const finalScaleX = clampScaleXSafe(pet.squashX, extraScaleX);
+      const finalScaleY = clampStretchYSafe(pet.squashY, extraScaleY, reducedMotion);
+
+      // Compute final source image (twilight blue during nap, electric gold strobe during thunderbolt unless reduced-motion)
+      const isElectricFlash1x1 = (stateKey === 'thunderbolt') && !reducedMotion && (Math.floor(t * 22) % 2 === 0);
       let srcImg = img;
       let srcX = sx;
       let srcY = sy;
@@ -1215,8 +1934,8 @@ window.PetApp = window.PetApp || {};
             x: pet.x,
             y: pet.y + extraHopY,
             flipX: pet.dir * facingFlip * lookFlip,
-            scaleX: pet.squashX * extraScaleX,
-            scaleY: pet.squashY * extraScaleY
+            scaleX: finalScaleX,
+            scaleY: finalScaleY
           });
           if (animState.trail.length > 4) animState.trail.pop();
         } else if (!isMoving && animState.trail.length > 0 && animState.trailTick >= 0.05) {
@@ -1239,11 +1958,19 @@ window.PetApp = window.PetApp || {};
 
       // Combine screen-space lean into local flipped coordinates
       const totalFlipX = pet.dir * facingFlip * lookFlip;
-      const combinedLeanX = topLeanX * facingFlip + screenLeanX * totalFlipX;
+      const combinedLeanX = Math.round(topLeanX * facingFlip + screenLeanX * totalFlipX);
+      const qWobbleX = Math.round(wobbleX);
 
       const contentW = drawW * (bounds.maxX - bounds.minX);
       const contentH = drawH * (bounds.maxY - bounds.minY);
-      const headTopLocalY = -drawH + yOffset + drawH * bounds.minY;
+      const headTopLocalX = -drawW / 2 + drawW * resolvedAnchors.headTopX;
+      const headTopLocalY = -drawH + yOffset + drawH * resolvedAnchors.headTopY;
+      const feetLocalX = -drawW / 2 + drawW * resolvedAnchors.feetX;
+      const feetLocalY = -drawH + yOffset + drawH * resolvedAnchors.feetY;
+      const comLocalX = -drawW / 2 + drawW * resolvedAnchors.comX;
+      const comLocalY = -drawH + yOffset + drawH * resolvedAnchors.comY;
+      const eyeLocalX = -drawW / 2 + drawW * resolvedAnchors.eyeX;
+      const eyeLocalY = -drawH + yOffset + drawH * resolvedAnchors.eyeY;
       const centerLocalX = -drawW / 2 + drawW * ((bounds.minX + bounds.maxX) / 2);
 
       // Draw Main Character
@@ -1251,44 +1978,52 @@ window.PetApp = window.PetApp || {};
       ctx.imageSmoothingEnabled = false;
 
       if (Math.abs(animState.dragAngle) > 0.004) {
-        // Scruff-hold physics: pivot around character's actual top-of-head!
-        const pivotX = Math.round(pet.x);
-        const pivotY = Math.round(pet.y + extraHopY + headTopLocalY * pet.squashY * extraScaleY);
-        ctx.translate(pivotX, pivotY);
+        // Scruff-hold physics: pivot around resolved headTop anchor
+        const pivotOffX = headTopLocalX * totalFlipX * finalScaleX;
+        const pivotOffY = headTopLocalY * finalScaleY;
+        ctx.translate(Math.round(pet.x + pivotOffX), Math.round(pet.y + extraHopY + pivotOffY));
         ctx.rotate(animState.dragAngle);
-        ctx.translate(0, -headTopLocalY * pet.squashY * extraScaleY);
+        ctx.translate(-pivotOffX, -pivotOffY);
       } else {
         ctx.translate(Math.round(pet.x), Math.round(pet.y + extraHopY));
       }
 
-      // 360° Frontflip pivots around character visual center
+      // 360° Frontflip pivots around centerOfMass anchor
       if (flipSpinRad > 0.001) {
-        const midY = headTopLocalY + contentH * 0.5;
-        ctx.translate(0, midY);
+        const scaledComY = comLocalY * finalScaleY;
+        ctx.translate(0, scaledComY);
         ctx.rotate(flipSpinRad * pet.dir);
-        ctx.translate(0, -midY);
+        ctx.translate(0, -scaledComY);
       }
 
-      // Apply local horizontal flip, squash/stretch, and gentle rotation
+      // Apply local horizontal flip, capped squash/stretch, and anchor-aware lean rotation
       ctx.save();
-      ctx.scale(totalFlipX * pet.squashX * extraScaleX, pet.squashY * extraScaleY);
-      if (extraRot) ctx.rotate(extraRot * facingFlip);
+      ctx.scale(totalFlipX * finalScaleX, finalScaleY);
+      const combinedRot = localRot * facingFlip + screenRot * totalFlipX;
+      if (Math.abs(combinedRot) > 0.001) {
+        ctx.translate(comLocalX, feetLocalY);
+        ctx.rotate(combinedRot);
+        ctx.translate(-comLocalX, -feetLocalY);
+      }
 
-      drawSlicedSprite(
-        ctx,
-        srcImg, srcX, srcY, fw, fh,
-        -drawW / 2, -drawH + yOffset, drawW, drawH,
-        {
-          topLeanX: combinedLeanX,
-          wobbleX,
-          bellyBulge,
-          headSquish,
-          bounds
-        }
-      );
+      const needsSlice = Math.abs(combinedLeanX) >= 0.2 || Math.abs(qWobbleX) >= 0.2 || Math.abs(bellyBulge) >= 0.005 || Math.abs(headSquish) >= 0.005;
+      if (needsSlice) {
+        scratchSliceDeform.topLeanX = combinedLeanX;
+        scratchSliceDeform.wobbleX = qWobbleX;
+        scratchSliceDeform.bellyBulge = bellyBulge;
+        scratchSliceDeform.headSquish = headSquish;
+        scratchSliceDeform.bounds = bounds;
+        drawSlicedSprite(
+          ctx,
+          srcImg, srcX, srcY, fw, fh,
+          -drawW / 2, -drawH + yOffset, drawW, drawH,
+          scratchSliceDeform
+        );
+      } else {
+        ctx.drawImage(srcImg, srcX, srcY, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
+      }
 
       // Draw Universal Pixel Accessories attached to the deformed head & eyes!
-      const headAnchorX = centerLocalX + combinedLeanX;
       const headAnchorY = headTopLocalY + headSquish * drawH * 0.16;
       const singleAnchors = computeAccessoryAnchors(
         charDef,
@@ -1300,44 +2035,58 @@ window.PetApp = window.PetApp || {};
         combinedLeanX,
         headSquish * drawH * 0.16
       );
-      ['halo', 'sprout', 'crown', 'shades'].forEach((accId) => {
+      for (let i = 0; i < UNIVERSAL_ACC_IDS.length; i++) {
+        const accId = UNIVERSAL_ACC_IDS[i];
         if (accessories[accId]) {
           drawPixelAccessory(ctx, accId, singleAnchors, userScale, t, accessoryAdjust);
         }
-      });
+      }
       ctx.restore();
 
-      // Draw State-Specific Pixel Emotion Overlays in crisp un-mirrored screen orientation
-      const overlayCenterX = (centerLocalX + combinedLeanX) * totalFlipX * pet.squashX * extraScaleX;
-      const overlayHeadTopY = headAnchorY * pet.squashY * extraScaleY;
+      // Draw State-Specific & Pose Pixel Overlays in crisp un-mirrored screen orientation
+      const overlayCenterX = (centerLocalX + combinedLeanX) * totalFlipX * finalScaleX;
+      const overlayHeadTopY = headAnchorY * finalScaleY;
+      scratchEmotionExtra.trick = animState.saluteTrick;
+      scratchEmotionExtra.microType = pd.suppressMicro ? null : animState.microType;
+      scratchEmotionExtra.microDir = animState.microDir;
+      scratchEmotionExtra.microProgress = (!pd.suppressMicro && animState.microType)
+        ? clamp(animState.microElapsed / animState.microDuration, 0, 1)
+        : 0;
+      scratchEmotionExtra.napEntering = pd.napOverlay === 'entering';
       drawEmotionOverlay(
         ctx,
         stateKey,
         overlayCenterX,
         overlayHeadTopY,
-        contentW * pet.squashX * extraScaleX,
-        contentH * pet.squashY * extraScaleY,
+        contentW * finalScaleX,
+        contentH * finalScaleY,
         pet.dir * lookFlip,
         userScale,
         t,
-        {
-          trick: animState.saluteTrick,
-          microType: animState.microType,
-          microDir: animState.microDir,
-          microProgress: animState.microType ? clamp(animState.microElapsed / animState.microDuration, 0, 1) : 0
-        }
+        scratchEmotionExtra
       );
+
+      scratchOverlayAnchors.headX = (headTopLocalX + combinedLeanX) * totalFlipX * finalScaleX;
+      scratchOverlayAnchors.headY = overlayHeadTopY;
+      scratchOverlayAnchors.feetX = feetLocalX * totalFlipX * finalScaleX;
+      scratchOverlayAnchors.feetY = feetLocalY * finalScaleY;
+      scratchOverlayAnchors.eyeX = (eyeLocalX + combinedLeanX * 0.72) * totalFlipX * finalScaleX;
+      scratchOverlayAnchors.eyeY = (eyeLocalY + headSquish * drawH * 0.12) * finalScaleY;
+      scratchOverlayAnchors.contentW = contentW * finalScaleX;
+      scratchOverlayAnchors.contentH = contentH * finalScaleY;
+      drawPoseOverlay(ctx, pd, scratchOverlayAnchors, pet.dir * lookFlip, userScale, t, reducedMotion);
 
       if (stateKey === 'thunderbolt' || options.thunderboltReady) {
         drawElectricAura(
           ctx,
           overlayCenterX,
           overlayHeadTopY,
-          contentW * pet.squashX * extraScaleX,
-          contentH * pet.squashY * extraScaleY,
+          contentW * finalScaleX,
+          contentH * finalScaleY,
           userScale,
           t,
-          stateKey === 'thunderbolt'
+          stateKey === 'thunderbolt',
+          reducedMotion
         );
       }
 

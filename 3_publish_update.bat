@@ -1,26 +1,47 @@
 @echo off
-chcp 65001 >nul
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ==================================================
-echo   DangoPet 云端热更新一键上线工具
+echo   DangoPet publish tool (full commit + hot-update refresh)
 echo ==================================================
 echo.
+echo [Important] This script does a FULL commit: shell main.js/preload.js, package.json,
+echo        workflows, tests/, web/ and all other changes together, not only web/.
+echo        Shell changes reach users only after a tag triggers CI to build a new EXE;
+echo        web/ changes ship via the single hot-update channel (Workers URL in shell-config.json).
+echo.
+
+where git >nul 2>nul
+if errorlevel 1 (
+  echo [Error] Git not found. Install Git and add it to PATH.
+  pause
+  exit /b 1
+)
+
+where node >nul 2>nul
+if errorlevel 1 (
+  echo [Error] Node.js not found. Cannot run tests or build the release manifest.
+  pause
+  exit /b 1
+)
+
+where powershell >nul 2>nul
+if errorlevel 1 (
+  echo [Error] PowerShell not found. Cannot generate version files.
+  pause
+  exit /b 1
+)
 
 if not exist ".git" (
-  echo [错误] 当前目录不是 Git 仓库，请把本脚本放在 dango-pet 根目录运行！
+  echo [Error] Not a Git repository. Run this script from the dango-pet root.
   pause
   exit /b 1
 )
 
-if not exist "web" (
-  echo [错误] 未找到 web 文件夹，请确认脚本位置在 dango-pet 根目录！
-  pause
-  exit /b 1
-)
-
-echo [当前改动文件]
+for /f "delims=" %%b in ('git branch --show-current') do set "CUR_BRANCH=%%b"
+echo [Current branch] !CUR_BRANCH!
+echo [All changes]
 git status -s
 echo.
 
@@ -28,57 +49,149 @@ set "HAS_CHANGES="
 for /f "delims=" %%i in ('git status --porcelain') do set "HAS_CHANGES=1"
 
 if not defined HAS_CHANGES (
-  echo 没有检测到新的文件改动。
-  set /p force_pub=是否强制刷新线上版本号重新触发热更新？(输入 Y 确认，直接回车取消): 
+  echo No new file changes detected in the working tree.
+  set /p force_pub=Force-refresh the online version to retrigger hot update? (Y to confirm, Enter to cancel):
   if /i not "!force_pub!"=="Y" (
-    echo 已取消发布。
+    echo Publish cancelled.
     pause
     exit /b 0
   )
 )
 
-set /p msg=输入本次更新说明（会展示给桌宠用户，直接回车使用默认说明）: 
-if "!msg!"=="" set "msg=日常体验优化与细节更新"
+echo [1/6] Running unit tests (release gate)...
+node --test tests/*.test.js
+if errorlevel 1 (
+  echo [Error] Tests failed. Publish aborted. Fix failing cases first.
+  pause
+  exit /b 1
+)
+
+echo [2/6] Checking all JS syntax...
+node --check main.js || goto :syntax_fail
+node --check preload.js || goto :syntax_fail
+for /r web %%f in (*.js) do (
+  node --check "%%f" || goto :syntax_fail
+)
+goto :syntax_ok
+:syntax_fail
+echo [Error] JS syntax check failed. Publish aborted.
+pause
+exit /b 1
+:syntax_ok
+
+set /p msg=Enter update note (shown to users, Enter for default):
+if "!msg!"=="" set "msg=Experience and detail improvements"
 
 echo.
-echo [1/3] 正在自动写入 web\version.json 新版本号...
+echo [3/6] Refreshing web version timestamp (version.json + index.html meta + script ?v=)...
 set "DANGO_UPDATE_NOTE=!msg!"
+set "COMMIT_MSG_FILE=%TEMP%\dango_commit_msg_%RANDOM%.txt"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ver = Get-Date -Format 'yyyyMMdd-HHmmss';" ^
   "$note = $env:DANGO_UPDATE_NOTE;" ^
-  "$obj = [ordered]@{ version = $ver; note = $note; updatedAt = (Get-Date -Format 'o') };" ^
+  "$idxPath = Join-Path (Get-Location) 'web\index.html';" ^
+  "$utf8NoBom = [System.Text.UTF8Encoding]::new($false);" ^
+  "if (Test-Path $idxPath) {" ^
+  "  $html = [System.IO.File]::ReadAllText($idxPath, $utf8NoBom);" ^
+  "  $html = [regex]::Replace($html, '<meta\s+name=\"app-version\"\s+content=\"[^\"]*\"\s*/?>', '<meta name=\"app-version\" content=\"' + $ver + '\" />');" ^
+  "  $html = [regex]::Replace($html, '\?v=\d{8}-\d{6}', '?v=' + $ver);" ^
+  "  [System.IO.File]::WriteAllText($idxPath, $html, $utf8NoBom);" ^
+  "}" ^
+  "$verPath = Join-Path (Get-Location) 'web\version.json';" ^
+  "$obj = [ordered]@{ version = $ver; note = $note; updatedAt = (Get-Date -Format 'o'); minShellVersion = '1.0.1' };" ^
   "$json = ($obj | ConvertTo-Json -Compress);" ^
-  "[System.IO.File]::WriteAllText((Join-Path (Get-Location) 'web\version.json'), $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false));" ^
-  "Write-Host ('  -> 已生成版本号: ' + $ver)"
+  "[System.IO.File]::WriteAllText($verPath, $json + [Environment]::NewLine, $utf8NoBom);" ^
+  "[System.IO.File]::WriteAllText($env:COMMIT_MSG_FILE, 'release: ' + $note + [Environment]::NewLine, $utf8NoBom);" ^
+  "Write-Host ('  -> Generated version: ' + $ver)"
 
 if errorlevel 1 (
-  echo [错误] 写入 web\version.json 失败！
+  echo [Error] Failed to write version files.
+  if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
+  pause
+  exit /b 1
+)
+
+echo [4/6] Generating release manifest (per-file SHA-256 into version.json)...
+node scripts\release-manifest.mjs --root web
+if errorlevel 1 (
+  echo [Error] Release manifest generation failed.
+  if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
+  pause
+  exit /b 1
+)
+node scripts\release-manifest.mjs --root web --check
+if errorlevel 1 (
+  echo [Error] Release manifest self-check failed.
+  if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
   pause
   exit /b 1
 )
 
 echo.
-echo [2/3] 正在提交改动到 Git...
-git add .
-git commit -m "hot-update: !msg!"
+echo [5/6] Staging everything (git add -A) and previewing changes...
+git add -A
 if errorlevel 1 (
-  echo [错误] git commit 失败，请检查上面的提示信息。
+  echo [Error] git add -A failed.
+  if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
   pause
   exit /b 1
 )
 
 echo.
-echo [3/3] 正在推送到云端（Cloudflare 将自动部署）...
+echo [Files to commit (branch: !CUR_BRANCH!)]
+git diff --cached --stat
+echo.
+set /p confirm_pub=Commit all changes above and push? (Y to confirm, any other key cancels):
+if /i not "!confirm_pub!"=="Y" (
+  git reset HEAD >nul 2>&1
+  if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
+  echo Publish cancelled (unstaged, local files kept).
+  pause
+  exit /b 0
+)
+
+echo.
+echo [6/6] Committing and pushing...
+git commit -F "!COMMIT_MSG_FILE!"
+set "COMMIT_ERR=%ERRORLEVEL%"
+if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
+if not "!COMMIT_ERR!"=="0" (
+  echo [Error] git commit failed. See messages above.
+  pause
+  exit /b 1
+)
+
 git push
 if errorlevel 1 (
-  echo [错误] git push 失败，请检查网络连接或仓库权限。
+  echo [Error] git push failed. Check network or repo permissions.
   pause
   exit /b 1
+)
+
+echo.
+echo [Optional] Shell release tag: entering a tag (e.g. v1.1.0) triggers CI to build EXE and publish
+echo        a GitHub Release with SHA256. Press Enter to skip for web-only hot update.
+set /p tag_name=Enter tag name (Enter to skip):
+if not "!tag_name!"=="" (
+  git tag "!tag_name!"
+  if errorlevel 1 (
+    echo [Error] git tag failed (tag may already exist).
+    pause
+    exit /b 1
+  )
+  git push origin "!tag_name!"
+  if errorlevel 1 (
+    echo [Error] Tag push failed.
+    pause
+    exit /b 1
+  )
+  echo Tag !tag_name! pushed. CI will build EXE and publish the Release.
 )
 
 echo.
 echo ==================================================
-echo   发布成功！Cloudflare 将在 20~30 秒内完成上线
-echo   已打开的桌宠将在后台自动检测并同步到最新版！
+echo   Pushed to remote branch !CUR_BRANCH! (full commit)
+echo   Hot update: confirm the Workers channel deployed this web/ (see README manual check),
+echo   and check the online version.json is updated.
 echo ==================================================
 pause

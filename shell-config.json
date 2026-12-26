@@ -1,7 +1,10 @@
 {
-  "shellVersion": "1.0.1",
+  "shellVersion": "1.1.0",
   "remoteUrl": "https://dango-pet.hongtaoyu94.workers.dev/",
   "fallbackToLocal": true,
   "remoteTimeoutMs": 6000,
-  "_comment": "部署 web/ 目录到 Cloudflare Pages 或 GitHub Pages 后，把网址填入 remoteUrl（例如 https://your-pet.pages.dev/），再重新打包一次 v1.0.0 .exe 即可实现免重打安装包热更新。"
+  "integritySha256": "",
+  "updatePublicKeyPem": "",
+  "requireSignedManifest": false,
+  "_comment": "唯一热更新通道 = remoteUrl 指向的 Cloudflare Workers（P0-3）。GitHub Pages workflow 仅为手动备用镜像，壳不会拉它。Workers 部署来源需人工在 Cloudflare 控制台核实（见 README），仓库内无法证实。改 remoteUrl 必须重打包 EXE。updatePublicKeyPem/requireSignedManifest 为 P0-7 签名清单骨架，未配置时不强制验签。"
 }

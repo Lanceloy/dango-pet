@@ -6,6 +6,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-win:
     runs-on: windows-latest
@@ -16,16 +19,67 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+
+      # P1-11: tests + full syntax check are a build gate, not an afterthought.
+      - name: Unit tests
+        run: node --test tests/*.test.js
+        shell: bash
+
+      - name: Syntax check (shell + all web JS)
+        shell: bash
+        run: |
+          node --check main.js
+          node --check preload.js
+          find web scripts \( -name '*.js' -o -name '*.mjs' \) | while read -r f; do
+            node --check "$f" || exit 1
+          done
+
+      # P0-5: release bundle must not contain self-use IP characters.
+      # package.json build.files excludes them; assert the config still does.
+      - name: Assert IP exclusions in build config
+        shell: bash
+        run: |
+          node -e "
+            const files = require('./package.json').build.files;
+            for (const p of ['!web/characters/reborn/**', '!web/characters/lilith/**']) {
+              if (!files.includes(p)) { console.error('missing exclusion', p); process.exit(1); }
+            }
+            console.log('IP exclusions present');
+          "
 
       - name: Build Portable EXE
         run: npm run build
+
+      # P1-9: publish a SHA256 checksum next to the EXE so users can verify
+      # the download. (Code-signing certificate is still pending; see README.)
+      - name: Generate SHA256 checksum
+        shell: bash
+        run: |
+          cd dist
+          for exe in *.exe; do
+            sha256sum "$exe" > "$exe.sha256"
+            cat "$exe.sha256"
+          done
 
       - name: Upload EXE Artifact
         uses: actions/upload-artifact@v4
         with:
           name: DangoPet-Windows-EXE
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256
+
+      - name: Publish GitHub Release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.exe dist/*.exe.sha256 \
+            --title "DangoPet ${GITHUB_REF_NAME}" \
+            --notes "Windows portable EXE + SHA256 checksum. Verify the checksum (sha256sum -c / Get-FileHash) and source before running; unsigned builds may trigger SmartScreen." \
+          || gh release upload "${GITHUB_REF_NAME}" dist/*.exe dist/*.exe.sha256 --clobber

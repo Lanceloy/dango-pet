@@ -1,11 +1,11 @@
-name: Deploy Web Hot-Update to GitHub Pages
+name: Deploy Web Backup Mirror to GitHub Pages (manual only)
 
+# P0-3: the ONE hot-update channel the desktop shell pulls is the Cloudflare
+# Workers URL in shell-config.json. This Pages deployment is only a manual
+# backup mirror — it no longer auto-deploys on push, so the two channels
+# cannot silently drift apart. Run it by hand if the mirror is ever needed.
 on:
   workflow_dispatch:
-  push:
-    branches: [ main, master ]
-    paths:
-      - 'web/**'
 
 permissions:
   contents: read
@@ -25,12 +25,36 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unit tests
+        run: node --test tests/*.test.js
+
+      # P0-5: stage the bundle without self-use IP characters, then stamp
+      # the release manifest (per-file SHA-256) into the staged copy.
+      - name: Stage web bundle (IP-excluded) + manifest
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp -r web/. _site/
+          rm -rf _site/characters/reborn _site/characters/lilith
+          node scripts/release-manifest.mjs --root _site
+          node scripts/release-manifest.mjs --root _site --check
+          test ! -e _site/characters/reborn
+          test ! -e _site/characters/lilith
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
-      - name: Upload web/ directory
+
+      - name: Upload staged bundle
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './web'
+          path: './_site'
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

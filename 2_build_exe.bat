@@ -1,36 +1,46 @@
 @echo off
-chcp 65001 >nul
 title Dango Pet - Build Portable EXE
 cd /d "%~dp0"
 
 where node >nul 2>nul
 if errorlevel 1 (
-  echo [Error] 未检测到 Node.js，请先前往 https://nodejs.org/ 安装 LTS 版本。
+  echo [Error] Node.js not found. Install the LTS version from https://nodejs.org/ first.
   pause
   exit /b 1
 )
 
-if not exist "node_modules" (
-  echo [1/2] 正在安装依赖...
-  call npm install
+where npm >nul 2>nul
+if errorlevel 1 (
+  echo [Error] npm not found. Reinstall Node.js LTS.
+  pause
+  exit /b 1
+)
+
+if not exist "node_modules\electron-builder" (
+  echo [1/2] Installing or repairing build dependencies...
+  if exist "package-lock.json" (
+    call npm ci
+  ) else (
+    call npm install
+  )
   if errorlevel 1 (
-    echo [Error] 依赖安装失败，请检查网络。
+    echo [Error] Dependency install failed. Check network or delete node_modules and retry.
     pause
     exit /b 1
   )
 )
 
-echo [2/2] 正在打包免安装绿色版 .exe（已跳过 winCodeSign，无需管理员权限）...
+echo [2/2] Building portable .exe (winCodeSign skipped, no admin needed)...
 call npm run build
 if errorlevel 1 (
-  echo [Error] 打包失败，请查看上方报错信息。
+  echo [Error] Build failed. See errors above.
   pause
   exit /b 1
 )
 
 echo.
 echo ==========================================
-echo  打包成功！EXE 位于 dist 文件夹内
+echo  Build succeeded. EXE is in the dist folder.
 echo ==========================================
 if exist "dist" explorer "dist"
 pause
