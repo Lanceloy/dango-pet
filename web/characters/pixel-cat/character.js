@@ -15,8 +15,8 @@ window.PetApp.characters.register({
   groundOffset: 4,
 
   animations: {
-    idle:   { row: 0, frames: 2, fps: 2.2 },
-    walk:   { row: 1, frames: 4, fps: 7.5 },
+    idle:   { row: 0, frames: 2, fps: 1.8 },
+    walk:   { row: 1, frames: 4, fps: 9 },
     petted: { row: 2, frames: 2, fps: 5 },
     salute: { row: 2, frames: 2, fps: 5 },
     meow:   { row: 2, frames: 2, fps: 6 },

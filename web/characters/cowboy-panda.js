@@ -145,9 +145,15 @@ window.PetApp = window.PetApp || {};
       const dodgeArc = (!isLifted && !isDrag && pose) ? Math.max(0, Math.min(1, Number(pose.dodgeArc) || 0)) : 0;
       const starePhase = (!isLifted && !isNap && !isDrag && pose && typeof pose.starePhase === 'string') ? pose.starePhase : 'none';
 
-      const walkFrame = isWalk ? Math.floor(t * 8) % 4 : 0;
+      // ANIM TUNING 2026-12-26 (motion-design: continuous phase, no binary frame jumps)
+      const ANIM = { walkHz: 9.5, walkBobPx: 2, breathHz: 2.4, breathPx: 1, tailAmp: 2.0, headLagSec: 0.09 };
+      const walkPhase = t * ANIM.walkHz;
+      const walkFrame = isWalk ? Math.floor(walkPhase) % 4 : 0;
       const danceBeat = isDance ? Math.floor(t * 7) % 2 : 0;
-      const breathY = (!isWalk && !isDrag && !isDance && !isLifted && !reaction) ? (Math.sin(t * (isNap ? 2.2 : 3.6)) > 0.35 ? 1 : 0) : 0;
+      const breathWave = Math.sin(t * (isNap ? 1.6 : ANIM.breathHz));
+      const breathY = (!isWalk && !isDrag && !isDance && !isLifted && !reaction) ? Math.round((breathWave + 1) * 0.5 * ANIM.breathPx) : 0;
+      const walkBobY = isWalk ? -Math.round(Math.abs(Math.sin(walkPhase * Math.PI * 0.5)) * ANIM.walkBobPx) : 0;
+      const legSwing = isWalk ? Math.round(Math.sin(walkPhase * Math.PI * 0.5) * 2) : 0;
 
       // Reaction vertical hop / nod offsets (quantized integer pixels, reduced under reducedMotion)
       let reactionHopY = 0;
@@ -168,9 +174,10 @@ window.PetApp = window.PetApp || {};
       }
 
       const napSink = isNapSleeping ? 2 : (isNapEntering ? Math.round(napProgress * 2) : 0);
-      const bodyBob = (isWalk ? (walkFrame % 2 === 1 ? -1 : 0) : (isDance ? (danceBeat ? -2 : 0) : breathY)) + reactionHopY;
-      const tailWag = Math.round(Math.sin(t * (isPetted || isDance ? 14 : 4.2)) * (isNap ? 0.4 : 1.4));
-      const headBob = bodyBob + (isMunch ? (Math.floor(t * 10) % 2) : 0) + nodY;
+      const bodyBob = (isWalk ? walkBobY : (isDance ? (danceBeat ? -2 : 0) : breathY)) + reactionHopY;
+      const tailWag = Math.round(Math.sin(t * (isPetted || isDance ? 14 : 5.0) - 0.6) * (isNap ? 0.4 : ANIM.tailAmp)); // follow-through lag
+      const headLagBob = isWalk ? -Math.round(Math.abs(Math.sin((t - ANIM.headLagSec) * ANIM.walkHz * Math.PI * 0.5)) * ANIM.walkBobPx) : breathY;
+      const headBob = (isWalk ? headLagBob : bodyBob) + reactionHopY + (isMunch ? (Math.floor(t * 10) % 2) : 0) + nodY;
 
       function drawHat(hatX, hatY) {
         if (acc.santaHat) {
@@ -266,8 +273,8 @@ window.PetApp = window.PetApp || {};
         legL = 1 + (dangle ? 0 : 1);
         legR = 1 + (dangle ? 1 : 0);
       } else if (isWalk) {
-        legL = walkFrame === 1 ? -2 : walkFrame === 3 ? 1 : 0;
-        legR = walkFrame === 3 ? -2 : walkFrame === 1 ? 1 : 0;
+        legL = -legSwing;
+        legR = legSwing;
       } else if (isDrag || isDance) {
         const flail = Math.floor(t * (isDrag ? 14 : 7)) % 2;
         legL = flail ? -2 : 1;
@@ -356,8 +363,8 @@ window.PetApp = window.PetApp || {};
         px(27, armY + cupLift, C.out, 4, 5);
         px(28, armY + cupLift + 1, C.dark, 2, 3);
       } else if (isSalute) {
-        px(27, armY - 6, C.out, 4, 7);
-        px(28, armY - 5, C.dark, 2, 5);
+        px(27, armY - 5, C.out, 3, 6);
+        px(28, armY - 4, C.dark, 1, 4);
         px(13, armY + 1, C.out, 4, 5);
         px(14, armY + 2, C.dark, 2, 3);
       } else if (isDrag || isDance) {
@@ -398,10 +405,11 @@ window.PetApp = window.PetApp || {};
         px(27, armY + ptY, C.out, 4, 6);
         px(28, armY + ptY + 1, C.dark, 2, 4);
       } else {
-        px(13, armY + 1 + (walkFrame === 1 ? -1 : 0), C.out, 4, 5);
-        px(14, armY + 2 + (walkFrame === 1 ? -1 : 0), C.dark, 2, 3);
-        px(26, armY + 1 + (walkFrame === 3 ? -1 : 0), C.out, 4, 5);
-        px(27, armY + 2 + (walkFrame === 3 ? -1 : 0), C.dark, 2, 3);
+        const armSwing = isWalk ? Math.round(Math.sin(walkPhase * Math.PI * 0.5) * 1.5) : 0;
+        px(13, armY + 1 + armSwing, C.out, 4, 5);
+        px(14, armY + 2 + armSwing, C.dark, 2, 3);
+        px(26, armY + 1 - armSwing, C.out, 4, 5);
+        px(27, armY + 2 - armSwing, C.dark, 2, 3);
       }
 
       // 3. Bandana / Scarf

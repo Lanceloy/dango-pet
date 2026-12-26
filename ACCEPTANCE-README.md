@@ -32,3 +32,8 @@ Build EXE yourself with `2_build_exe.bat` or `npm run build` (output in dist/).
 6. Task Manager: idle CPU near 0; nap CPU near 0; follow mode still low.
 7. Regression: poke combo, long-press lift, drag-throw, quiet mode,
    volume-key switch default off, import a pet photo.
+
+## d 版更新（2026-12-26 晚）
+- 工具箱「检查更新」与托盘「检查热更新/重载」统一走主进程同一路径；模式标签以实际加载来源为准并实时刷新，不再卡在「本地离线」。
+- 启动时核心脚本缺失会自动 cache-bust 重试一次，仍缺失才报错。
+- 验收：本地测先把 shell-config.json 的 remoteUrl 改为空字符串，重启后点工具箱检查更新看标签；云端用户需同步发布 web/ 后热更新才拿到修复（main.js/preload.js 壳层改动需重新打包 EXE 才对已安装用户生效）。

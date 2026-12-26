@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('desktopPet', {
   saveStorage: (data) => ipcRenderer.invoke('storage-save', data),
   saveStorageSync: (data) => ipcRenderer.sendSync('storage-save-sync', data),
   getShellInfo: () => ipcRenderer.invoke('get-shell-info'),
+  checkHotUpdate: () => ipcRenderer.invoke('check-hot-update'),
   notify: (title, body) => ipcRenderer.send('notify', { title, body }),
   reloadApp: () => ipcRenderer.send('reload-app'),
   quitApp: () => ipcRenderer.send('quit-app'),

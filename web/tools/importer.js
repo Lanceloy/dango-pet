@@ -24,15 +24,6 @@ window.PetApp.tools.register({
           </div>
         </div>
 
-        <div class="imp-field" id="imp-preset-section">
-          <label class="imp-lbl">单图动效性格预设（左侧实时预览效果）</label>
-          <select id="imp-motion-preset" class="px-select" style="width:100%;">
-            <option value="jelly">🍮 Q弹果冻（软体摇摆 + 弹跳）</option>
-            <option value="float">👻 幽灵悬浮（离地漂浮 + 滑行残影）</option>
-            <option value="trot">🐾 元气小跑（高频小碎步 + 刹车惯性）</option>
-            <option value="chill">🌿 佛系摇摆（不倒翁慢晃，不跳跃）</option>
-          </select>
-        </div>
 
         <div class="imp-field">
           <label class="imp-lbl">角色名字</label>
@@ -121,8 +112,6 @@ window.PetApp.tools.register({
     const rowsEl = container.querySelector('#imp-rows');
     const fpsEl = container.querySelector('#imp-fps');
     const sizeEl = container.querySelector('#imp-size');
-    const presetSectionEl = container.querySelector('#imp-preset-section');
-    const motionPresetEl = container.querySelector('#imp-motion-preset');
     const facingEl = container.querySelector('#imp-facing');
     const mapSectionEl = container.querySelector('#imp-map-section');
     const mapSelects = {
@@ -454,7 +443,6 @@ window.PetApp.tools.register({
     function syncSingleVsSheetUI() {
       const { cols, rows } = getClampedParams(false);
       const isSingle = (cols === 1 && rows === 1);
-      presetSectionEl.style.display = isSingle ? 'block' : 'none';
       mapSectionEl.style.display = rows > 1 ? 'block' : 'none';
     }
 
@@ -562,7 +550,7 @@ window.PetApp.tools.register({
         const dh = Math.max(1, Math.round(fh * scale));
 
         if (cols === 1 && rows === 1) {
-          const preset = motionPresetEl.value || 'jelly';
+          const preset = 'jelly';
           let hopY = 0, rot = 0, sx = 1, sy = 1, lean = 0;
           if (preset === 'float') {
             hopY = -9 + Math.sin(t * 3.4) * 4.5;
@@ -782,7 +770,7 @@ window.PetApp.tools.register({
         cols,
         fps,
         facing: facingEl.value === 'left' ? 'left' : 'right',
-        motionPreset: motionPresetEl.value || 'jelly',
+        motionPreset: 'jelly',
         rowMap,
         frameWidth: fw,
         frameHeight: fh,
@@ -879,7 +867,7 @@ window.PetApp.tools.register({
         markDirty();
       });
     });
-    [motionPresetEl, facingEl, nameEl, linesEl].forEach((el) => {
+    [facingEl, nameEl, linesEl].forEach((el) => {
       el.addEventListener('input', markDirty);
       el.addEventListener('change', markDirty);
     });

@@ -752,6 +752,10 @@ async function loadPetUI() {
           throw new Error('Signed manifest required but version.json unavailable');
         }
 
+        // Set mode BEFORE loadURL: renderer mounts during load and queries
+        // get-shell-info immediately; assigning after loadURL resolves made
+        // the toolbox label race and stick on the previous mode (local).
+        currentMode = 'remote';
         let loadTimer = null;
         try {
           await Promise.race([
@@ -769,7 +773,6 @@ async function loadPetUI() {
           if (loadTimer) clearTimeout(loadTimer);
         }
 
-        currentMode = 'remote';
         return;
       } catch (err) {
         console.warn('[HotUpdate] Remote load failed:', err.message);
@@ -1087,8 +1090,34 @@ ipcMain.on('storage-save-sync', (event, data) => {
   event.returnValue = writePetData(data);
 });
 
+function shellInfoFor(event) {
+  // Actual load source is authoritative: derive from the sender frame URL
+  // so the label can never disagree with where the UI really came from.
+  let mode = currentMode;
+  try {
+    const url = event && event.senderFrame && event.senderFrame.url;
+    if (typeof url === 'string') {
+      if (/^https:/i.test(url)) mode = 'remote';
+      else if (/^file:/i.test(url)) mode = 'local';
+    }
+  } catch (_) {}
+  return {
+    shellVersion: String(SHELL_CONFIG.shellVersion || '1.0.0'),
+    mode,
+    hasRemote: Boolean(ALLOWED_REMOTE_ORIGIN)
+  };
+}
+
 ipcMain.handle('get-shell-info', (event) => {
   if (!isTrustedIpcSender(event)) return null;
+  return shellInfoFor(event);
+});
+
+// Toolbox "检查更新" and tray "检查热更新 / 重载" share this exact path.
+ipcMain.handle('check-hot-update', async (event) => {
+  if (!isTrustedIpcSender(event)) return null;
+  await loadPetUI();
+  // Sender frame may still be the pre-reload page; trust the loader result.
   return {
     shellVersion: String(SHELL_CONFIG.shellVersion || '1.0.0'),
     mode: currentMode,

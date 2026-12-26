@@ -4,19 +4,7 @@ window.PetApp = window.PetApp || {};
   const list = [];
   const byId = new Map();
 
-  const UNIVERSAL_ACCESSORIES = [
-    { id: 'sprout', label: '🌱 小嫩芽', default: false },
-    { id: 'crown',  label: '👑 小皇冠', default: false },
-    { id: 'halo',   label: '😇 天使环', default: false },
-    { id: 'shades', label: '🕶️ 像素墨镜', default: false }
-  ];
 
-  const MOTION_PRESETS = [
-    { id: 'jelly', label: '🍮 果冻', desc: 'Q弹果冻（软体摇摆 + 弹跳）' },
-    { id: 'float', label: '👻 悬浮', desc: '幽灵悬浮（离地漂浮 + 滑行残影）' },
-    { id: 'trot',  label: '🐾 小跑', desc: '元气小跑（高频碎步 + 刹车惯性）' },
-    { id: 'chill', label: '🌿 佛系', desc: '佛系摇摆（不倒翁慢晃，不跳跃）' }
-  ];
 
   function isElectricMouseName(name) {
     return /皮卡丘|pikachu|比卡超|pika|雷丘|raichu/i.test(String(name || ''));
@@ -121,7 +109,6 @@ window.PetApp = window.PetApp || {};
   const ALLOWED_PARTICLES = new Set(['heart', 'star', 'crimsonHeart', 'bat', 'arcane', 'electricSpark', 'dust', 'zzz']);
   const ALLOWED_SFX = new Set(['pop', 'happy', 'eat', 'land']);
   const ALLOWED_ANIM_KEYS = new Set(['idle', 'walk', 'petted', 'salute', 'eat', 'drag', 'nap', 'thunderbolt']);
-  const VALID_PRESETS = new Set(MOTION_PRESETS.map((p) => p.id));
 
   function isPlainObject(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -201,7 +188,7 @@ window.PetApp = window.PetApp || {};
     const name = cleanStr(raw.name, 30, '自定义伙伴');
     const shortTitle = cleanStr(raw.shortTitle, 40, `✨ ${name} 的工具箱`);
     const facing = raw.facing === 'left' ? 'left' : 'right';
-    const motionPreset = VALID_PRESETS.has(raw.motionPreset) ? raw.motionPreset : 'jelly';
+    const motionPreset = 'jelly'; // imported PNG: single fixed motion, preset UI removed; legacy values ignored
 
     const defaultRowMap = getDefaultRowMap(rows);
     const rawRowMap = isPlainObject(raw.rowMap) ? raw.rowMap : {};
@@ -415,7 +402,7 @@ window.PetApp = window.PetApp || {};
       motionPreset: raw.motionPreset,
       anchors: raw.anchors,
       animations: mergedAnims,
-      accessories: UNIVERSAL_ACCESSORIES.slice(),
+      accessories: [], // imported PNG: no accessories (2026-12-26 slimming)
       customActions: baseActions,
       lines: Object.assign(defaultLines, raw.lines || {}),
       _rawCustom: raw
@@ -424,7 +411,6 @@ window.PetApp = window.PetApp || {};
 
   window.PetApp.characters = {
     getDefaultRowMap,
-    getMotionPresets() { return MOTION_PRESETS.slice(); },
     sanitizeCustomChar,
     parseSheetDimensions,
 
@@ -452,22 +438,6 @@ window.PetApp = window.PetApp || {};
       return def;
     },
 
-    updateCustomMotionPreset(charId, presetId, storage) {
-      const def = byId.get(charId);
-      if (!def || !def.isCustom) return false;
-      if (!VALID_PRESETS.has(presetId)) return false;
-      def.motionPreset = presetId;
-      if (def._rawCustom) def._rawCustom.motionPreset = presetId;
-      if (storage) {
-        const saved = storage.get('customCharacters', []);
-        if (Array.isArray(saved)) {
-          const updated = saved.map((c) => (c && c.id === charId ? Object.assign({}, c, { motionPreset: presetId }) : c));
-          storage.set('customCharacters', updated);
-          if (typeof storage.flush === 'function') storage.flush();
-        }
-      }
-      return true;
-    },
 
     unregister(id) {
       const existing = byId.get(id);

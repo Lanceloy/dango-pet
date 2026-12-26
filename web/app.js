@@ -72,22 +72,64 @@
     });
   }
 
+  // Module name -> script path, for one automatic cache-bust retry when a
+  // hot-update deploy is still propagating (new index.html arrived but a
+  // sub-script 404'd / served stale). Classic scripts run in order, so a
+  // missing module here means load failure, not a timing race.
+  const MODULE_SCRIPTS = {
+    storage: 'engine/storage.js',
+    license: 'engine/license.js',
+    audio: 'engine/audio.js',
+    spriteAnchors: 'engine/sprite-anchors.js',
+    spriteRenderer: 'engine/sprite-renderer.js',
+    characters: 'characters/registry.js',
+    tools: 'tools/registry.js',
+    actionDirector: 'engine/action-director.js',
+    createEngine: 'engine/pet-engine.js'
+  };
+  const MODULE_GETTERS = {
+    storage: () => window.PetApp && window.PetApp.storage,
+    license: () => window.PetApp && window.PetApp.license,
+    audio: () => window.PetApp && window.PetApp.audio,
+    spriteAnchors: () => window.PetApp && window.PetApp.spriteAnchors,
+    spriteRenderer: () => window.PetApp && window.PetApp.spriteRenderer,
+    characters: () => window.PetApp && window.PetApp.characters,
+    tools: () => window.PetApp && window.PetApp.tools,
+    actionDirector: () => window.PetApp && window.PetApp.actionDirector,
+    createEngine: () => window.PetApp && window.PetApp.createEngine
+  };
+
+  function loadScriptBust(src) {
+    return new Promise((resolve) => {
+      const script = document.createElement('script');
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      script.src = `${src}?retry=${Date.now()}`;
+      script.onload = done;
+      script.onerror = done;
+      setTimeout(done, 4000);
+      document.body.appendChild(script);
+    });
+  }
+
+  async function ensureModules() {
+    let missing = Object.keys(MODULE_GETTERS).filter((name) => !MODULE_GETTERS[name]());
+    if (missing.length === 0) return missing;
+    // One silent retry after a short propagation delay; only surface the
+    // error banner if modules are still missing afterwards.
+    await new Promise((r) => setTimeout(r, 800));
+    for (const name of missing) {
+      if (MODULE_SCRIPTS[name]) await loadScriptBust(MODULE_SCRIPTS[name]);
+    }
+    missing = Object.keys(MODULE_GETTERS).filter((name) => !MODULE_GETTERS[name]());
+    return missing;
+  }
+
   try {
     // P1-12: verify the FULL module set, not a subset — a partially deployed
     // bundle must fail loudly here (with retry) instead of silently
     // degrading or crashing later inside a tool.
-    const requiredModules = [
-      ['storage', window.PetApp && window.PetApp.storage],
-      ['license', window.PetApp && window.PetApp.license],
-      ['audio', window.PetApp && window.PetApp.audio],
-      ['spriteAnchors', window.PetApp && window.PetApp.spriteAnchors],
-      ['spriteRenderer', window.PetApp && window.PetApp.spriteRenderer],
-      ['characters', window.PetApp && window.PetApp.characters],
-      ['tools', window.PetApp && window.PetApp.tools],
-      ['actionDirector', window.PetApp && window.PetApp.actionDirector],
-      ['createEngine', window.PetApp && window.PetApp.createEngine]
-    ];
-    const missingModules = requiredModules.filter(([, mod]) => !mod).map(([name]) => name);
+    const missingModules = await ensureModules();
     if (missingModules.length > 0) {
       throw new Error(`核心脚本加载不完整（缺失 ${missingModules.join(', ')}），请检查网络或重新加载`);
     }

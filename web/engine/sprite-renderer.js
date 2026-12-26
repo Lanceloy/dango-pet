@@ -11,6 +11,18 @@ window.PetApp = window.PetApp || {};
   const tintCtx = tintCanvas.getContext('2d');
   let lastTintImg = null;
   let lastTintKey = '';
+  // ANIM 2026-12-26: turn anticipation (compress+settle 140ms, easeOutBack)
+  const turnState = { dir: 1, start: -1 };
+  function turnScale(pet, reducedMotion) {
+    if (reducedMotion || !pet) return { x: 1, y: 1 };
+    const dir = pet.dir === -1 ? -1 : 1;
+    const now = pet.animTime || 0;
+    if (dir !== turnState.dir) { turnState.dir = dir; turnState.start = now; }
+    const p = turnState.start < 0 ? 1 : Math.min(1, (now - turnState.start) / 0.14);
+    if (p >= 1) return { x: 1, y: 1 };
+    const e = 1 + 2.2 * Math.pow(p - 1, 3) + 1.2 * Math.pow(p - 1, 2); // easeOutBack-ish
+    return { x: 0.78 + 0.22 * Math.min(1, e), y: 0.94 + 0.06 * Math.min(1, e) }; // y never >1: stretch cap safe
+  }
   const scanCanvas = document.createElement('canvas');
   const scanCtx = scanCanvas.getContext('2d');
 
@@ -1566,7 +1578,8 @@ window.PetApp = window.PetApp || {};
       if (charDef.type !== 'spritesheet') {
         ctx.save();
         ctx.translate(Math.round(pet.x), Math.round(pet.y));
-        ctx.scale(pet.dir * pet.squashX, pet.squashY);
+        const ts = turnScale(pet, options.reducedMotion);
+        ctx.scale(pet.dir * pet.squashX * ts.x, pet.squashY * ts.y);
         ctx.imageSmoothingEnabled = false;
 
         const grid = charDef.gridSize || 40;
@@ -1653,7 +1666,8 @@ window.PetApp = window.PetApp || {};
         const mfScaleY = clampStretchYSafe(pet.squashY, pd.scaleY, reducedMotion);
         const mfDir = pet.dir === -1 ? -1 : 1;
         const mfShiftX = Math.round(jitterX + pd.screenLeanX + pd.topLeanX * mfDir + pd.wobbleX);
-        const mfShiftY = Math.round(jitterY + pd.hopY);
+        const walkBob = (stateKey === 'walk' && !reducedMotion) ? -Math.abs(Math.sin(pet.animTime * 9.5 * Math.PI * 0.5)) * 3 * userScale : 0;
+        const mfShiftY = Math.round(jitterY + pd.hopY + walkBob);
 
         const contentW = drawW * (bounds.maxX - bounds.minX);
         const contentH = drawH * (bounds.maxY - bounds.minY);
@@ -1669,7 +1683,8 @@ window.PetApp = window.PetApp || {};
         ctx.save();
         ctx.translate(Math.round(pet.x + mfShiftX), Math.round(pet.y + mfShiftY));
         ctx.save();
-        ctx.scale(mfFlipX * mfScaleX, mfScaleY);
+        const ts2 = turnScale(pet, reducedMotion);
+        ctx.scale(mfFlipX * mfScaleX * ts2.x, mfScaleY * ts2.y);
         if (Math.abs(pd.rot) > 0.002) {
           ctx.translate(comX, feetY);
           ctx.rotate(pd.rot * mfFlipX);

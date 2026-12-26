@@ -470,8 +470,8 @@ window.PetApp = window.PetApp || {};
     // Procedural squash-and-stretch spring & landing physics constants
     const SQUASH_MIN = 0.68;
     const SQUASH_MAX = 1.38;
-    const SPRING_K = 260;
-    const SPRING_C = 10.5;
+    const SPRING_K = 340; // ANIM 2026-12-26 livelier squash
+    const SPRING_C = 11;
     const REDUCED_SPRING_K = 180;
     const REDUCED_SPRING_C = 28;
     const MAX_SPRING_SUBSTEP = 1 / 120;
@@ -4062,6 +4062,7 @@ window.PetApp = window.PetApp || {};
       },
       getAccessories() { return Object.assign({}, getCharAccessories()); },
       toggleAccessory(accId) {
+        if (!(activeChar.accessories || []).some((a) => a.id === accId)) return; // imported PNG: no accessories
         const cur = Object.assign({}, getCharAccessories());
         cur[accId] = !cur[accId];
         accessoriesMap[activeChar.id] = cur;

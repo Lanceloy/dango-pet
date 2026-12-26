@@ -73,15 +73,6 @@ window.PetApp.tools.register({
         </div>
       </div>
 
-      <div id="motion-section" style="display:none;">
-        <div class="section-label"><span>单图动效性格</span><span id="motion-label">🍮 果冻</span></div>
-        <div class="preset-row" id="motion-row">
-          <button class="preset-btn" data-preset="jelly" title="Q弹果冻（软体摇摆 + 弹跳）">🍮 果冻</button>
-          <button class="preset-btn" data-preset="float" title="幽灵悬浮（离地漂浮 + 滑行残影）">👻 悬浮</button>
-          <button class="preset-btn" data-preset="trot" title="元气小跑（高频小碎步 + 刹车惯性）">🐾 小跑</button>
-          <button class="preset-btn" data-preset="chill" title="佛系摇摆（不倒翁慢晃，不跳跃）">🌿 佛系</button>
-        </div>
-      </div>
 
       <div class="section-label"><span>宠物缩放大小</span><span id="scale-label">100%</span></div>
       <div class="preset-row" id="scale-row">
@@ -151,9 +142,6 @@ window.PetApp.tools.register({
     const tuneDyValEl = container.querySelector('#tune-dy-val');
     const tuneScaleValEl = container.querySelector('#tune-scale-val');
     let activeTuneGroup = 'shades';
-    const motionSectionEl = container.querySelector('#motion-section');
-    const motionLabelEl = container.querySelector('#motion-label');
-    const motionBtns = container.querySelectorAll('#motion-row .preset-btn');
     const scaleLabelEl = container.querySelector('#scale-label');
     const scaleBtns = container.querySelectorAll('#scale-row .preset-btn');
     const btnPrefShadow = container.querySelector('#btn-pref-shadow');
@@ -173,12 +161,6 @@ window.PetApp.tools.register({
     const btnLicActivate = container.querySelector('#btn-lic-activate');
     const licMsg = container.querySelector('#lic-msg');
 
-    const PRESET_NAMES = {
-      jelly: '🍮 Q弹果冻',
-      float: '👻 幽灵悬浮',
-      trot:  '🐾 元气小跑',
-      chill: '🌿 佛系摇摆'
-    };
 
     // Bounded LRU thumbnail cache (34x34 offscreen canvases) + incremental card map
     const MAX_THUMB_CACHE = 64;
@@ -414,19 +396,6 @@ window.PetApp.tools.register({
       }
     };
 
-    const renderMotionSection = () => {
-      const activeChar = api.getCharacter();
-      if (activeChar && activeChar.isCustom && activeChar.isStaticSingle) {
-        motionSectionEl.style.display = 'block';
-        const curPreset = activeChar.motionPreset || 'jelly';
-        motionLabelEl.textContent = PRESET_NAMES[curPreset] || curPreset;
-        motionBtns.forEach((b) => {
-          b.classList.toggle('selected', b.dataset.preset === curPreset);
-        });
-      } else {
-        motionSectionEl.style.display = 'none';
-      }
-    };
 
     const renderAccessories = () => {
       const activeChar = api.getCharacter();
@@ -598,7 +567,6 @@ window.PetApp.tools.register({
       renderBond();
       renderThunderbolt();
       renderAccessories();
-      renderMotionSection();
       renderScale();
       renderPrefs();
       renderLicense();
@@ -770,18 +738,6 @@ window.PetApp.tools.register({
       refreshActiveAvatarThumb();
     });
 
-    motionBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const activeChar = api.getCharacter();
-        const presetId = btn.dataset.preset;
-        if (!activeChar || !activeChar.isCustom) return;
-        window.PetApp.characters.updateCustomMotionPreset(activeChar.id, presetId, api.storage);
-        api.audio.pop();
-        api.spawnParticles('star', 3);
-        api.say(`✨ 动效性格已切换为：${PRESET_NAMES[presetId] || presetId}`, 2200, true);
-        renderMotionSection();
-      });
-    });
 
     btnPrefShadow.addEventListener('click', () => {
       api.setShadowEnabled(!api.getShadowEnabled());
@@ -934,10 +890,32 @@ window.PetApp.tools.register({
       }
     };
 
+    const refreshShellStatus = () => {
+      if (!(window.desktopPet && window.desktopPet.isElectron)) return;
+      window.desktopPet.getShellInfo().then((info) => {
+        if (!info) return;
+        const modeText = info.mode === 'remote' ? '☁️ 云端热更' : '💾 本地离线';
+        shellStatusEl.textContent = `外壳 v${info.shellVersion} · ${modeText}`;
+      }).catch(() => {});
+    };
+
     hotReloadBtn.addEventListener('click', async () => {
       const info = typeof api.getUpdateInfo === 'function' ? api.getUpdateInfo() : null;
       if (info && info.available && typeof api.applyUpdate === 'function') {
         api.applyUpdate(false);
+        return;
+      }
+      // Electron: same hot-update path as the tray menu (main-process
+      // loadPetUI), so toolbox and tray can never disagree on mode.
+      if (window.desktopPet && window.desktopPet.isElectron &&
+          typeof window.desktopPet.checkHotUpdate === 'function') {
+        hotReloadBtn.disabled = true;
+        hotReloadBtn.textContent = '↻ 检测中...';
+        try {
+          await window.desktopPet.checkHotUpdate();
+        } catch (_) {}
+        refreshShellStatus();
+        renderUpdateBtn();
         return;
       }
       if (typeof api.checkForUpdate === 'function' && info && info.supported) {
@@ -957,13 +935,7 @@ window.PetApp.tools.register({
       }
     });
 
-    if (window.desktopPet && window.desktopPet.isElectron) {
-      window.desktopPet.getShellInfo().then((info) => {
-        if (!info) return;
-        const modeText = info.mode === 'remote' ? '☁️ 云端热更' : '💾 本地离线';
-        shellStatusEl.textContent = `外壳 v${info.shellVersion} · ${modeText}`;
-      }).catch(() => {});
-    }
+    refreshShellStatus();
 
     const unsubs = [];
     const collect = (fn) => { if (typeof fn === 'function') unsubs.push(fn); };
@@ -979,7 +951,7 @@ window.PetApp.tools.register({
       }));
     }
 
-    this.onShow = () => { renderWardrobe(); renderUpdateBtn(); };
+    this.onShow = () => { renderWardrobe(); renderUpdateBtn(); refreshShellStatus(); };
     renderWardrobe();
     renderUpdateBtn();
 
