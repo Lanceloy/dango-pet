@@ -436,6 +436,8 @@ test('batch4 quiet suppression: director pose stays neutral across Batch 1-3 eve
 
 test('batch4 synthetic import pipeline + single-image & pixel-cat sprite-renderer defensive draw', () => {
   const env = loadBrowserModules([
+    'web/engine/perf-budget.js',
+    'web/engine/sprite-maps.js',
     'web/engine/sprite-renderer.js',
     'web/characters/registry.js',
     'web/characters/pixel-cat/character.js'
@@ -573,6 +575,8 @@ test('batch4 audit regressions: zero-alloc reuse, nap:entering no double-squish,
 
   // 3. Thumbnail & tuner preview render cleanly for custom single-image with anchors & without anchors
   const env = loadBrowserModules([
+    'web/engine/perf-budget.js',
+    'web/engine/sprite-maps.js',
     'web/engine/sprite-renderer.js',
     'web/characters/registry.js'
   ]);

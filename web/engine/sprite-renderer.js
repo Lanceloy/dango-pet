@@ -1,8 +1,9 @@
 window.PetApp = window.PetApp || {};
 
 (function () {
-  const MAX_IMAGE_CACHE = 32;
-  const MAX_BOUNDS_CACHE = 256;
+  // R10: cache caps come from perf-budget.js (loaded before this script).
+  const MAX_IMAGE_CACHE = window.PetApp.perfBudget.CACHE_CAPS.image;
+  const MAX_BOUNDS_CACHE = window.PetApp.perfBudget.CACHE_CAPS.bounds;
   const imageCache = new Map();
   const boundsCache = new Map();
   const offCanvas = document.createElement('canvas');
@@ -24,65 +25,24 @@ window.PetApp = window.PetApp || {};
     return { x: 0.78 + 0.22 * Math.min(1, e), y: 0.94 + 0.06 * Math.min(1, e) }; // y never >1: stretch cap safe
   }
   const scanCanvas = document.createElement('canvas');
-  const scanCtx = scanCanvas.getContext('2d');
+  const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true }); // R25 getImageData readback canvas
 
   // Hoisted pixel art maps & palettes (avoids per-frame allocation)
-  const ACC_SHADES_MAP = [
-    'oooooooooooooo',
-    'owwkko..owwkko',
-    'okwkko..okwkko',
-    'okkkoo..okkkoo',
-    '.oooo....oooo.'
-  ];
-  const ACC_SHADES_PAL = { o: '#141118', k: '#282436', w: '#e8f6ff' };
-  const ACC_SPROUT_MAP = [
-    '.gg..gg.',
-    'glggglgg',
-    '.gg..gg.',
-    '...dd...',
-    '...dd...',
-    '...dd...'
-  ];
-  const ACC_SPROUT_PAL = { g: '#4ea843', l: '#8ce35d', d: '#2f6e2a' };
-  const ACC_CROWN_MAP = [
-    'o...ooo...o',
-    'oy..oyo..yo',
-    'oyyooyyooyo',
-    'oyryoybyryo',
-    'oyyyyyyyyyo',
-    '.ooooooooo.'
-  ];
-  const ACC_CROWN_PAL = { o: '#3a2318', y: '#ffd447', r: '#e84359', b: '#4fa3f7' };
-  const ACC_HALO_MAP = [
-    '..gggggggg..',
-    '.gllggggllg.',
-    'gg........gg',
-    '.gllggggllg.',
-    '..gggggggg..'
-  ];
-  const ACC_HALO_PAL = { g: '#ffcf40', l: '#fff4a3' };
-  const OVERLAY_SWEAT_MAP = [
-    '..b..',
-    '.bwb.',
-    'bwwbb',
-    'bbbbb',
-    '.bbb.'
-  ];
-  const OVERLAY_QMARK_MAP = [
-    '.ooo.',
-    'o...o',
-    '...o.',
-    '..o..',
-    '.....',
-    '..o..'
-  ];
-  const OVERLAY_PAW_MAP = [
-    '.o.o.',
-    'o.o.o',
-    '.ooo.',
-    '.ooo.'
-  ];
-  const UNIVERSAL_ACC_IDS = ['halo', 'sprout', 'crown', 'shades'];
+  // R10: pixel maps/palettes live in sprite-maps.js (loaded before this
+  // script in index.html; app.js ensureModules retries a missing module).
+  const spriteMaps = window.PetApp.spriteMaps;
+  const ACC_SHADES_MAP = spriteMaps.ACC_SHADES_MAP;
+  const ACC_SHADES_PAL = spriteMaps.ACC_SHADES_PAL;
+  const ACC_SPROUT_MAP = spriteMaps.ACC_SPROUT_MAP;
+  const ACC_SPROUT_PAL = spriteMaps.ACC_SPROUT_PAL;
+  const ACC_CROWN_MAP = spriteMaps.ACC_CROWN_MAP;
+  const ACC_CROWN_PAL = spriteMaps.ACC_CROWN_PAL;
+  const ACC_HALO_MAP = spriteMaps.ACC_HALO_MAP;
+  const ACC_HALO_PAL = spriteMaps.ACC_HALO_PAL;
+  const OVERLAY_SWEAT_MAP = spriteMaps.OVERLAY_SWEAT_MAP;
+  const OVERLAY_QMARK_MAP = spriteMaps.OVERLAY_QMARK_MAP;
+  const OVERLAY_PAW_MAP = spriteMaps.OVERLAY_PAW_MAP;
+  const UNIVERSAL_ACC_IDS = spriteMaps.UNIVERSAL_ACC_IDS;
 
   // Pre-allocated hot-path scratch objects (zero per-frame allocation)
   const scratchAnchors = {
@@ -143,7 +103,7 @@ window.PetApp = window.PetApp || {};
     microProgress: 0,
     napEntering: false
   };
-  const scratchStepOut = { dt: 0, estVx: 0 };
+  const scratchStepOut = { dt: 0, estVx: 0 }; const scratchRigOut = { headLeanPx: 0, eyeLeanPx: 0 }; const scratchGaitCycle = {}; // R14
 
   function resolveAnchorsSafe(charDef, bounds, out) {
     const sa = window.PetApp.spriteAnchors;
@@ -660,7 +620,7 @@ window.PetApp = window.PetApp || {};
     ctx.imageSmoothingEnabled = false;
 
     if (isShades) {
-      // 🕶️ Crisp pixel sunglasses centered precisely on (eyeCenterX, eyeCenterY) with smooth continuous scaling
+      //  Crisp pixel sunglasses centered precisely on (eyeCenterX, eyeCenterY) with smooth continuous scaling
       const map = ACC_SHADES_MAP;
       const pal = ACC_SHADES_PAL;
       const cols = 14;
@@ -883,7 +843,7 @@ window.PetApp = window.PetApp || {};
         ctx.fillRect(nx, ny + p * 3, p * 2, p * 2);
       }
     } else if (stateKey === 'drag') {
-      // Panicked pixel sweat drop 💧 + exclamation mark !
+      // Panicked pixel sweat drop  + exclamation mark !
       const jitterY = Math.sin(t * 22) * 2.2 * userScale;
       const dx = Math.round(cx - contentW * 0.44);
       const dy = Math.round(headTopY + contentH * 0.14 + jitterY);
@@ -981,7 +941,7 @@ window.PetApp = window.PetApp || {};
       !pd.reactionOverlay &&
       !pd.idleOverlay &&
       !pd.napOverlay &&
-      pd.showSweat < 0.5 &&
+      pd.showSweat < 0.3 && !(pd.exprCheek > 0.25) &&
       pd.pawTap <= 0 &&
       pd.starePerk <= 0
     ) {
@@ -1001,12 +961,12 @@ window.PetApp = window.PetApp || {};
     ctx.save();
     ctx.imageSmoothingEnabled = false;
 
-    // 1. Annoyed sweat drop near headTop side
-    if (pd.showSweat >= 0.5) {
+    if (pd.exprCheek > 0.25) { ctx.globalAlpha = Math.min(0.8, pd.exprCheek); ctx.fillStyle = '#ff9fb2'; ctx.fillRect(Math.round(eyeX - cw * 0.30), Math.round(eyeY + ch * 0.07), p * 2, p); ctx.fillRect(Math.round(eyeX + cw * 0.30 - p * 2), Math.round(eyeY + ch * 0.07), p * 2, p); ctx.globalAlpha = 1; } // R20 cheek blush
+    if (pd.showSweat >= 0.3) { ctx.globalAlpha = Math.min(1, (pd.showSweat - 0.3) / 0.7 + 0.25); // sweat fades in
       const jitterY = (pd.showSweat >= 1 && !reducedMotion) ? Math.round(Math.sin(t * 20) * p * 0.8) : 0;
       const sx = Math.round(headX + dir * cw * 0.36);
       const sy = Math.round(headY + ch * 0.06 + jitterY);
-      drawSweatDrop(ctx, sx, sy, p);
+      drawSweatDrop(ctx, sx, sy, p); ctx.globalAlpha = 1;
     }
 
     // 2. Poke/tap rhythmic pixel paw & impact ticks at feet/side
@@ -1023,14 +983,14 @@ window.PetApp = window.PetApp || {};
     }
 
     // 3. Stare curious perk glint above headTop
-    if (pd.starePerk > 0) {
+    if (pd.starePerk > 0) { ctx.globalAlpha = Math.max(0.25, Math.min(1, pd.starePerk));
       const kx = Math.round(headX + dir * cw * 0.24);
       const ky = Math.round(headY - p * 4);
       ctx.fillStyle = '#3a2318';
       ctx.fillRect(kx - 1, ky - 1, p + 2, p * 2 + 2);
       ctx.fillStyle = '#ffd447';
       ctx.fillRect(kx, ky, p, p * 2);
-      ctx.fillRect(kx + dir * p, ky + p, p, p);
+      ctx.fillRect(kx + dir * p, ky + p, p, p); ctx.globalAlpha = 1;
     }
 
     // 4. Reaction FX overlays
@@ -1063,7 +1023,7 @@ window.PetApp = window.PetApp || {};
         ctx.fillRect(lx, ly + p, p, p * 2);
       }
     } else if (rId === 'water-remind') {
-      const bob = pd.beat >= 0.5 ? -p : 0;
+      const bob = -pd.beat * p;
       const cxCup = Math.round(eyeX + dir * cw * 0.44 - p * 3);
       const cyCup = Math.round(eyeY - p + bob);
       ctx.fillStyle = '#3a2318';
@@ -1084,7 +1044,7 @@ window.PetApp = window.PetApp || {};
       ctx.fillStyle = '#e8f8ff';
       ctx.fillRect(dx, dy, p, p);
     } else if (rId === 'hourly-chime') {
-      const swing = (pd.beat >= 0.5 && !reducedMotion) ? p : 0;
+      const swing = reducedMotion ? 0 : (pd.beat - 0.5) * 2 * p;
       const bx = Math.round(headX + dir * cw * 0.28 + swing - p * 3);
       const by = Math.round(headY - p * 7);
       ctx.fillStyle = '#3a2318';
@@ -1095,7 +1055,7 @@ window.PetApp = window.PetApp || {};
       ctx.fillRect(bx + p, by + p, p * 4, p * 3);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(bx + p, by + p, p, p);
-      if (pd.beat >= 0.5 && !reducedMotion) {
+      if (pd.beat > 0.35 && !reducedMotion) {
         ctx.fillStyle = '#ffd447';
         ctx.fillRect(bx + p * 7, by + p, p, p * 2);
         ctx.fillRect(bx - p * 2, by + p, p, p * 2);
@@ -1117,11 +1077,11 @@ window.PetApp = window.PetApp || {};
     } else if (rId === 'paw-pat') {
       const patDir = pd.patDir !== 0 ? pd.patDir : dir;
       const px = Math.round(feetX + patDir * cw * 0.46 - p * 2.5);
-      const py = Math.round(eyeY + ch * 0.14 + (pd.beat >= 0.5 ? p : 0));
+      const py = eyeY + ch * 0.14 + pd.beat * p;
       drawPixelPawStamp(ctx, px, py, p, '#ffbe76');
     } else if (rId === 'todo-done') {
       const tx = Math.round(headX + dir * cw * 0.24);
-      const ty = Math.round(headY - p * 6 - (pd.beat >= 0.5 ? p : 0));
+      const ty = headY - p * 6 - pd.beat * p;
       ctx.fillStyle = '#3a2318';
       ctx.fillRect(tx - 1, ty + p * 2 - 1, p * 2 + 2, p + 2);
       ctx.fillRect(tx + p - 1, ty + p * 3 - 1, p + 2, p + 2);
@@ -1133,7 +1093,7 @@ window.PetApp = window.PetApp || {};
       ctx.fillRect(tx + p * 2, ty + p, p, p * 2);
       ctx.fillRect(tx + p * 3, ty, p, p);
     } else if (rId === 'pomodoro-done') {
-      const pulse = pd.beat >= 0.5 ? -p : 0;
+      const pulse = -pd.beat * p;
       const s1x = Math.round(headX - cw * 0.36);
       const s1y = Math.round(headY - p * 4 + pulse);
       ctx.fillStyle = '#ffd447';
@@ -1158,14 +1118,14 @@ window.PetApp = window.PetApp || {};
     // 5. Idle variant FX overlays
     const iId = pd.idleOverlay;
     if (iId === 'sky') {
-      const drift = reducedMotion ? 0 : Math.round(Math.sin(t * 2.2) * p);
+      const drift = reducedMotion ? 0 : Math.sin(t * 2.2) * p;
       const cx = Math.round(headX - dir * cw * 0.16 + drift);
       const cy = Math.round(headY - p * 6);
       ctx.fillStyle = 'rgba(232, 246, 255, 0.88)';
       ctx.fillRect(cx + p, cy, p * 3, p);
       ctx.fillRect(cx, cy + p, p * 5, p);
     } else if (iId === 'scratch') {
-      const shift = (pd.beat >= 0.5 && !reducedMotion) ? p : 0;
+      const shift = reducedMotion ? 0 : pd.beat * p;
       const sx = Math.round(headX + dir * cw * 0.38);
       const sy = Math.round(eyeY - p + shift);
       ctx.fillStyle = '#d85a26';
@@ -1188,7 +1148,7 @@ window.PetApp = window.PetApp || {};
       ctx.fillRect(Math.round(yx - r * 0.35), Math.round(yy - r * 0.35), p, p);
     } else if (iId === 'tailPlay') {
       const tx = Math.round(feetX - dir * cw * 0.42);
-      const ty = Math.round(feetY - ch * 0.24 + (pd.beat >= 0.5 ? -p : 0));
+      const ty = feetY - ch * 0.24 - pd.beat * p;
       ctx.fillStyle = '#ffd447';
       ctx.fillRect(tx, ty, p, p);
       ctx.fillRect(tx - dir * p, ty - p, p, p);
@@ -1338,6 +1298,7 @@ window.PetApp = window.PetApp || {};
       for (const k of Array.from(boundsCache.keys())) {
         if (k.startsWith(prefix)) boundsCache.delete(k);
       }
+      if (window.PetApp.pseudoRig) window.PetApp.pseudoRig.evictRig(charDef.id); // R14
     },
 
     getDisplaySize(charDef, userScale) {
@@ -1453,9 +1414,10 @@ window.PetApp = window.PetApp || {};
       } else if (typeof charDef.draw === 'function') {
         const grid = charDef.gridSize || 40;
         const tmp = document.createElement('canvas');
-        tmp.width = grid;
-        tmp.height = grid;
+        tmp.width = grid * 4;
+        tmp.height = grid * 4;
         const tctx = tmp.getContext('2d');
+        tctx.setTransform(4, 0, 0, 4, 0, 0);
         charDef.draw(tctx, {
           animTime: 0,
           state: 'idle',
@@ -1577,21 +1539,36 @@ window.PetApp = window.PetApp || {};
       // 1. Procedural code-drawn characters (e.g., cowboy-panda)
       if (charDef.type !== 'spritesheet') {
         ctx.save();
-        ctx.translate(Math.round(pet.x), Math.round(pet.y));
+        // R2: fractional screen-space sway (spring lag) — no integer snap.
+        const swayPx = pet.pose ? (Number(pet.pose.bodySwayX) || 0) * (displaySize / (charDef.gridSize || 40)) : 0;
+        ctx.translate(pet.x + swayPx, pet.y);
+        // R1 spatial rotation (wall lean / hang pendulum / hug roll),
+        // pivoting at sprite centre in screen space before the dir flip.
+        const spatialRot = Number(pet.renderRot) || 0;
+        if (Math.abs(spatialRot) > 0.001) {
+          ctx.translate(0, -displaySize / 2);
+          ctx.rotate(spatialRot);
+          ctx.translate(0, displaySize / 2);
+        }
         const ts = turnScale(pet, options.reducedMotion);
         ctx.scale(pet.dir * pet.squashX * ts.x, pet.squashY * ts.y);
         ctx.imageSmoothingEnabled = false;
 
         const grid = charDef.gridSize || 40;
-        if (offCanvas.width !== grid || offCanvas.height !== grid) {
-          offCanvas.width = grid;
-          offCanvas.height = grid;
+        // R2 supersample x4: quarter-grid continuous offsets (ears/hat/
+        // scarf/tail springs) render at 1 screen px instead of 4px steps.
+        const SS = 4;
+        if (offCanvas.width !== grid * SS || offCanvas.height !== grid * SS) {
+          offCanvas.width = grid * SS;
+          offCanvas.height = grid * SS;
         }
+        offCtx.setTransform(SS, 0, 0, SS, 0, 0);
         offCtx.clearRect(0, 0, grid, grid);
         charDef.draw(offCtx, pet, options);
+        offCtx.setTransform(1, 0, 0, 1, 0, 0);
 
         const yOffset = Math.round((charDef.groundOffset || 8) * userScale);
-        ctx.drawImage(offCanvas, -displaySize / 2, -displaySize + yOffset, displaySize, displaySize);
+        (window.PetApp.storybookFinish ? window.PetApp.storybookFinish.drawFinishedCanvas(ctx, offCanvas, -displaySize / 2, -displaySize + yOffset, displaySize, displaySize) : ctx.drawImage(offCanvas, -displaySize / 2, -displaySize + yOffset, displaySize, displaySize));
         ctx.restore();
         return;
       }
@@ -1614,6 +1591,24 @@ window.PetApp = window.PetApp || {};
       if (stateKey === 'eat' && pet.targetFood && Math.abs(pet.x - pet.targetFood.x) > 36) {
         stateKey = 'walk';
       }
+      // R1 spatial play: map trick phases onto existing animation rows so
+      // spritesheet + imported characters climb/hang/sit/chase with no new
+      // assets (walk legs climb, drag row dangles, nap row dozes).
+      if (pet.spatialKind) {
+        const sp = pet.spatialPhase;
+        if (sp === 'climbUp' || sp === 'climbTop' || sp === 'slideDown' ||
+            sp === 'toEdge' || sp === 'chase') {
+          stateKey = 'walk';
+        } else if (sp === 'hang' || sp === 'slip' || sp === 'pounce') {
+          stateKey = 'drag';
+        } else if (sp === 'sit') {
+          stateKey = pet.spatialLazySleep ? 'nap' : 'idle';
+        } else if (sp === 'hug') {
+          stateKey = 'petted';
+        } else if (sp === 'perch' || sp === 'brake') {
+          stateKey = 'idle';
+        }
+      }
 
       const anim = anims[stateKey] || anims.idle || { row: 0, frames: 1, fps: 2 };
       const poseIdleVariant = (pet && pet.pose && typeof pet.pose.idleVariant === 'string') ? pet.pose.idleVariant : '';
@@ -1624,7 +1619,12 @@ window.PetApp = window.PetApp || {};
         : anim;
       const effectiveFps = isPixelCatLazy ? Math.max(0.8, (effectiveAnim.fps || 2.2) * 0.65) : (effectiveAnim.fps || 4);
       const seq = Array.isArray(effectiveAnim.sequence) ? effectiveAnim.sequence : null;
-      const step = Math.floor(pet.animTime * effectiveFps) % (seq ? seq.length : (effectiveAnim.frames || 1));
+      // R14: walk frames advance with integrated gait phase.
+      const gaitPose = pet.pose || null;
+      const frameCount = seq ? seq.length : (effectiveAnim.frames || 1);
+      const gaitStep = window.PetApp.pseudoRig ? window.PetApp.pseudoRig.gaitFrameStep(gaitPose, stateKey, frameCount) : -1;
+      const useGaitFrames = gaitStep >= 0;
+      const step = useGaitFrames ? gaitStep : Math.floor(pet.animTime * effectiveFps) % frameCount;
       const frameIdx = seq ? seq[step] : step;
 
       const effectiveRow = effectiveAnim.row || 0;
@@ -1665,9 +1665,16 @@ window.PetApp = window.PetApp || {};
         const mfScaleX = clampScaleXSafe(pet.squashX, pd.scaleX);
         const mfScaleY = clampStretchYSafe(pet.squashY, pd.scaleY, reducedMotion);
         const mfDir = pet.dir === -1 ? -1 : 1;
-        const mfShiftX = Math.round(jitterX + pd.screenLeanX + pd.topLeanX * mfDir + pd.wobbleX);
-        const walkBob = (stateKey === 'walk' && !reducedMotion) ? -Math.abs(Math.sin(pet.animTime * 9.5 * Math.PI * 0.5)) * 3 * userScale : 0;
-        const mfShiftY = Math.round(jitterY + pd.hopY + walkBob);
+        // R2: fractional shifts + lazy spring sway/breath from pose, so the
+        // orange cat shares the follow-through system (whole-body version).
+        const secSwayX = pet.pose ? (Number(pet.pose.bodySwayX) || 0) * (drawW / fw) : 0;
+        const secBreathY = (pet.pose && stateKey === 'idle')
+          ? -(Number(pet.pose.breath) || 0) * 1.4 * userScale : 0;
+        const mfShiftX = jitterX + pd.screenLeanX + pd.topLeanX * mfDir + pd.wobbleX + secSwayX;
+        const walkBob = (stateKey === 'walk' && !reducedMotion) ? (useGaitFrames
+          ? -Math.abs(Math.sin(gaitPose.gaitPhase * Math.PI * 2)) * Math.max(0, Number(gaitPose.gaitBob) || 0) * 2.4 * userScale
+          : -Math.abs(Math.sin(pet.animTime * 9.5 * Math.PI * 0.5)) * 3 * userScale) : 0; // R14 graded
+        const mfShiftY = jitterY + pd.hopY + walkBob + secBreathY;
 
         const contentW = drawW * (bounds.maxX - bounds.minX);
         const contentH = drawH * (bounds.maxY - bounds.minY);
@@ -1681,7 +1688,13 @@ window.PetApp = window.PetApp || {};
         const centerX = -drawW / 2 + drawW * ((bounds.minX + bounds.maxX) / 2);
 
         ctx.save();
-        ctx.translate(Math.round(pet.x + mfShiftX), Math.round(pet.y + mfShiftY));
+        ctx.translate(pet.x + mfShiftX, pet.y + mfShiftY);
+        const mfSpatialRot = Number(pet.renderRot) || 0;
+        if (Math.abs(mfSpatialRot) > 0.001) {
+          ctx.translate(0, -drawH / 2);
+          ctx.rotate(mfSpatialRot);
+          ctx.translate(0, drawH / 2);
+        }
         ctx.save();
         const ts2 = turnScale(pet, reducedMotion);
         ctx.scale(mfFlipX * mfScaleX * ts2.x, mfScaleY * ts2.y);
@@ -1691,7 +1704,7 @@ window.PetApp = window.PetApp || {};
           ctx.translate(-comX, -feetY);
         }
         ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(mfSrc, mfSx, mfSy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
+        (window.PetApp.storybookFinish && !electricFlash ? window.PetApp.storybookFinish.drawFinishedFrame(ctx, mfSrc, mfSx, mfSy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH, (charDef.id || 'sheet') + ':' + effectiveRow + ':' + frameIdx) : ctx.drawImage(mfSrc, mfSx, mfSy, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH));
 
         const idleRow = (anims.idle && anims.idle.row) || 0;
         const idleBounds = getContentBounds(img, 0, idleRow * fh, fw, fh, makeBoundsKey(charDef, img, 'idle0'));
@@ -1774,16 +1787,19 @@ window.PetApp = window.PetApp || {};
       screenLeanX += animState.brakeImpulse * userScale;
 
       if (stateKey === 'walk') {
+        // R14: hop/rock follows integrated gait phase; amp grades by tier.
+        const gc = window.PetApp.pseudoRig ? window.PetApp.pseudoRig.gaitCycle(pet.pose, drawW, scratchGaitCycle) : { has: false, angle: null, ampScale: 1, leanPx: 0 };
         if (preset === 'float') {
           extraHopY = (-16 + Math.sin(t * 3.4) * 5.5) * userScale;
           topLeanX = 11 * userScale;
           localRot = 0.08;
           bellyBulge = Math.sin(t * 3.4) * 0.025;
         } else if (preset === 'trot') {
-          const hop = Math.abs(Math.sin(t * 14));
-          extraHopY = -hop * 8.5 * userScale;
-          localRot = Math.sin(t * 14) * 0.11;
-          topLeanX = (7 + Math.cos(t * 14) * 4) * userScale;
+          const cyc = gc.has ? gc.angle : t * 14;
+          const hop = Math.abs(Math.sin(cyc));
+          extraHopY = -hop * 8.5 * gc.ampScale * userScale;
+          localRot = Math.sin(cyc) * 0.11 * gc.ampScale;
+          topLeanX = (7 + Math.cos(cyc) * 4) * userScale + gc.leanPx;
           extraScaleY = 0.94 + hop * 0.11;
           extraScaleX = 1.05 - hop * 0.08;
         } else if (preset === 'chill') {
@@ -1793,10 +1809,11 @@ window.PetApp = window.PetApp || {};
           bellyBulge = 0.02;
         } else {
           // Default: jelly
-          const hop = Math.abs(Math.sin(t * 8.5));
-          extraHopY = -hop * 10.5 * userScale;
-          localRot = Math.sin(t * 8.5) * 0.065;
-          topLeanX = (5 + Math.cos(t * 8.5) * 4.5) * userScale;
+          const cyc = gc.has ? gc.angle : t * 8.5;
+          const hop = Math.abs(Math.sin(cyc));
+          extraHopY = -hop * 10.5 * gc.ampScale * userScale;
+          localRot = Math.sin(cyc) * 0.065 * gc.ampScale;
+          topLeanX = (5 + Math.cos(cyc) * 4.5) * userScale + gc.leanPx;
           extraScaleY = 0.92 + hop * 0.13;
           extraScaleX = 1.07 - hop * 0.10;
           bellyBulge = (1 - hop) * 0.07;
@@ -1973,8 +1990,8 @@ window.PetApp = window.PetApp || {};
 
       // Combine screen-space lean into local flipped coordinates
       const totalFlipX = pet.dir * facingFlip * lookFlip;
-      const combinedLeanX = Math.round(topLeanX * facingFlip + screenLeanX * totalFlipX);
-      const qWobbleX = Math.round(wobbleX);
+      let combinedLeanX = topLeanX * facingFlip + screenLeanX * totalFlipX; // R14 fractional
+      const qWobbleX = wobbleX;
 
       const contentW = drawW * (bounds.maxX - bounds.minX);
       const contentH = drawH * (bounds.maxY - bounds.minY);
@@ -2011,6 +2028,15 @@ window.PetApp = window.PetApp || {};
         ctx.translate(0, -scaledComY);
       }
 
+      // R1 spatial rotation in screen space (wall lean / hang / hug roll)
+      const singleSpatialRot = Number(pet.renderRot) || 0;
+      if (Math.abs(singleSpatialRot) > 0.001) {
+        const scaledComY2 = comLocalY * finalScaleY;
+        ctx.translate(0, scaledComY2);
+        ctx.rotate(singleSpatialRot);
+        ctx.translate(0, -scaledComY2);
+      }
+
       // Apply local horizontal flip, capped squash/stretch, and anchor-aware lean rotation
       ctx.save();
       ctx.scale(totalFlipX * finalScaleX, finalScaleY);
@@ -2021,8 +2047,20 @@ window.PetApp = window.PetApp || {};
         ctx.translate(-comLocalX, -feetLocalY);
       }
 
-      const needsSlice = Math.abs(combinedLeanX) >= 0.2 || Math.abs(qWobbleX) >= 0.2 || Math.abs(bellyBulge) >= 0.005 || Math.abs(headSquish) >= 0.005;
-      if (needsSlice) {
+      // R14 pseudo-skeletal mesh; slices fallback. On success
+      // combinedLeanX becomes warped-head lean (accessories stay glued).
+      let eyeLeanX = combinedLeanX * 0.72;
+      const pr = window.PetApp.pseudoRig;
+      const drewMesh = Boolean(pr && pr.drawRigged && pr.drawRigged(ctx, srcImg, srcX, srcY, fw, fh,
+        -drawW / 2, -drawH + yOffset, drawW, drawH, charDef.id, bounds, resolvedAnchors, pet.pose,
+        t, stateKey, reducedMotion, totalFlipX, combinedLeanX, qWobbleX, bellyBulge, headSquish, scratchRigOut));
+      if (drewMesh) {
+        combinedLeanX = scratchRigOut.headLeanPx;
+        eyeLeanX = scratchRigOut.eyeLeanPx;
+      }
+      const needsSlice = !drewMesh && (Math.abs(combinedLeanX) >= 0.2 || Math.abs(qWobbleX) >= 0.2 ||
+        Math.abs(bellyBulge) >= 0.005 || Math.abs(headSquish) >= 0.005);
+      if (!drewMesh && needsSlice) {
         scratchSliceDeform.topLeanX = combinedLeanX;
         scratchSliceDeform.wobbleX = qWobbleX;
         scratchSliceDeform.bellyBulge = bellyBulge;
@@ -2034,7 +2072,7 @@ window.PetApp = window.PetApp || {};
           -drawW / 2, -drawH + yOffset, drawW, drawH,
           scratchSliceDeform
         );
-      } else {
+      } else if (!drewMesh) {
         ctx.drawImage(srcImg, srcX, srcY, fw, fh, -drawW / 2, -drawH + yOffset, drawW, drawH);
       }
 
@@ -2085,7 +2123,7 @@ window.PetApp = window.PetApp || {};
       scratchOverlayAnchors.headY = overlayHeadTopY;
       scratchOverlayAnchors.feetX = feetLocalX * totalFlipX * finalScaleX;
       scratchOverlayAnchors.feetY = feetLocalY * finalScaleY;
-      scratchOverlayAnchors.eyeX = (eyeLocalX + combinedLeanX * 0.72) * totalFlipX * finalScaleX;
+      scratchOverlayAnchors.eyeX = (eyeLocalX + eyeLeanX) * totalFlipX * finalScaleX;
       scratchOverlayAnchors.eyeY = (eyeLocalY + headSquish * drawH * 0.12) * finalScaleY;
       scratchOverlayAnchors.contentW = contentW * finalScaleX;
       scratchOverlayAnchors.contentH = contentH * finalScaleY;

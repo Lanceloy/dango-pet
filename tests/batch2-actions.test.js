@@ -17,7 +17,7 @@ function advance(director, totalSec, stepSec = 0.02, ctx = {}) {
   return pose;
 }
 
-test('batch2 tool events: P2 start/loop/stop segments, quantization, reduced-motion, and quiet suppression without replay', () => {
+test('batch2 tool events: P2 start/loop/stop segments, continuous beat, reduced-motion, and quiet suppression without replay', () => {
   const events = [
     { name: 'tool.pomodoro.done', reaction: 'pomodoro-done', start: 0.35, loop: 1.6, stop: 0.3 },
     { name: 'tool.water.remind',  reaction: 'water-remind',  start: 0.28, loop: 1.8, stop: 0.3 },
@@ -46,7 +46,7 @@ test('batch2 tool events: P2 start/loop/stop segments, quantization, reduced-mot
     advance(dir, ev.start * 0.6 + 0.04, 0.02);
     assert.equal(dir.getSlot('body').phase, 'loop');
     assert.equal(dir.pose.reactionPhase, 'loop');
-    assert.ok([0, 0.5, 1].includes(dir.pose.reactionBeat));
+    assert.ok(dir.pose.reactionBeat >= 0 && dir.pose.reactionBeat <= 1, 'reactionBeat continuous in [0,1]');
 
     // Advance into stop
     advance(dir, ev.loop, 0.02);
@@ -258,7 +258,7 @@ test('batch2 appendage physics: hat pop spring on brake/land & tail emotion stat
   let minPop = 0;
   for (let i = 0; i < 30; i++) {
     dir.tick(0.016, { reducedMotion: false });
-    assert.ok(Number.isInteger(dir.pose.hatPopY));
+    assert.ok(Number.isFinite(dir.pose.hatPopY) && dir.pose.hatPopY <= 1, 'hatPopY continuous');
     if (dir.pose.hatPopY < minPop) minPop = dir.pose.hatPopY;
   }
   assert.ok(minPop <= -1 && minPop >= -dir.config.hatPopMaxPx, `unexpected minPop ${minPop}`);
@@ -333,7 +333,8 @@ test('batch2 cowboy-panda defensive draw: all reactions, idle variants, nap pill
   const fakeCtx = {
     fillStyle: '',
     fillRect(x, y, w, h) {
-      assert.ok(Number.isInteger(x) && Number.isInteger(y), `non-integer rect (${x},${y})`);
+      assert.ok(Number.isInteger(x * 4) && Number.isInteger(y * 4), `rect off quarter-grid (${x},${y})`);
+      assert.ok(x >= -4 && y >= -4 && x <= 44 && y <= 44, `rect out of sprite bounds (${x},${y})`);
       assert.ok(Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0);
     }
   };
@@ -453,16 +454,18 @@ test('batch2 tool hooks & particle cap 120: todo uncheck does not emit; pomodoro
   // 2. Verify pomodoro.js & water.js preserve api.notify alongside emitEvent
   const pomoSrc = fs.readFileSync(path.join(__dirname, '..', 'web', 'tools', 'pomodoro.js'), 'utf8');
   assert.ok(pomoSrc.includes("api.emitEvent('tool.pomodoro.done'"));
-  assert.ok(pomoSrc.includes("api.notify('🍅 专注时间到！'"));
+  assert.ok(pomoSrc.includes("api.notify('专注时间到！'"));
 
   const waterSrc = fs.readFileSync(path.join(__dirname, '..', 'web', 'tools', 'water.js'), 'utf8');
   assert.ok(waterSrc.includes("api.emitEvent('tool.water.remind'"));
   assert.ok(waterSrc.includes("api.emitEvent('tool.water.done'"));
-  assert.ok(waterSrc.includes("api.notify('💧 该喝水啦'"));
+  assert.ok(waterSrc.includes("api.notify('该喝水啦'"));
 
   // 3. Verify pet-engine enforces MAX_PARTICLES = 120 across all new particle types
   const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'web', 'engine', 'pet-engine.js'), 'utf8');
-  assert.ok(engineSrc.includes('const MAX_PARTICLES = 120;'));
+  // R10: cap value moved to perf-budget.js (single source, still 120).
+  assert.ok(engineSrc.includes('const MAX_PARTICLES = perfBudget.PARTICLE_CAPS.fx;'));
+  assert.equal(require('../web/engine/perf-budget.js').PARTICLE_CAPS.fx, 120);
   assert.ok(engineSrc.includes('const overflow = particles.length + addCount - MAX_PARTICLES;'));
 });
 

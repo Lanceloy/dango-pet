@@ -169,7 +169,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo [Optional] Shell release tag: entering a tag (e.g. v1.1.0) triggers CI to build EXE and publish
+echo [Optional] Shell release tag: entering a tag (e.g. v1.2.0) triggers CI to build EXE and publish
 echo        a GitHub Release with SHA256. Press Enter to skip for web-only hot update.
 set /p tag_name=Enter tag name (Enter to skip):
 if not "!tag_name!"=="" (

@@ -1,6 +1,6 @@
 # DangoPet 模块化重构计划（REFACTOR-PLAN）
 
-> 状态：**仅规划，未执行**。基于 2026-12-26 当前代码库现状（Phase 1–3 安全与 P1/P2 修复后）编写。
+> 状态：**R10 已执行第一刀**（2026-12-27，见 FIX-LOG R10 与 MODULES.md）：town-catalog / sprite-maps / pet-helpers / fx-sprites / perf-budget 五个纯模块逐字抽出，经典脚本+UMD 模式不变（未走 ES Modules/Stage 0 协议路线，热更新兼容优先）。原规划基于 2026-12-26 代码库现状编写，后续刀次按 MODULES.md 候选推进。
 > 原则：渐进式拆分、保持热更新兼容、每阶段独立可运行可回滚、不引入重型框架，保留所有个人角色（不移除 IP 角色）。
 
 ---

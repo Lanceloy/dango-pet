@@ -2,13 +2,13 @@ window.PetApp = window.PetApp || {};
 
 window.PetApp.tools.register({
   id: 'importer',
-  tabLabel: '➕ 导入',
-  order: 5,
+  tabLabel: '导入',
+  order: 6, // R12: unique tab order (was duplicate/colliding)
 
   mount(container, api) {
     container.innerHTML = `
       <div class="imp-dropzone" id="imp-dropzone" tabindex="0" role="button" aria-label="点击选择、拖入或 Ctrl+V 粘贴图片导入">
-        <div id="imp-drop-text">📁 点击选择、拖入或 Ctrl+V 粘贴图片</div>
+        <div id="imp-drop-text">点击选择、拖入或 Ctrl+V 粘贴图片</div>
         <div class="imp-sub">支持单张照片/贴纸（自动柔体动效）或行列精灵图 · PNG / WebP / JPEG</div>
         <input type="file" id="imp-file" accept="image/png,image/webp,image/jpeg" style="display:none;" />
       </div>
@@ -19,7 +19,7 @@ window.PetApp.tools.register({
           <div class="imp-preview-side">
             <div class="imp-meta" id="imp-img-info">尺寸: --</div>
             <div class="btn-row" style="margin:6px 0 0;">
-              <button class="px-btn" id="imp-btn-bg" title="自动去除图片四周白底">✨ 一键去白底</button>
+              <button class="px-btn" id="imp-btn-bg" title="自动去除图片四周白底">一键去白底</button>
             </div>
           </div>
         </div>
@@ -86,14 +86,14 @@ window.PetApp.tools.register({
         </details>
 
         <div class="btn-row" style="margin-top:8px;">
-          <button class="px-btn primary" id="imp-btn-save">✅ 保存并上桌</button>
-          <button class="px-btn" id="imp-btn-export" title="导出 .json 角色包发给朋友">📦 导出包</button>
+          <button class="px-btn primary" id="imp-btn-save">保存并上桌</button>
+          <button class="px-btn" id="imp-btn-export" title="导出 .json 角色包发给朋友">导出包</button>
         </div>
       </div>
 
       <div class="imp-divider"></div>
       <div class="btn-row" style="margin-bottom:4px;">
-        <button class="px-btn" id="imp-btn-json-import">📥 导入朋友分享的角色包 (.json)</button>
+        <button class="px-btn" id="imp-btn-json-import">导入朋友分享的角色包 (.json)</button>
         <input type="file" id="imp-json-file" accept=".json,application/json" style="display:none;" />
       </div>
       <div class="imp-status" id="imp-status"></div>
@@ -199,7 +199,7 @@ window.PetApp.tools.register({
       hasUnsavedChanges = true;
       if (!isSaving) {
         btnSave.disabled = false;
-        btnSave.textContent = '✅ 保存并上桌';
+        btnSave.textContent = '保存并上桌';
       }
     }
 
@@ -235,7 +235,7 @@ window.PetApp.tools.register({
         const c = document.createElement('canvas');
         c.width = w;
         c.height = h;
-        c.getContext('2d').drawImage(img, 0, 0);
+        c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0); // R25 readback canvas
         return c;
       }
       const ratio = Math.min(maxDim / w, maxDim / h);
@@ -244,7 +244,7 @@ window.PetApp.tools.register({
       const c = document.createElement('canvas');
       c.width = nw;
       c.height = nh;
-      const g = c.getContext('2d');
+      const g = c.getContext('2d', { willReadFrequently: true });
       g.imageSmoothingEnabled = true;
       g.drawImage(img, 0, 0, nw, nh);
       return c;
@@ -442,7 +442,6 @@ window.PetApp.tools.register({
 
     function syncSingleVsSheetUI() {
       const { cols, rows } = getClampedParams(false);
-      const isSingle = (cols === 1 && rows === 1);
       mapSectionEl.style.display = rows > 1 ? 'block' : 'none';
     }
 
@@ -659,7 +658,7 @@ window.PetApp.tools.register({
             workingDataUrl = nextDataUrl;
             workingImg = normImg;
             bgRemoved = false;
-            btnBg.textContent = '✨ 一键去白底';
+            btnBg.textContent = '一键去白底';
             editorEl.style.display = 'block';
 
             const w = normImg.naturalWidth;
@@ -732,7 +731,7 @@ window.PetApp.tools.register({
         const c = document.createElement('canvas');
         c.width = S;
         c.height = S;
-        const g = c.getContext('2d');
+        const g = c.getContext('2d', { willReadFrequently: true });
         if (!g) return undefined;
         g.clearRect(0, 0, S, S);
         g.drawImage(img, 0, safeSy, fw, fh, 0, 0, S, S);
@@ -775,7 +774,7 @@ window.PetApp.tools.register({
         frameWidth: fw,
         frameHeight: fh,
         baseScale: Number((targetPx / Math.max(fw, fh)).toFixed(3)),
-        greeting: lines[0] || `你好呀！我是 ${name} ✨`,
+        greeting: lines[0] || `你好呀！我是 ${name}`,
         chatLines: lines.length > 0 ? lines : [`你好呀！我是 ${name}~`, '今天也要开心呀！'],
         sheetDataUrl: workingDataUrl
       };
@@ -801,7 +800,7 @@ window.PetApp.tools.register({
         const check = window.PetApp.license.canAddCustomCharacter(list.length);
         if (!check.allowed) {
           setStatus(check.reason, true);
-          api.say('👑 升级 Pro 即可解锁无限自定义角色哦！', 3200, true);
+          api.say('升级 Pro 即可解锁无限自定义角色哦！', 3200, true);
           return false;
         }
       }
@@ -829,9 +828,9 @@ window.PetApp.tools.register({
       if (typeof api.storage.flush === 'function') api.storage.flush();
       api.setCharacter(clean.id);
       setStatus(clean.anchors
-        ? `🎉 已保存「${clean.name}」并切换上桌！（动作锚点已在本地估算）`
-        : `🎉 已保存「${clean.name}」并切换上桌！`);
-      return true;
+        ? `已保存「${clean.name}」并切换上桌！（动作锚点已在本地估算）`
+        : `已保存「${clean.name}」并切换上桌！`);
+      return clean.id;
     }
 
     dropzone.addEventListener('click', () => fileInput.click());
@@ -901,7 +900,7 @@ window.PetApp.tools.register({
         workingDataUrl = nextUrl;
         workingImg = nextImg;
         bgRemoved = nextBgRemoved;
-        btnBg.textContent = bgRemoved ? '↩ 恢复原图' : '✨ 一键去白底';
+        btnBg.textContent = bgRemoved ? '↩ 恢复原图' : '一键去白底';
         setStatus(bgRemoved ? '已自动去除边缘白底！' : '已恢复原图。');
         updateMeta();
         markDirty();
@@ -926,7 +925,7 @@ window.PetApp.tools.register({
         const ok = persistCustomChar(buildPayload());
         if (ok) {
           hasUnsavedChanges = false;
-          btnSave.textContent = '✅ 已保存';
+          btnSave.textContent = '已保存';
         } else {
           btnSave.disabled = false;
         }
@@ -940,12 +939,32 @@ window.PetApp.tools.register({
         setStatus('请先选择一张图片再导出', true);
         return;
       }
-      if (window.PetApp.license && !window.PetApp.license.isPro()) {
-        setStatus('👑 导出分享角色包为 Pro 功能（可在「换装」页激活）', true);
+      const lic = window.PetApp.license;
+      const hasAccess = lic && (typeof lic.hasProAccess === 'function' ? lic.hasProAccess() : lic.isPro());
+      if (lic && !hasAccess) {
+        setStatus('导出分享角色包为 Pro 功能（可在「换装」页免费试用 7 天或激活）', true);
         return;
       }
       const payload = buildPayload();
-      const blob = new Blob([JSON.stringify({ format: 'dango-pet-char-v1', character: payload })], {
+      // R8: export a full pet pack v2 — character + dialogue pack built
+      // from the custom lines + starter behaviors, so the friend who
+      // imports it gets the pet's personality, not just its picture.
+      let pack = { format: 'dango-pet-char-v1', character: payload };
+      const petPack = window.PetApp.petPack;
+      if (petPack && typeof petPack.buildPack === 'function') {
+        const dialogues = petPack.starterDialogues({
+          idle_chatter: payload.chatLines || []
+        });
+        pack = petPack.buildPack({
+          manifest: {
+            name: payload.name,
+            description: '由团子桌宠导出'
+          },
+          character: payload,
+          dialogues
+        });
+      }
+      const blob = new Blob([JSON.stringify(pack)], {
         type: 'application/json'
       });
       const url = URL.createObjectURL(blob);
@@ -953,8 +972,8 @@ window.PetApp.tools.register({
       a.href = url;
       a.download = `${payload.name}.dangochar.json`;
       a.click();
-      URL.revokeObjectURL(url);
-      setStatus('📦 角色包已导出，发给朋友即可一键导入！');
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 1500);
+      setStatus('宠物包已导出（含台词包），发给朋友即可一键导入！');
     });
 
     btnJsonImport.addEventListener('click', () => jsonFileInput.click());
@@ -970,16 +989,40 @@ window.PetApp.tools.register({
       reader.onerror = () => setStatus('读取角色包文件失败', true);
       reader.onload = () => {
         try {
-          const parsed = JSON.parse(reader.result);
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error('无效格式');
+          // R8: parse through pet-pack (v2 + legacy v1 + bare character).
+          // A v2 pack's dialogue/behavior part installs alongside the
+          // character; validation failures reject the whole pack.
+          let packToInstall = null;
+          let rawCh = null;
+          const petPack = window.PetApp.petPack;
+          if (petPack && typeof petPack.parsePackText === 'function') {
+            const builtinPools = window.PetApp.dialoguePools &&
+              window.PetApp.dialoguePools.packs &&
+              window.PetApp.dialoguePools.packs.neutral &&
+              window.PetApp.dialoguePools.packs.neutral.scenes
+              ? Object.keys(window.PetApp.dialoguePools.packs.neutral.scenes)
+              : [];
+            const res = petPack.parsePackText(String(reader.result || ''), { builtinPools });
+            if (!res.valid) {
+              throw new Error((res.errors[0] && res.errors[0].message) || '宠物包校验失败');
+            }
+            if (!res.pack.character) {
+              throw new Error('这个宠物包没有角色图片，请到「邮局」导入台词/行为包');
+            }
+            rawCh = res.pack.character;
+            if (res.pack.dialogues || res.pack.behaviors) packToInstall = res.pack;
+          } else {
+            const parsed = JSON.parse(reader.result);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              throw new Error('无效格式');
+            }
+            if (parsed.format !== undefined && parsed.format !== 'dango-pet-char-v1') {
+              throw new Error('不支持的角色包版本');
+            }
+            rawCh = (parsed.character && typeof parsed.character === 'object' && !Array.isArray(parsed.character))
+              ? parsed.character
+              : parsed;
           }
-          if (parsed.format !== undefined && parsed.format !== 'dango-pet-char-v1') {
-            throw new Error('不支持的角色包版本');
-          }
-          const rawCh = (parsed.character && typeof parsed.character === 'object' && !Array.isArray(parsed.character))
-            ? parsed.character
-            : parsed;
           const candidate = Object.assign({}, rawCh, {
             id: generateUniqueCustomId()
           });
@@ -1027,12 +1070,21 @@ window.PetApp.tools.register({
                 const rescaled = Number.isFinite(prevScale) && prevScale > 0
                   ? prevScale * (prevFw / fw)
                   : Number((160 / Math.max(fw, fh)).toFixed(3));
-                persistCustomChar(Object.assign({}, candidate, {
+                const savedId = persistCustomChar(Object.assign({}, candidate, {
                   sheetDataUrl: normalizedUrl,
                   frameWidth: fw,
                   frameHeight: fh,
                   baseScale: Number(rescaled.toFixed(3))
                 }));
+                if (savedId && packToInstall && typeof api.installPack === 'function') {
+                  const installed = api.installPack(packToInstall, savedId);
+                  if (installed && installed.ok) {
+                    setStatus('宠物包已导入，台词包与行为包已启用！');
+                  } else {
+                    setStatus('角色已导入，但台词/行为包安装失败（' +
+                      ((installed && installed.reason) || '未知') + '），可在邮局重试', true);
+                  }
+                }
               };
               normImg.src = normalizedUrl;
             } catch (err) {

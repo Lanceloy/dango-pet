@@ -283,7 +283,7 @@ test('release config: versions synced, IP excluded, CSP narrowed, cache-bust uni
   const ver = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/version.json'), 'utf-8'));
   const index = fs.readFileSync(path.join(ROOT, 'web/index.html'), 'utf-8');
 
-  assert.equal(pkg.version, '1.1.0');
+  assert.equal(pkg.version, '1.2.0');
   assert.equal(shell.shellVersion, pkg.version, 'shell/package version synced');
   assert.ok(pkg.build.files.includes('!web/characters/reborn/**'));
   assert.ok(pkg.build.files.includes('!web/characters/lilith/**'));

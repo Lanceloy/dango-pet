@@ -1,0 +1,547 @@
+/**
+ * save-vault.js — R21 product care (UMD, pure logic, no DOM, no network).
+ *
+ * Three product-completeness pieces that share one catalog mindset:
+ *
+ *  1. Full-save backup / restore. One JSON file carries every save key
+ *     (companion, town, tools, packs, prefs) with a CRC32 checksum over
+ *     a canonical serialization, so a truncated or hand-edited file is
+ *     rejected before anything is overwritten. The `license` key is
+ *     deliberately EXCLUDED: it holds the Pro token + device id, and a
+ *     backup file is exactly the thing users mail to themselves or drop
+ *     in a cloud drive — credentials never ride along. Pro/trial state
+ *     therefore does not migrate; the UI says so plainly and re-activation
+ *     on the new machine is the path. Unknown future keys (valid name,
+ *     not excluded) are carried as "other" so a newer save restored into
+ *     this build does not silently lose them.
+ *
+ *  2. Settings search catalog. Every preference a user might hunt for,
+ *     with the tab it lives on and (for wardrobe prefs) the element id
+ *     to flash. Ranked like the R15 tab search: label > keywords > blurb.
+ *
+ *  3. In-app shortcut customization. Bindings are app-window keydown
+ *     only — NO global hotkeys are ever registered (the volume-key
+ *     opt-in in main.js is the single, separate exception). Defaults
+ *     use Alt+letter so they cannot collide with typing; the matcher
+ *     ignores repeats, IME composition and editable targets.
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.PetApp = root.PetApp || {};
+    root.PetApp.saveVault = api;
+  }
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+
+  function isPlainObject(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  }
+  function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function cleanText(v, max) {
+    if (typeof v !== 'string') return '';
+    return v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max || 64);
+  }
+
+  // ------------------------------------------------------------ checksum
+  // CRC32 (IEEE) over UTF-8 bytes of the canonical form. This is an
+  // integrity check against truncation / accidental edits, not a
+  // signature — anyone can recompute it, and the restore preview +
+  // per-module sanitizers remain the real safety net.
+  var CRC_TABLE = null;
+  function crc32(str) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = [];
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC_TABLE.push(c >>> 0);
+      }
+    }
+    var bytes = unescape(encodeURIComponent(str));
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) {
+      crc = CRC_TABLE[(crc ^ bytes.charCodeAt(i)) & 0xFF] ^ (crc >>> 8);
+    }
+    return ('0000000' + ((crc ^ 0xFFFFFFFF) >>> 0).toString(16)).slice(-8);
+  }
+
+  // Deterministic JSON: object keys sorted at every depth, so the same
+  // save always checksums the same regardless of insertion order.
+  function canonicalStringify(value, depth) {
+    var d = depth || 0;
+    if (d > 40) return 'null';
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+      return JSON.stringify(value);
+    }
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (Array.isArray(value)) {
+      return '[' + value.map(function (v) { return canonicalStringify(v, d + 1); }).join(',') + ']';
+    }
+    if (isPlainObject(value)) {
+      var keys = Object.keys(value).sort();
+      return '{' + keys.map(function (k) {
+        return JSON.stringify(k) + ':' + canonicalStringify(value[k], d + 1);
+      }).join(',') + '}';
+    }
+    return 'null';
+  }
+
+  // Deep-clean an untrusted parsed value: strip prototype-pollution keys
+  // at every depth, cap depth, drop non-JSON leaves. Returns
+  // { value, stripped } — stripped counts removed dangerous keys.
+  function cleanValue(value, depth, stats) {
+    var d = depth || 0;
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (d > 32) { stats.stripped += 1; return null; }
+    if (Array.isArray(value)) {
+      return value.slice(0, 10000).map(function (v) { return cleanValue(v, d + 1, stats); });
+    }
+    if (isPlainObject(value)) {
+      var out = {};
+      Object.keys(value).slice(0, 2000).forEach(function (k) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+          stats.stripped += 1;
+          return;
+        }
+        out[k] = cleanValue(value[k], d + 1, stats);
+      });
+      return out;
+    }
+    stats.stripped += 1;
+    return null;
+  }
+
+  // ---------------------------------------------------------- save keys
+  // Every key the app persists, grouped for the backup preview. If a new
+  // module adds a storage key it belongs here too — the R21 test scans
+  // the source for storage.get/set literals and fails on unlisted keys.
+  var SAVE_GROUPS = Object.freeze([
+    Object.freeze({ id: 'companion', label: '伙伴与外观', keys: Object.freeze([
+      'characterId', 'petDisplayName', 'accessories', 'accessoryAdjust',
+      'scale', 'showShadow', 'showHiddenChars', 'storybookFinish'
+    ]) }),
+    Object.freeze({ id: 'town', label: '小镇养成', keys: Object.freeze([
+      'town.state', 'town.wallet', 'town.inventory', 'town.mail',
+      'town.journal', 'town.archive'
+    ]) }),
+    Object.freeze({ id: 'tools', label: '工具记录', keys: Object.freeze([
+      'todos', 'water', 'pomodoro'
+    ]) }),
+    Object.freeze({ id: 'social', label: '角色与宠物包', keys: Object.freeze([
+      'customCharacters', 'petPacks.v1', 'duo.state.v1', 'mischief.state.v1'
+    ]) }),
+    Object.freeze({ id: 'prefs', label: '偏好与陪伴记录', keys: Object.freeze([
+      'quietMode', 'followCursorEnabled', 'dayNightEnabled', 'seasonEnv.v1',
+      'seasonEnv.lastHolidayGreet', 'hourlyChimeEnabled', 'volumeReactEnabled',
+      'autoHotUpdate', 'sfx.v1', 'muted', 'shortcuts.v1',
+      'firstRun.v1', 'onboardingDoneSteps', 'hasSeenOnboarding',
+      'dailyGreetingFirstDate', 'dailyGreetingLastOpenDate',
+      'dailyGreetingOpenDays', 'dailyGreetingLastShownDate',
+      'dailyGreetingLastMilestone', 'dailyGreetingPendingGap',
+      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1',
+      'statusHook.config', 'statusHook.recentEvents', 'ui.locale.v1',
+      'a11y.announce.v1'
+    ]) })
+  ]);
+  var SAVE_KEYS = Object.freeze(SAVE_GROUPS.reduce(function (acc, g) {
+    return acc.concat(g.keys);
+  }, []));
+  var SAVE_KEY_SET = {};
+  SAVE_KEYS.forEach(function (k) { SAVE_KEY_SET[k] = true; });
+
+  // Never exported, never restored — even if a crafted backup contains
+  // them. `license` carries the Pro token + device id (see header).
+  var EXCLUDED_KEYS = Object.freeze(['license']);
+  var KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+  function isBackupKey(key) {
+    return typeof key === 'string' && KEY_RE.test(key) &&
+      EXCLUDED_KEYS.indexOf(key) < 0;
+  }
+
+  var BACKUP_FORMAT = 'dango-pet-save';
+  var BACKUP_VERSION = 1;
+  var MAX_BACKUP_BYTES = 16 * 1024 * 1024; // matches the shell store cap
+  var MAX_BACKUP_KEYS = 200;
+
+  function pickBackupData(snapshot) {
+    var data = {};
+    var otherKeys = [];
+    if (!isPlainObject(snapshot)) return { data: data, otherKeys: otherKeys };
+    Object.keys(snapshot).forEach(function (key) {
+      if (!isBackupKey(key)) return;
+      var stats = { stripped: 0 };
+      data[key] = cleanValue(snapshot[key], 0, stats);
+      if (!SAVE_KEY_SET[key]) otherKeys.push(key);
+    });
+    return { data: data, otherKeys: otherKeys.sort() };
+  }
+
+  function buildBackup(snapshot, meta) {
+    var m = isPlainObject(meta) ? meta : {};
+    var picked = pickBackupData(snapshot);
+    var backup = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      appVersion: cleanText(m.appVersion, 32) || '1.2.0',
+      createdAt: typeof m.createdAt === 'string' && m.createdAt
+        ? m.createdAt.slice(0, 40) : new Date().toISOString(),
+      data: picked.data
+    };
+    backup.checksum = crc32(canonicalStringify(backup.data));
+    backup.otherKeys = picked.otherKeys;
+    return backup;
+  }
+
+  function serializeBackup(backup) {
+    return JSON.stringify(backup, null, 2) + '\n';
+  }
+
+  function backupFileName(date) {
+    var d = date instanceof Date && !isNaN(date.getTime()) ? date : new Date();
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    return 'dango-pet-save-' + d.getFullYear() + pad(d.getMonth() + 1) +
+      pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+  }
+
+  // Parse + verify an untrusted backup file. Error codes are stable so
+  // the UI can speak plainly: empty / too-large / not-json / bad-format /
+  // bad-version / checksum / no-data.
+  function parseBackup(text) {
+    if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'empty' };
+    if (text.length > MAX_BACKUP_BYTES) return { ok: false, error: 'too-large' };
+    var raw;
+    try { raw = JSON.parse(text); } catch (_) { return { ok: false, error: 'not-json' }; }
+    if (!isPlainObject(raw) || raw.format !== BACKUP_FORMAT) {
+      return { ok: false, error: 'bad-format' };
+    }
+    if (raw.version !== BACKUP_VERSION) return { ok: false, error: 'bad-version' };
+    if (!isPlainObject(raw.data)) return { ok: false, error: 'no-data' };
+    var keys = Object.keys(raw.data);
+    if (keys.length === 0) return { ok: false, error: 'no-data' };
+    if (keys.length > MAX_BACKUP_KEYS) return { ok: false, error: 'too-large' };
+    // Checksum is verified over the file's own data BEFORE cleaning, so
+    // any edit after export — even a benign-looking one — is caught.
+    if (typeof raw.checksum !== 'string' ||
+        raw.checksum.toLowerCase() !== crc32(canonicalStringify(raw.data))) {
+      return { ok: false, error: 'checksum' };
+    }
+    var stats = { stripped: 0 };
+    var data = {};
+    var droppedKeys = [];
+    keys.forEach(function (key) {
+      if (!isBackupKey(key)) { droppedKeys.push(key); return; }
+      data[key] = cleanValue(raw.data[key], 0, stats);
+    });
+    if (Object.keys(data).length === 0) return { ok: false, error: 'no-data' };
+    return {
+      ok: true,
+      backup: {
+        format: BACKUP_FORMAT,
+        version: BACKUP_VERSION,
+        appVersion: cleanText(raw.appVersion, 32),
+        createdAt: cleanText(raw.createdAt, 40),
+        data: data
+      },
+      droppedKeys: droppedKeys.sort(),
+      strippedNested: stats.stripped
+    };
+  }
+
+  // Human preview: what is actually inside, peeked defensively. Counts
+  // only — a preview must never render raw save contents.
+  function previewBackup(backup) {
+    var data = isPlainObject(backup) && isPlainObject(backup.data) ? backup.data : {};
+    var groups = SAVE_GROUPS.map(function (g) {
+      var present = g.keys.filter(function (k) { return hasOwn(data, k); });
+      return { id: g.id, label: g.label, present: present.length, total: g.keys.length };
+    });
+    var other = Object.keys(data).filter(function (k) { return !SAVE_KEY_SET[k]; });
+    var wallet = isPlainObject(data['town.wallet']) ? data['town.wallet'] : {};
+    var chars = Array.isArray(data.customCharacters) ? data.customCharacters : [];
+    var todos = Array.isArray(data.todos) ? data.todos : [];
+    var packs = isPlainObject(data['petPacks.v1']) && Array.isArray(data['petPacks.v1'].packs)
+      ? data['petPacks.v1'].packs : [];
+    return {
+      createdAt: cleanText(backup && backup.createdAt, 40),
+      appVersion: cleanText(backup && backup.appVersion, 32),
+      keyCount: Object.keys(data).length,
+      groups: groups,
+      otherKeys: other.sort(),
+      petDisplayName: cleanText(data.petDisplayName, 16),
+      characterId: cleanText(data.characterId, 64),
+      stars: Number.isFinite(wallet.stars) ? Math.max(0, Math.floor(wallet.stars)) : null,
+      openDays: Number.isFinite(data.dailyGreetingOpenDays)
+        ? Math.max(0, Math.floor(data.dailyGreetingOpenDays)) : null,
+      customCharacters: chars.length,
+      todos: todos.length,
+      petPacks: packs.length
+    };
+  }
+
+  // Restore plan against the current snapshot. Catalog keys are exact:
+  // present in backup -> set, absent -> remove (so restoring an older
+  // save really rolls back). Unknown current keys are preserved (a
+  // newer build's data must not be wiped by an older backup), unknown
+  // backup keys are restored. Excluded keys are never touched.
+  function planRestore(backup, currentSnapshot) {
+    var data = isPlainObject(backup) && isPlainObject(backup.data) ? backup.data : {};
+    var current = isPlainObject(currentSnapshot) ? currentSnapshot : {};
+    var set = {};
+    var remove = [];
+    Object.keys(data).forEach(function (key) {
+      if (isBackupKey(key)) set[key] = data[key];
+    });
+    SAVE_KEYS.forEach(function (key) {
+      if (!hasOwn(data, key) && hasOwn(current, key)) remove.push(key);
+    });
+    return {
+      set: set,
+      remove: remove.sort(),
+      setCount: Object.keys(set).length,
+      removeCount: remove.length
+    };
+  }
+
+  // ------------------------------------------------------ settings search
+  // focusId: element to scroll to + flash inside the wardrobe tab.
+  // Entries without focusId deep-link to their tab only.
+  var SETTINGS = Object.freeze([
+    { id: 'character', label: '切换角色', tabId: 'wardrobe', focusId: 'char-list', blurb: '团子 / 橘子 / 导入的角色之间切换', keywords: '角色 切换 换宠 团子 橘子 character' },
+    { id: 'accessories', label: '配件与对齐', tabId: 'wardrobe', focusId: 'acc-section', blurb: '墨镜、帽子等配件开关与位置微调', keywords: '配件 墨镜 帽子 饰品 对齐 微调 accessory' },
+    { id: 'scale', label: '宠物缩放大小', tabId: 'wardrobe', focusId: 'scale-row', blurb: '75% / 100% / 125% / 150% 四档', keywords: '大小 缩放 尺寸 scale zoom' },
+    { id: 'shadow', label: '脚底阴影', tabId: 'wardrobe', focusId: 'btn-pref-shadow', blurb: '脚底柔和椭圆形阴影开关', keywords: '阴影 影子 shadow' },
+    { id: 'quiet', label: '安静勿扰', tabId: 'wardrobe', focusId: 'btn-pref-quiet', blurb: '原地安静陪伴，不乱走不弹窗', keywords: '安静 勿扰 静音 打扰 quiet' },
+    { id: 'chime', label: '整点报时', tabId: 'wardrobe', focusId: 'btn-pref-chime', blurb: '每个整点敲小钟（默认关）', keywords: '报时 整点 钟 chime clock' },
+    { id: 'follow', label: '跟随光标', tabId: 'wardrobe', focusId: 'btn-pref-follow', blurb: '走到光标附近待着（默认关）', keywords: '跟随 光标 鼠标 follow cursor' },
+    { id: 'volkeys', label: '音量键反应', tabId: 'wardrobe', focusId: 'btn-pref-volkeys', blurb: '系统音量键让它竖耳，并同步音效音量（默认关）', keywords: '音量键 系统音量 volume keys' },
+    { id: 'daynight', label: '昼夜色温', tabId: 'wardrobe', focusId: 'btn-pref-daynight', blurb: '工具箱随时间切昼色 / 夜巡色', keywords: '昼夜 深色 夜间 主题 颜色 theme dark' },
+    { id: 'season', label: '季节环境', tabId: 'wardrobe', focusId: 'btn-pref-season', blurb: '花瓣 / 萤火 / 落叶 / 雪与夜间马灯', keywords: '季节 环境 粒子 雪 花瓣 马灯 season' },
+    { id: 'weather', label: '小镇天气', tabId: 'wardrobe', focusId: 'btn-pref-weather', blurb: '自动推导或手动晴 / 多云 / 雨 / 雪', keywords: '天气 下雨 下雪 晴 weather rain' },
+    { id: 'seasonpick', label: '锁定季节', tabId: 'wardrobe', focusId: 'btn-pref-seasonpick', blurb: '手动锁定春 / 夏 / 秋 / 冬', keywords: '季节 春夏秋冬 锁定' },
+    { id: 'finish', label: '绘本描边', tabId: 'wardrobe', focusId: 'btn-pref-finish', blurb: '绘本描边 / 贴纸白边 / 原像素三档', keywords: '描边 绘本 贴纸 像素 画风 finish' },
+    { id: 'sfx', label: '像素音效', tabId: 'wardrobe', focusId: 'btn-pref-sfx', blurb: '互动像素声开关（默认关）', keywords: '音效 声音 静音 sfx sound mute' },
+    { id: 'sfxvol', label: '音效音量', tabId: 'wardrobe', focusId: 'btn-pref-sfxvol', blurb: '像素音效音量档位', keywords: '音量 大小声 volume' },
+    { id: 'autoupd', label: '空闲自动热更', tabId: 'wardrobe', focusId: 'btn-pref-autoupd', blurb: '空闲时自动无感升级（关则只提醒）', keywords: '更新 热更新 升级 自动 update' },
+    { id: 'backup', label: '存档备份与恢复', tabId: 'wardrobe', focusId: 'save-vault-box', blurb: '全存档一键导出 / 导入，带校验', keywords: '备份 恢复 存档 导出 导入 迁移 换机 backup restore export' },
+    { id: 'shortcuts', label: '快捷键自定义', tabId: 'wardrobe', focusId: 'shortcut-box', blurb: '应用内快捷键改绑（不注册全局热键）', keywords: '快捷键 热键 键盘 改绑 shortcut hotkey' },
+    { id: 'pro', label: 'Pro 与试用', tabId: 'wardrobe', focusId: 'license-box', blurb: '价值页、7 天试用、激活与解绑', keywords: 'pro 试用 激活 价格 买断 license trial' },
+    { id: 'mischief', label: '通缉模式强度', tabId: 'mischief', blurb: '恶作剧三档：关 / 轻 / 闹（默认关）', keywords: '通缉 恶作剧 强度 关闭 mischief' },
+    { id: 'duo', label: '双宠搭档模式', tabId: 'duo-station', blurb: '常驻 / 串门、交换主副位、双人戏点播', keywords: '双宠 搭档 副宠 召唤 duo' },
+    { id: 'telegraph', label: '电报站本地入口', tabId: 'status-hook', blurb: '脚本 / AI 助手报信入口（默认关）', keywords: '电报 agent 状态入口 token 通知' },
+    { id: 'import', label: '导入自定义角色', tabId: 'importer', blurb: '图片 / 精灵图去底上桌', keywords: '导入 图片 自定义 上传 import' },
+    { id: 'rename', label: '给它改名', tabId: 'wardrobe', blurb: '点工具箱右上角 ? 打开帮助中心，底部重看入镇仪式即可改名', keywords: '改名 名字 起名 rename name' },
+    { id: 'language', label: '界面语言', tabId: 'wardrobe', focusId: 'btn-pref-lang', blurb: '中文 / English / Deutsch，英文含台词与内容，德语核心界面加 190 句台词、分享卡绘字三语', keywords: '语言 英文 english 德语 deutsch german language i18n 中文 台词 分享卡' },
+    { id: 'announce', label: '屏幕阅读器播报', tabId: 'wardrobe', focusId: 'btn-pref-announce', blurb: 'aria-live 播报宠物状态（默认关）', keywords: '无障碍 屏幕阅读器 播报 aria accessibility screen reader' }
+  ].map(function (s) { return Object.freeze(s); }));
+
+  function normalizeQuery(q) {
+    return cleanText(typeof q === 'string' ? q : '', 40).toLowerCase();
+  }
+  function searchSettings(query) {
+    var q = normalizeQuery(query);
+    if (!q) return SETTINGS.slice();
+    var scored = [];
+    SETTINGS.forEach(function (s, idx) {
+      var score = -1;
+      if (s.label.toLowerCase().indexOf(q) >= 0) score = 3;
+      else if (s.keywords.toLowerCase().indexOf(q) >= 0) score = 2;
+      else if (s.blurb.toLowerCase().indexOf(q) >= 0) score = 1;
+      if (score >= 0) scored.push({ entry: s, score: score, idx: idx });
+    });
+    scored.sort(function (a, b) { return b.score - a.score || a.idx - b.idx; });
+    return scored.map(function (s) { return s.entry; });
+  }
+
+  // ---------------------------------------------------------- shortcuts
+  var SHORTCUT_ACTIONS = Object.freeze([
+    { id: 'toggle-toolbox', label: '开关工具箱', defaultBinding: 'Alt+T', blurb: '打开 / 收起工具箱面板' },
+    { id: 'quiet', label: '安静勿扰开关', defaultBinding: 'Alt+Q', blurb: '原地安静陪伴与恢复活泼之间切换' },
+    { id: 'mute', label: '音效开关', defaultBinding: 'Alt+M', blurb: '像素音效开 / 关' },
+    { id: 'duo', label: '召唤 / 收回搭档', defaultBinding: 'Alt+D', blurb: '第二只同屏或回驿站休息' },
+    { id: 'reset-position', label: '宠物回桌面中央', defaultBinding: 'Alt+R', blurb: '找不到它时一键召回' },
+    { id: 'help', label: '打开帮助中心', defaultBinding: 'Alt+H', blurb: '玩法指南与设置入口' },
+    { id: 'settings-search', label: '搜索设置', defaultBinding: 'Alt+F', blurb: '跳到换装页的设置搜索框' },
+    { id: 'salute', label: '敬礼互动', defaultBinding: 'Alt+S', blurb: '让它敬个礼打招呼' }
+  ].map(function (a) { return Object.freeze(a); }));
+  var ACTION_IDS = {};
+  SHORTCUT_ACTIONS.forEach(function (a) { ACTION_IDS[a.id] = a; });
+
+  // Keys that must never become a binding: window/app control, editing
+  // keys, and the volume keys (owned by the separate opt-in in main.js).
+  var RESERVED_KEYS = {
+    Escape: true, Tab: true, Enter: true, ' ': true, Backspace: true,
+    Delete: true, Insert: true, Home: true, End: true,
+    PageUp: true, PageDown: true,
+    ArrowUp: true, ArrowDown: true, ArrowLeft: true, ArrowRight: true,
+    F5: true, F11: true, F12: true,
+    AudioVolumeUp: true, AudioVolumeDown: true, AudioVolumeMute: true,
+    VolumeUp: true, VolumeDown: true, VolumeMute: true,
+    Meta: true, Control: true, Alt: true, Shift: true, CapsLock: true
+  };
+  var RESERVED_COMBOS = {
+    'Ctrl+R': true, 'Ctrl+W': true, 'Ctrl+T': true, 'Ctrl+N': true,
+    'Ctrl+Q': true, 'Ctrl+Shift+R': true, 'Ctrl+Shift+W': true,
+    'Alt+F4': true, 'Alt+Tab': true
+  };
+
+  function normalizeKeyName(key) {
+    if (typeof key !== 'string' || !key) return '';
+    if (key.length === 1) return key.toUpperCase();
+    return key;
+  }
+
+  // Canonical binding string, e.g. "Ctrl+Shift+K", "Alt+T", "F8".
+  // Returns '' when the combo is not bindable; reason via validateBinding.
+  function canonicalBinding(parts) {
+    var p = isPlainObject(parts) ? parts : {};
+    var key = normalizeKeyName(p.key);
+    if (!key) return '';
+    var mods = [];
+    if (p.ctrl) mods.push('Ctrl');
+    if (p.alt) mods.push('Alt');
+    if (p.shift) mods.push('Shift');
+    return mods.concat([key]).join('+');
+  }
+
+  function validateBinding(binding) {
+    if (typeof binding !== 'string' || !binding) return { ok: false, reason: 'empty' };
+    if (RESERVED_COMBOS[binding]) return { ok: false, reason: 'reserved' };
+    var parts = binding.split('+');
+    var key = parts[parts.length - 1];
+    var mods = parts.slice(0, -1);
+    if (!key || RESERVED_KEYS[key]) return { ok: false, reason: 'reserved' };
+    var seen = {};
+    for (var i = 0; i < mods.length; i++) {
+      if (['Ctrl', 'Alt', 'Shift'].indexOf(mods[i]) < 0) return { ok: false, reason: 'bad-modifier' };
+      if (seen[mods[i]]) return { ok: false, reason: 'bad-modifier' };
+      seen[mods[i]] = true;
+    }
+    var isFKey = /^F([1-9]|1[0-2])$/.test(key);
+    var hasStrongMod = Boolean(seen.Ctrl || seen.Alt);
+    // Plain typing keys and Shift+letter are text input, never bindings.
+    if (!isFKey && !hasStrongMod) return { ok: false, reason: 'needs-modifier' };
+    if (key.length > 1 && !isFKey) return { ok: false, reason: 'bad-key' };
+    return { ok: true };
+  }
+
+  function bindingFromEvent(e) {
+    if (!e || typeof e.key !== 'string') return '';
+    if (e.metaKey) return ''; // Win/Cmd combos belong to the OS
+    var key = normalizeKeyName(e.key);
+    if (RESERVED_KEYS[key]) return '';
+    var binding = canonicalBinding({
+      key: key, ctrl: Boolean(e.ctrlKey), alt: Boolean(e.altKey),
+      shift: Boolean(e.shiftKey)
+    });
+    return validateBinding(binding).ok ? binding : '';
+  }
+
+  function defaultShortcuts() {
+    var out = {};
+    SHORTCUT_ACTIONS.forEach(function (a) { out[a.id] = a.defaultBinding; });
+    return out;
+  }
+
+  // Stored form: { actionId: binding|null } — null means explicitly
+  // unbound, missing means default. Conflicting or invalid stored
+  // bindings fall back to default (first action in catalog order wins).
+  function sanitizeShortcuts(raw) {
+    var out = defaultShortcuts();
+    if (!isPlainObject(raw)) return out;
+    var claimed = {};
+    SHORTCUT_ACTIONS.forEach(function (a) {
+      if (!hasOwn(raw, a.id)) {
+        if (claimed[out[a.id]]) out[a.id] = null;
+        else claimed[out[a.id]] = a.id;
+        return;
+      }
+      var v = raw[a.id];
+      if (v === null) { out[a.id] = null; return; }
+      if (typeof v === 'string' && validateBinding(v).ok && !claimed[v]) {
+        out[a.id] = v;
+        claimed[v] = a.id;
+      } else if (!claimed[out[a.id]]) {
+        claimed[out[a.id]] = a.id;
+      } else {
+        out[a.id] = null;
+      }
+    });
+    return out;
+  }
+
+  function assignShortcut(bindings, actionId, binding) {
+    var current = sanitizeShortcuts(bindings);
+    if (!ACTION_IDS[actionId]) return { ok: false, reason: 'unknown-action', bindings: current };
+    if (binding === null) {
+      current[actionId] = null;
+      return { ok: true, bindings: current };
+    }
+    var check = validateBinding(binding);
+    if (!check.ok) return { ok: false, reason: check.reason, bindings: current };
+    var conflict = null;
+    SHORTCUT_ACTIONS.forEach(function (a) {
+      if (a.id !== actionId && current[a.id] === binding) conflict = a.id;
+    });
+    if (conflict) {
+      return { ok: false, reason: 'conflict', conflictWith: conflict, bindings: current };
+    }
+    current[actionId] = binding;
+    return { ok: true, bindings: current };
+  }
+
+  function isEditableTarget(target) {
+    if (!target) return false;
+    if (target.isContentEditable) return true;
+    var tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  // eventLike: { key, ctrlKey, altKey, shiftKey, metaKey, repeat,
+  // isComposing, target } — a real KeyboardEvent satisfies this.
+  function matchShortcut(bindings, eventLike) {
+    if (!eventLike || eventLike.repeat || eventLike.isComposing) return null;
+    if (isEditableTarget(eventLike.target)) return null;
+    var binding = bindingFromEvent(eventLike);
+    if (!binding) return null;
+    var map = sanitizeShortcuts(bindings);
+    for (var i = 0; i < SHORTCUT_ACTIONS.length; i++) {
+      var a = SHORTCUT_ACTIONS[i];
+      if (map[a.id] === binding) return a.id;
+    }
+    return null;
+  }
+
+  return {
+    crc32: crc32,
+    canonicalStringify: canonicalStringify,
+    SAVE_GROUPS: SAVE_GROUPS,
+    SAVE_KEYS: SAVE_KEYS,
+    EXCLUDED_KEYS: EXCLUDED_KEYS,
+    isBackupKey: isBackupKey,
+    BACKUP_FORMAT: BACKUP_FORMAT,
+    BACKUP_VERSION: BACKUP_VERSION,
+    MAX_BACKUP_BYTES: MAX_BACKUP_BYTES,
+    buildBackup: buildBackup,
+    serializeBackup: serializeBackup,
+    backupFileName: backupFileName,
+    parseBackup: parseBackup,
+    previewBackup: previewBackup,
+    planRestore: planRestore,
+    SETTINGS: SETTINGS,
+    searchSettings: searchSettings,
+    SHORTCUT_ACTIONS: SHORTCUT_ACTIONS,
+    canonicalBinding: canonicalBinding,
+    validateBinding: validateBinding,
+    bindingFromEvent: bindingFromEvent,
+    defaultShortcuts: defaultShortcuts,
+    sanitizeShortcuts: sanitizeShortcuts,
+    assignShortcut: assignShortcut,
+    isEditableTarget: isEditableTarget,
+    matchShortcut: matchShortcut
+  };
+});

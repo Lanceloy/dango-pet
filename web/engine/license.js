@@ -47,6 +47,76 @@ window.PetApp = window.PetApp || {};
   };
   const listeners = [];
 
+  // R16 trial: one local 7-day Pro preview (commerce.js owns the terms).
+  // Paid Pro (isPro) and trial access are deliberately separate:
+  // hasProAccess() = paid || trial-active gates identity-layer features,
+  // while isPro() stays paid-only so badges/activation never lie.
+  let trial = { startedAt: 0, expiresAt: 0, lastSeenAt: 0, used: false };
+  let trialTimer = null;
+
+  function commerce() {
+    return (window.PetApp && window.PetApp.commerce) || null;
+  }
+  function sanitizeTrial(raw) {
+    const c = commerce();
+    if (c) return c.sanitizeTrial(raw);
+    // commerce.js loads before license.js; this fallback only guards a
+    // partially deployed bundle and never grants a longer trial.
+    const out = { startedAt: 0, expiresAt: 0, lastSeenAt: 0, used: false };
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const st = Number(raw.startedAt); const ex = Number(raw.expiresAt);
+      if (Number.isFinite(st) && st > 0 && Number.isFinite(ex) && ex > st) {
+        out.startedAt = st;
+        out.expiresAt = Math.min(ex, st + 7 * 24 * 60 * 60 * 1000);
+        out.used = true;
+      }
+      if (raw.used === true) out.used = true;
+      const ls = Number(raw.lastSeenAt);
+      if (Number.isFinite(ls) && ls > 0) out.lastSeenAt = ls;
+    }
+    return out;
+  }
+  function trialStatus(nowMs) {
+    const c = commerce();
+    if (c) return c.trialStatus(trial, nowMs);
+    const now = Math.max(nowMs || Date.now(), trial.lastSeenAt || 0);
+    if (!trial.used) return { status: 'available', startedAt: 0, expiresAt: 0, msLeft: 0, daysLeft: 0 };
+    if (trial.expiresAt > now) {
+      const msLeft = trial.expiresAt - now;
+      return { status: 'active', startedAt: trial.startedAt, expiresAt: trial.expiresAt,
+        msLeft, daysLeft: Math.max(1, Math.ceil(msLeft / 86400000)) };
+    }
+    return { status: 'expired', startedAt: trial.startedAt, expiresAt: trial.expiresAt, msLeft: 0, daysLeft: 0 };
+  }
+  function touchTrialClock() {
+    // Persist the high-water mark so a rolled-back clock cannot stretch
+    // the trial across restarts. Only writes when it actually advances
+    // by a minute, to avoid storage churn on every gate check.
+    const now = Date.now();
+    if (trial.used && now > (trial.lastSeenAt || 0) + 60000) {
+      trial.lastSeenAt = now;
+      saveState();
+    }
+  }
+  function scheduleTrialExpiry() {
+    if (trialTimer) { clearTimeout(trialTimer); trialTimer = null; }
+    const st = trialStatus();
+    if (st.status !== 'active') return;
+    // Cap the timer; hasProAccess() re-checks on every gate anyway.
+    trialTimer = setTimeout(() => {
+      trialTimer = null;
+      touchTrialClock();
+      emitChange();
+      scheduleTrialExpiry(); // 6h cap: re-arm until the real expiry
+    }, Math.min(st.msLeft + 250, 6 * 60 * 60 * 1000));
+    if (trialTimer && typeof trialTimer.unref === 'function') trialTimer.unref();
+  }
+  function normalizeKey(rawKey) {
+    // Paste-friendly: drop whitespace anywhere, upper-case. The server
+    // remains the authority on validity.
+    return String(rawKey || '').replace(/\s+/g, '').toUpperCase().slice(0, 128);
+  }
+
   function generateDeviceId() {
     if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
       const bytes = new Uint8Array(6);
@@ -207,7 +277,17 @@ window.PetApp = window.PetApp || {};
       activatedAt: state.activatedAt,
       provider: state.provider || '',
       freeCustomCharLimit: CONFIG.freeCustomCharLimit,
-      apiConfigured: isHttpsApiBase()
+      apiConfigured: isHttpsApiBase(),
+      // Mirror isPro()'s grace/expiry checks without its side effects,
+      // so the badge never claims access the gates would deny.
+      hasProAccess: (Boolean(state.isPro) && state.provider === 'demo') ||
+        (Boolean(state.isPro) &&
+          (parseExpiryMs(state.expiresAt) === null || Date.now() <= parseExpiryMs(state.expiresAt)) &&
+          typeof state.verifiedAt === 'number' &&
+          state.verifiedAt <= Date.now() + 5 * 60 * 1000 &&
+          (Date.now() - state.verifiedAt) <= OFFLINE_GRACE_MS) ||
+        trialStatus().status === 'active',
+      trial: trialStatus()
     };
   }
 
@@ -225,7 +305,8 @@ window.PetApp = window.PetApp || {};
         verifiedAt: canPersistPro ? state.verifiedAt : null,
         expiresAt: canPersistPro ? state.expiresAt : null,
         token: isValidToken(state.token) ? state.token : null,
-        provider: canPersistPro ? state.provider : ''
+        provider: canPersistPro ? state.provider : '',
+        trial: sanitizeTrial(trial)
       };
       storageRef.set('license', snapshot);
       if (typeof storageRef.flush === 'function') storageRef.flush();
@@ -365,6 +446,7 @@ window.PetApp = window.PetApp || {};
 
       clearLicenseFields();
       state.deviceId = '';
+      trial = sanitizeTrial(saved && typeof saved === 'object' ? saved.trial : null);
 
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         if (typeof saved.deviceId === 'string' && DEVICE_ID_RE.test(saved.deviceId)) {
@@ -410,6 +492,8 @@ window.PetApp = window.PetApp || {};
       }
       if (dirty) saveState();
 
+      touchTrialClock();
+      scheduleTrialExpiry();
       startPeriodicVerify();
       if (state.isPro && CONFIG.requireSignedToken) {
         // Restored Pro must prove its token signature before it counts.
@@ -461,18 +545,54 @@ window.PetApp = window.PetApp || {};
       return true;
     },
 
+    // Paid Pro OR an active trial. Trial expiry never locks characters
+    // already imported — this gate only pauses *adding* beyond the free
+    // limit, and companionship features never consult it at all.
+    hasProAccess() {
+      if (this.isPro()) return true;
+      touchTrialClock();
+      return trialStatus().status === 'active';
+    },
+
+    getTrialStatus() {
+      return trialStatus();
+    },
+
+    startTrial() {
+      if (this.isPro()) {
+        return { ok: false, code: 'already-pro', message: '已经是 Pro 啦，不用试用。' };
+      }
+      const st = trialStatus();
+      if (st.status === 'active') {
+        return { ok: false, code: 'trial-active', message: `Pro 试用已经在进行中，还剩 ${st.daysLeft} 天。` };
+      }
+      if (st.status === 'expired') {
+        return { ok: false, code: 'trial-used', message: '这台设备已经试用过啦。陪伴功能一直免费，Pro 只解锁不限量导入与宠物包导出。' };
+      }
+      const c = commerce();
+      trial = c ? c.startTrialRecord(Date.now())
+        : { startedAt: Date.now(), expiresAt: Date.now() + 7 * 86400000, lastSeenAt: Date.now(), used: true };
+      saveState();
+      scheduleTrialExpiry();
+      emitChange();
+      return { ok: true, code: 'trial-started', message: 'Pro 试用已开启，7 天内不限量导入与宠物包导出全开放。到期不锁陪伴，已导入的角色也不会被收走。' };
+    },
+
     canAddCustomCharacter(currentCustomCount) {
-      if (this.isPro()) return { allowed: true };
+      if (this.hasProAccess()) return { allowed: true };
       if (currentCustomCount < CONFIG.freeCustomCharLimit) return { allowed: true };
+      const tried = trialStatus().status === 'expired';
       return {
         allowed: false,
-        reason: `免费版最多导入 ${CONFIG.freeCustomCharLimit} 个自定义角色，升级 Pro 即可解锁无限导入与角色包导出！`
+        reason: tried
+          ? `免费版最多导入 ${CONFIG.freeCustomCharLimit} 个自定义角色（已导入的都还在，不会被锁）。升级 Pro 即可继续不限量导入与导出宠物包。`
+          : `免费版最多导入 ${CONFIG.freeCustomCharLimit} 个自定义角色。可以先在「换装」页免费试用 Pro 7 天，或升级 Pro 解锁无限导入与角色包导出！`
       };
     },
 
     async activate(rawKey) {
-      const key = String(rawKey || '').trim().toUpperCase();
-      if (!key) return { ok: false, message: '请输入激活码' };
+      const key = normalizeKey(rawKey);
+      if (!key) return { ok: false, code: 'empty', message: '请输入激活码（粘贴时带空格也没关系）' };
 
       // 1. 本地演示测试码（开发调试用，正式版把 enableDemoKey 设为 false）
       if (CONFIG.enableDemoKey && key === CONFIG.demoKey) {
@@ -485,14 +605,14 @@ window.PetApp = window.PetApp || {};
         state.token = null;
         saveState();
         emitChange();
-        return { ok: true, message: '演示 Pro 授权已激活！（上线前请关闭 enableDemoKey）' };
+        return { ok: true, code: 'demo', message: '演示 Pro 授权已激活！（上线前请关闭 enableDemoKey）' };
       }
 
       // 2. 走 Cloudflare Worker 在线校验（仅限 HTTPS）
       if (!isHttpsApiBase()) {
         return {
-          ok: false,
-          message: `尚未配置有效的 HTTPS 云端校验地址`
+          ok: false, code: 'not-configured',
+          message: '激活服务尚未配置好，先用免费版陪伴功能不受影响。'
         };
       }
 
@@ -504,13 +624,15 @@ window.PetApp = window.PetApp || {};
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
-          return { ok: false, message: data.message || '激活码无效或已达到绑定设备上限' };
+          const serverMsg = typeof data.message === 'string' ? data.message.slice(0, 160) : '';
+          return { ok: false, code: res.status === 409 ? 'device-limit' : 'invalid-key',
+            message: serverMsg || '激活码无效，或已达到绑定设备上限。检查一下有没有抄错字符，或先解绑旧设备。' };
         }
         if (!isValidToken(data.token)) {
-          return { ok: false, message: '服务端未返回有效授权凭证，请稍后重试' };
+          return { ok: false, code: 'bad-token', message: '服务端未返回有效授权凭证，请稍后重试；免费陪伴功能不受影响。' };
         }
         if (!(await tokenGrantsPro(data.token.trim()))) {
-          return { ok: false, message: '授权凭证签名校验失败，请更新桌宠或联系支持' };
+          return { ok: false, code: 'bad-signature', message: '授权凭证签名校验失败，请更新桌宠或联系支持。' };
         }
 
         state.isPro = true;
@@ -524,9 +646,9 @@ window.PetApp = window.PetApp || {};
         state.provider = typeof data.provider === 'string' ? data.provider.slice(0, 32) : 'cloud';
         saveState();
         emitChange();
-        return { ok: true, message: data.message || 'Pro 授权激活成功！感谢支持~' };
+        return { ok: true, code: 'activated', message: (typeof data.message === 'string' && data.message.slice(0, 160)) || 'Pro 授权激活成功！感谢支持~' };
       } catch (err) {
-        return { ok: false, message: '网络连接失败或超时，请稍后重试' };
+        return { ok: false, code: 'network', message: '网络连接失败或超时，激活码还没被使用，联网后重试即可。' };
       }
     },
 
@@ -552,6 +674,8 @@ window.PetApp = window.PetApp || {};
       parseTokenStructure,
       verifySignedToken,
       OFFLINE_GRACE_MS,
+      normalizeKey,
+      trialStatus: () => trialStatus(),
       config: CONFIG
     },
 

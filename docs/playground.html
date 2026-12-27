@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="DangoPet 团子动作墙 — 在网页里试全部 13 招：摸头、抛起、爬边、挂顶、双宠剧场。">
+<title>DangoPet 团子 · 动作墙</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap-wide topbar-in">
+    <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">团</span>DangoPet 团子</a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a href="index.html" data-zh="返回官网" data-en="Back to site">返回官网</a>
+      <a href="privacy.html" data-zh="隐私说明" data-en="Privacy">隐私说明</a>
+    </nav>
+    <div class="top-actions">
+      <button type="button" class="chip" data-lang-btn="zh" aria-pressed="true">中文</button>
+      <button type="button" class="chip" data-lang-btn="en" aria-pressed="false">EN</button>
+      <button type="button" class="chip" data-lang-btn="de" aria-pressed="false">DE</button>
+      <a class="btn btn-sm" href="#" data-download data-zh="带它回家 · Windows 版" data-en="Take them home · Windows">带它回家 · Windows 版</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap-wide">
+  <div class="pg-grid">
+    <div>
+      <div class="stage-frame" data-stage="playground">
+        <div class="stage-bar">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="stage-title" data-zh="动作墙 · 网页简化演出" data-en="Action Wall · simplified web show">动作墙 · 网页简化演出</span>
+          <span class="spacer"></span>
+          <button type="button" class="chip" data-night-toggle role="switch" aria-checked="false"
+                  data-zh="日光桌面" data-en="Daylight desk">日光桌面</button>
+          <button type="button" class="chip" data-pause-toggle aria-pressed="false"
+                  data-zh="暂停" data-en="Pause">暂停</button>
+        </div>
+        <div class="stage">
+          <canvas role="img" aria-label="互动舞台：点击团子摸头，按住拖拽抛起；右侧木牌点选全部 13 个动作"></canvas>
+          <div class="stage-bubble" role="status" aria-live="polite"></div>
+        </div>
+        <div class="stage-status">
+          <span data-stage-status data-zh="点一块木牌，或者直接摸它、拖它。" data-en="Press a plaque, or pat and drag the pet directly.">点一块木牌，或者直接摸它、拖它。</span>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <div class="seg" role="group" aria-label="舞台控制">
+          <button type="button" class="chip" data-duo-toggle aria-pressed="false"
+                  data-zh="叫小橘同台" data-en="Bring Xiaoju on stage">叫小橘同台</button>
+          <span class="small muted" style="align-self:center" data-zh="慢放看弹簧：" data-en="Slow-mo:">慢放看弹簧：</span>
+          <button type="button" class="chip" data-speed="0.25" aria-pressed="false">0.25×</button>
+          <button type="button" class="chip" data-speed="0.5" aria-pressed="false">0.5×</button>
+          <button type="button" class="chip" data-speed="1" aria-pressed="true">1×</button>
+          <button type="button" class="chip" data-speed="1.5" aria-pressed="false">1.5×</button>
+        </div>
+        <p class="small muted" style="margin-top:12px"
+           data-zh="13 招在 Windows 桌面版里全部实装；网页舞台是简化演出，角色绘制与桌面版同源（团子程序化像素 + 小橘精灵图）。快捷键：P 摸头 · T 抛起 · N 切日夜。番茄钟在网页里是加速演示，桌面版是真实计时。"
+           data-en="All 13 moves ship in the Windows app; this web stage is a simplified show using the same character rendering. Keys: P pat · T toss · N day/night. The web Pomodoro is sped up; the desktop one keeps real time.">13 招在 Windows 桌面版里全部实装；网页舞台是简化演出，角色绘制与桌面版同源（团子程序化像素 + 小橘精灵图）。快捷键：P 摸头 · T 抛起 · N 切日夜。番茄钟在网页里是加速演示，桌面版是真实计时。</p>
+        <p class="small" style="margin-top:10px">
+          <span data-zh="网页只能演一会儿，带回 Windows 桌面它就能趴在你窗口边提醒喝水。" data-en="The web show ends; on your Windows desktop they stay by your windows and nudge you to drink water.">网页只能演一会儿，带回 Windows 桌面它就能趴在你窗口边提醒喝水。</span>
+          <span class="verify" data-zh="[下载链接需核实]" data-en="[download link TBD]">[下载链接需核实]</span>
+        </p>
+      </div>
+    </div>
+    <div class="pg-side" data-action-wall></div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap-wide footer-in">
+    <span>DangoPet 团子 · v1.2.0</span>
+    <a href="index.html" data-zh="官网" data-en="Home">官网</a>
+    <a href="privacy.html" data-zh="隐私说明" data-en="Privacy">隐私说明</a>
+    <span class="spacer"></span>
+    <span data-zh="本页零外部请求：不加载第三方字体、统计或广告" data-en="Zero external requests on this page: no third-party fonts, analytics or ads">本页零外部请求：不加载第三方字体、统计或广告</span>
+  </div>
+</footer>
+<div class="toast" role="status" aria-live="polite"></div>
+<script src="../web/characters/registry.js"></script>
+<script src="../web/characters/cowboy-panda.js"></script>
+<script src="assets/stage.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

@@ -2,11 +2,12 @@ window.PetApp = window.PetApp || {};
 
 window.PetApp.tools.register({
   id: 'wardrobe',
-  tabLabel: '🎨 换装',
+  tabLabel: '换装',
   order: 4,
 
   mount(container, api) {
     container.innerHTML = `
+      <div id="settings-search-mount"></div>
       <div class="section-label"><span>切换桌宠角色</span><span id="char-count"></span></div>
       <div id="wardrobe-undo-bar" class="wardrobe-undo-bar hidden">
         <span id="wardrobe-undo-text">已删除角色</span>
@@ -19,7 +20,7 @@ window.PetApp.tools.register({
 
       <div id="bond-section" class="bond-box" style="display:none;">
         <div class="bond-head">
-          <span id="bond-title">💞 心动契约 · Lv.1</span>
+          <span id="bond-title">心动契约 · Lv.1</span>
           <span id="bond-value">15 / 100</span>
         </div>
         <div class="bond-bar-track">
@@ -30,10 +31,10 @@ window.PetApp.tools.register({
 
       <div id="skill-section" class="skill-box" style="display:none;">
         <div class="skill-head">
-          <span>⚡ 专属技能 · 十万伏特</span>
+          <span>专属技能 · 十万伏特</span>
           <span id="skill-state-tag">待命</span>
         </div>
-        <button class="px-btn thunder-btn" id="btn-thunderbolt-toggle" style="width:100%;">⚡ 开启十万伏特（点哪电哪）</button>
+        <button class="px-btn thunder-btn" id="btn-thunderbolt-toggle" style="width:100%;">开启十万伏特（点哪电哪）</button>
         <div class="skill-hint">开启后左键点击或按住拖动屏幕任意位置放电，右键或按 ESC 退出</div>
       </div>
 
@@ -44,15 +45,15 @@ window.PetApp.tools.register({
         <div id="acc-tune-box" class="acc-tune-box" style="display:none;">
           <div class="acc-tune-head">
             <div class="acc-tune-tabs">
-              <button class="acc-tune-tab selected" id="tune-tab-shades" data-group="shades">🕶️ 墨镜对齐</button>
-              <button class="acc-tune-tab" id="tune-tab-headgear" data-group="headgear">👑 头饰对齐</button>
+              <button class="acc-tune-tab selected" id="tune-tab-shades" data-group="shades">墨镜对齐</button>
+              <button class="acc-tune-tab" id="tune-tab-headgear" data-group="headgear">头饰对齐</button>
             </div>
             <button class="icon-btn" id="btn-tune-reset" title="恢复智能自动对齐">↺ 复位</button>
           </div>
           <div class="acc-tune-stage-wrap">
             <canvas id="acc-tune-canvas" class="acc-tune-canvas" width="108" height="108" title="直接点击或拖动到眼睛/帽顶位置即可精准对齐"></canvas>
             <div class="acc-tune-sliders">
-              <div class="acc-tune-tip" id="acc-tune-tip">👆 直接点击或拖动左图到眼睛位置</div>
+              <div class="acc-tune-tip" id="acc-tune-tip">直接点击或拖动左图到眼睛位置</div>
               <div class="acc-tune-row">
                 <span class="acc-tune-lbl">左右</span>
                 <input type="range" id="tune-dx" class="acc-slider" min="-90" max="90" step="1" value="0" />
@@ -84,26 +85,58 @@ window.PetApp.tools.register({
 
       <div class="section-label"><span>桌面体验偏好</span></div>
       <div class="acc-grid" style="margin-bottom:8px;">
-        <button class="acc-toggle" id="btn-pref-shadow" title="开启或关闭脚底的柔和椭圆形阴影">🌫️ 脚底阴影</button>
-        <button class="acc-toggle" id="btn-pref-quiet" title="开启后宠物原地安静陪伴，不乱走、不主动弹窗">🤫 安静勿扰</button>
-        <button class="acc-toggle" id="btn-pref-chime" title="默认关闭；开启后每个整点敲小钟报时，安静勿扰时自动静音不补演">🔔 整点报时: 关</button>
-        <button class="acc-toggle" id="btn-pref-follow" title="默认关闭；开启后团子会走到光标附近待着，不遮挡点击位置">🐾 跟随光标: 关</button>
-        <button class="acc-toggle" id="btn-pref-volkeys" title="默认关闭；开启后按系统音量键时宠物竖耳叫一声（Windows 下可能拦截系统音量键，请实机确认）">🔊 音量键反应: 关</button>
-        <button class="acc-toggle full-span" id="btn-pref-autoupd" title="后台每30分钟静默检测云端热更新；开启时会在你空闲时自动无感升级，关闭则仅弹条提醒">🔄 空闲自动热更: 开</button>
+        <button class="acc-toggle" id="btn-pref-shadow" title="开启或关闭脚底的柔和椭圆形阴影">脚底阴影</button>
+        <button class="acc-toggle" id="btn-pref-quiet" title="开启后宠物原地安静陪伴，不乱走、不主动弹窗">安静勿扰</button>
+        <button class="acc-toggle" id="btn-pref-chime" title="默认关闭；开启后每个整点敲小钟报时，安静勿扰时自动静音不补演">整点报时: 关</button>
+        <button class="acc-toggle" id="btn-pref-follow" title="默认关闭；开启后团子会走到光标附近待着，不遮挡点击位置">跟随光标: 关</button>
+        <button class="acc-toggle" id="btn-pref-volkeys" title="默认关闭；开启后按系统音量键时宠物竖耳叫一声（Windows 下可能拦截系统音量键，请实机确认）">音量键反应: 关</button>
+        <button class="acc-toggle" id="btn-pref-daynight" title="开启后工具箱与气泡随时间切换奶油纸昼色与夜巡蓝灯火色；关闭则常驻昼色">昼夜色温: 开</button>
+        <button class="acc-toggle" id="btn-pref-season" title="四季环境粒子（春花瓣/夏萤火/秋落叶/冬雪）、节日小道具与夜间马灯；安静勿扰与减少动态效果时自动抑制">季节环境: 开</button>
+        <button class="acc-toggle" id="btn-pref-weather" title="小镇天气：自动=按季节与日期本地推导（非实时天气、不联网），也可手动指定晴/多云/雨/雪">小镇天气: 自动</button>
+        <button class="acc-toggle" id="btn-pref-seasonpick" title="季节：自动=按本地日期，也可手动锁定春/夏/秋/冬看对应环境">季节: 自动</button>
+        <button class="acc-toggle" id="btn-pref-finish" title="角色本体绘本化：暖棕描边+水彩纸纹 / 贴纸白边 / 原像素，帽子尾环橘子识别不变">绘本描边: 绘本</button>
+        <button class="acc-toggle" id="btn-pref-sfx" title="程序化像素音效，默认关；开启后互动/完成/落地有轻量像素声，安静勿扰时仍静音">像素音效: 关</button>
+        <button class="acc-toggle" id="btn-pref-sfxvol" title="像素音效音量档位；开启音量键反应后系统音量键也会同步调整">音效音量: 70%</button>
+        <button class="acc-toggle full-span" id="btn-pref-autoupd" title="后台每30分钟静默检测云端热更新；开启时会在你空闲时自动无感升级，关闭则仅弹条提醒">空闲自动热更: 开</button>
+        <button class="acc-toggle" id="btn-pref-lang" title="切换界面语言（中文 / English / Deutsch），英文含台词与内容，德语含核心界面、商店/明信片/帮助中心、换装/设置/导入页与全内容台词">语言: 中文</button>
+        <button class="acc-toggle" id="btn-pref-announce" title="开启后用 aria-live 播报宠物状态变化（心情/精力/亲密度/休息/任务提醒），默认关；安静勿扰时只播重要提醒">屏幕阅读器播报: 关</button>
       </div>
       <div id="cursor-diagnostics" style="font-size:11px;opacity:.75;margin:2px 0 8px;cursor:pointer;" title="点击刷新光标轮询自检">光标自检：点击刷新</div>
 
+      <div id="settings-care-mount"></div>
+
       <div class="license-box" id="license-box">
         <div class="license-head">
-          <span id="lic-badge">🆓 免费版</span>
-          <button class="icon-btn" id="btn-toggle-lic">🔑 激活 Pro</button>
+          <span id="lic-badge">免费版</span>
+          <button class="icon-btn" id="btn-toggle-lic">Pro 价值页</button>
         </div>
         <div class="license-form hidden" id="lic-form">
+          <p class="lic-promise" id="lic-promise"></p>
+          <div class="lic-compare">
+            <div class="lic-col">
+              <div class="lic-col-title">免费版</div>
+              <ul class="lic-list" id="lic-free-list"></ul>
+            </div>
+            <div class="lic-col pro">
+              <div class="lic-col-title">Pro</div>
+              <ul class="lic-list" id="lic-pro-list"></ul>
+            </div>
+          </div>
+          <div class="lic-price" id="lic-price"></div>
+          <div class="lic-trial-row">
+            <button class="px-btn" id="btn-lic-trial" type="button">免费试用 Pro 7 天</button>
+            <span class="lic-trial-status" id="lic-trial-status" role="status"></span>
+          </div>
           <div class="todo-input-row" style="margin:6px 0 4px;">
-            <input type="text" class="px-input" id="lic-input" placeholder="输入 Pro 激活码..." />
+            <input type="text" class="px-input" id="lic-input" placeholder="粘贴 Pro 激活码（带空格也没关系）" autocomplete="off" spellcheck="false" aria-label="Pro 激活码" />
             <button class="px-btn primary" style="flex:0 0 auto;" id="btn-lic-activate">激活</button>
           </div>
-          <div class="imp-status" id="lic-msg"></div>
+          <div class="lic-device-row">
+            <span>本机设备标识 <code id="lic-device">—</code></span>
+            <button class="icon-btn" id="btn-lic-copy-device" type="button" title="复制设备标识，联系支持时用">复制</button>
+          </div>
+          <p class="lic-note">激活只联网校验激活码与设备标识；之后离线有 14 天宽限期，联网时自动复验。解绑后这台设备回到免费版，陪伴与已导入角色都不受影响。</p>
+          <div class="imp-status" id="lic-msg" role="status" aria-live="polite"></div>
         </div>
       </div>
 
@@ -112,6 +145,13 @@ window.PetApp.tools.register({
         <button class="icon-btn" id="btn-hot-reload" style="display:none;">↻ 检查更新</button>
       </div>
     `;
+
+    // R21: settings search (top) + backup/shortcuts block (above Pro).
+    // Optional host: if the module failed to load the wardrobe still works.
+    if (window.PetApp.settingsCare) {
+      window.PetApp.settingsCare.mountSearch(container.querySelector('#settings-search-mount'), api);
+      window.PetApp.settingsCare.mountCare(container.querySelector('#settings-care-mount'), api);
+    }
 
     const charListEl = container.querySelector('#char-list');
     const charCountEl = container.querySelector('#char-count');
@@ -151,6 +191,15 @@ window.PetApp.tools.register({
     const btnPrefFollow = container.querySelector('#btn-pref-follow');
     const cursorDiagEl = container.querySelector('#cursor-diagnostics');
     const btnPrefAutoUpd = container.querySelector('#btn-pref-autoupd');
+    const btnPrefDayNight = container.querySelector('#btn-pref-daynight');
+    const btnPrefSeason = container.querySelector('#btn-pref-season');
+    const btnPrefWeather = container.querySelector('#btn-pref-weather');
+    const btnPrefSeasonPick = container.querySelector('#btn-pref-seasonpick');
+    const btnPrefFinish = container.querySelector('#btn-pref-finish');
+    const btnPrefSfx = container.querySelector('#btn-pref-sfx');
+    const btnPrefSfxVol = container.querySelector('#btn-pref-sfxvol');
+    const btnPrefLang = container.querySelector('#btn-pref-lang');
+    const btnPrefAnnounce = container.querySelector('#btn-pref-announce');
     const shellStatusEl = container.querySelector('#shell-status');
     const hotReloadBtn = container.querySelector('#btn-hot-reload');
 
@@ -160,6 +209,16 @@ window.PetApp.tools.register({
     const licInput = container.querySelector('#lic-input');
     const btnLicActivate = container.querySelector('#btn-lic-activate');
     const licMsg = container.querySelector('#lic-msg');
+    const licPromise = container.querySelector('#lic-promise');
+    const licFreeList = container.querySelector('#lic-free-list');
+    const licProList = container.querySelector('#lic-pro-list');
+    const licPrice = container.querySelector('#lic-price');
+    const btnLicTrial = container.querySelector('#btn-lic-trial');
+    const licTrialStatus = container.querySelector('#lic-trial-status');
+    const licDevice = container.querySelector('#lic-device');
+    const btnLicCopyDevice = container.querySelector('#btn-lic-copy-device');
+    let licDeactivateArmed = false;
+    let licDeactivateTimer = null;
 
 
     // Bounded LRU thumbnail cache (34x34 offscreen canvases) + incremental card map
@@ -232,6 +291,7 @@ window.PetApp.tools.register({
 
     function clearDeleteConfirm() {
       clearTimeout(confirmDeleteTimer);
+      clearTimeout(licDeactivateTimer);
       confirmDeleteTimer = null;
       if (confirmDeleteId && cardMap.has(confirmDeleteId)) {
         const entry = cardMap.get(confirmDeleteId);
@@ -311,15 +371,15 @@ window.PetApp.tools.register({
       }
       const info = activeChar.getAffection(api.storage);
       bondSectionEl.style.display = 'block';
-      bondTitleEl.textContent = `💞 心动契约 · ${info.title}`;
+      bondTitleEl.textContent = `心动契约 · ${info.title}`;
       bondValueEl.textContent = `${info.value} / ${info.max}`;
       const pct = info.max > 0 ? (info.value / info.max) * 100 : 0;
       bondBarFillEl.style.width = `${Math.max(4, Math.min(100, pct))}%`;
       if (info.level >= 3) {
-        bondHintEl.textContent = '✨ 契约已达最高阶：解锁专属偏爱台词与高频魅惑互动！';
+        bondHintEl.textContent = '契约已达最高阶：解锁专属偏爱台词与高频魅惑互动！';
       } else {
         const need = Math.max(1, info.next - info.value);
-        bondHintEl.textContent = `再提升 ${need} 点解锁下一阶段（连点3次有隐藏施法彩蛋✨）`;
+        bondHintEl.textContent = `再提升 ${need} 点解锁下一阶段（连点3次有隐藏施法彩蛋）`;
       }
     };
 
@@ -328,11 +388,11 @@ window.PetApp.tools.register({
       if (activeChar && activeChar.hasThunderbolt && typeof api.getThunderboltMode === 'function') {
         const tbOn = api.getThunderboltMode();
         skillSectionEl.style.display = 'block';
-        skillStateTagEl.textContent = tbOn ? '⚡ 瞄准中' : '待命';
+        skillStateTagEl.textContent = tbOn ? '瞄准中' : '待命';
         btnThunderboltToggle.classList.toggle('active', tbOn);
         btnThunderboltToggle.textContent = tbOn
-          ? '✖ 退出十万伏特瞄准模式'
-          : '⚡ 开启十万伏特（点哪电哪）';
+          ? '× 退出十万伏特瞄准模式'
+          : '开启十万伏特（点哪电哪）';
       } else {
         skillSectionEl.style.display = 'none';
       }
@@ -349,16 +409,60 @@ window.PetApp.tools.register({
     const renderLicense = () => {
       if (!window.PetApp.license) return;
       const st = window.PetApp.license.getState();
+      const commerce = window.PetApp.commerce || null;
+      const trial = st.trial || { status: 'available', daysLeft: 0 };
       if (st.isPro) {
-        licBadge.textContent = `👑 Pro (${st.keyMask})`;
-        btnToggleLic.textContent = '解绑';
-        licForm.classList.add('hidden');
+        licBadge.textContent = `Pro (${st.keyMask || '已激活'})`;
+        btnToggleLic.textContent = licDeactivateArmed ? '再点一次确认解绑' : '解绑这台设备';
+      } else if (trial.status === 'active') {
+        licBadge.textContent = `Pro 试用中 · 还剩 ${trial.daysLeft} 天`;
+        btnToggleLic.textContent = 'Pro 价值页';
       } else {
-        licBadge.textContent = `🆓 免费版 (可导 ${st.freeCustomCharLimit} 个)`;
-        btnToggleLic.textContent = '🔑 激活 Pro';
+        licBadge.textContent = `免费版 (可导入 ${st.freeCustomCharLimit} 个)`;
+        btnToggleLic.textContent = 'Pro 价值页';
       }
+      // Value page content comes from commerce.js, the same catalog the
+      // landing page mirrors — one fact source, no drifting promises.
+      if (commerce && licFreeList && !licFreeList.dataset.built) {
+        licFreeList.dataset.built = '1';
+        licPromise.textContent = commerce.COMPANION_PROMISE.zh;
+        commerce.FREE_FEATURES.forEach((f) => {
+          const li = document.createElement('li');
+          li.textContent = f.zh;
+          licFreeList.appendChild(li);
+        });
+        commerce.PRO_FEATURES.forEach((f) => {
+          const li = document.createElement('li');
+          li.textContent = f.zh;
+          licProList.appendChild(li);
+        });
+        licPrice.textContent = `${commerce.PRICING.rangeZh} · ${commerce.PRICING.pendingZh} · ${commerce.PRICING.purchaseZh}`;
+      }
+      if (licTrialStatus) {
+        licTrialStatus.textContent = commerce
+          ? commerce.trialStatusText(trial, 'zh')
+          : '';
+      }
+      if (btnLicTrial) {
+        const canTrial = !st.isPro && trial.status === 'available';
+        btnLicTrial.disabled = !canTrial;
+        btnLicTrial.textContent = st.isPro
+          ? '已是 Pro'
+          : trial.status === 'active'
+            ? `试用中 · 还剩 ${trial.daysLeft} 天`
+            : trial.status === 'expired'
+              ? '试用已结束'
+              : `免费试用 Pro ${commerce ? commerce.TRIAL_DAYS : 7} 天`;
+      }
+      if (licDevice) licDevice.textContent = st.deviceId || '—';
     };
 
+    const setPrefLabel = (btn, icon, text) => {
+      if (!btn) return;
+      btn.textContent = '';
+      if (window.PetApp.iconSet) btn.appendChild(window.PetApp.iconSet.iconSpan(document, icon, 13));
+      btn.appendChild(document.createTextNode(text));
+    };
     const renderPrefs = () => {
       const shOn = api.getShadowEnabled();
       const qOn = api.getQuietMode();
@@ -367,32 +471,96 @@ window.PetApp.tools.register({
       const isElectronShell = Boolean(window.desktopPet && window.desktopPet.isElectron);
       const autoOn = typeof api.getAutoUpdate === 'function' ? api.getAutoUpdate() : true;
       btnPrefShadow.classList.toggle('on', shOn);
-      btnPrefShadow.textContent = shOn ? '🌫️ 脚底阴影: 开' : '🌫️ 脚底阴影: 关';
+      setPrefLabel(btnPrefShadow, 'shadow', shOn ? '脚底阴影: 开' : '脚底阴影: 关');
+      if (btnPrefLang && window.PetApp.getUiLocale) {
+        const loc = window.PetApp.getUiLocale();
+        btnPrefLang.textContent = '语言: ' +
+          (loc === 'en' ? 'English' : (loc === 'de' ? 'Deutsch' : '中文'));
+      }
       btnPrefQuiet.classList.toggle('on', qOn);
-      btnPrefQuiet.textContent = qOn ? '🤫 安静勿扰: 开' : '🤫 安静勿扰: 关';
+      setPrefLabel(btnPrefQuiet, 'quiet', qOn ? '安静勿扰: 开' : '安静勿扰: 关');
       if (btnPrefChime) {
         btnPrefChime.classList.toggle('on', chimeOn);
-        btnPrefChime.textContent = chimeOn ? '🔔 整点报时: 开' : '🔔 整点报时: 关';
+        setPrefLabel(btnPrefChime, 'bell', chimeOn ? '整点报时: 开' : '整点报时: 关');
       }
       if (btnPrefVolKeys) {
         const volErr = typeof api.getVolumeReactError === 'function' ? api.getVolumeReactError() : '';
         btnPrefVolKeys.classList.toggle('on', isElectronShell && volOn);
         btnPrefVolKeys.disabled = !isElectronShell;
-        btnPrefVolKeys.title = volErr || '开启后按系统音量键时团子会竖耳回应';
-        btnPrefVolKeys.textContent = !isElectronShell
-          ? '🔊 音量键反应: 仅桌面'
-          : (volOn ? '🔊 音量键反应: 开' : (volErr ? '🔊 音量键反应: 关（注册失败）' : '🔊 音量键反应: 关'));
+        btnPrefVolKeys.title = volErr || '开启后按系统音量键时团子竖耳回应，并同步调像素音效音量（静音键开关音效）';
+        setPrefLabel(btnPrefVolKeys, 'volume', !isElectronShell
+          ? '音量键反应: 仅桌面'
+          : (volOn ? '音量键反应: 开' : (volErr ? '音量键反应: 关（注册失败）' : '音量键反应: 关')));
+      }
+      if (btnPrefSfx && api.audio && typeof api.audio.getSettings === 'function') {
+        const sfx = api.audio.getSettings();
+        btnPrefSfx.classList.toggle('on', sfx.enabled);
+        setPrefLabel(btnPrefSfx, sfx.enabled ? 'volume' : 'volumeOff',
+          sfx.enabled ? '像素音效: 开' : '像素音效: 关（默认）');
+        if (btnPrefSfxVol) {
+          btnPrefSfxVol.classList.toggle('on', sfx.enabled);
+          setPrefLabel(btnPrefSfxVol, 'volume',
+            '音效音量: ' + Math.round(sfx.volume * 100) + '%');
+        }
       }
       if (btnPrefFollow) {
         const followOn = typeof api.getFollowCursorEnabled === 'function' && api.getFollowCursorEnabled();
         btnPrefFollow.classList.toggle('on', followOn);
-        btnPrefFollow.textContent = followOn ? '🐾 跟随光标: 开' : '🐾 跟随光标: 关';
+        setPrefLabel(btnPrefFollow, 'paw', followOn ? '跟随光标: 开' : '跟随光标: 关');
       }
-      if (btnPrefAutoUpd) {
+      if (btnPrefDayNight) {
+        const dnOn = typeof api.getDayNightEnabled === 'function' ? api.getDayNightEnabled() : true;
+        btnPrefDayNight.classList.toggle('on', dnOn);
+        setPrefLabel(btnPrefDayNight, 'sun', dnOn ? '昼夜色温: 开' : '昼夜色温: 关');
+      }
+      if (btnPrefSeason || btnPrefWeather || btnPrefSeasonPick) {
+        const sp = typeof api.getSeasonEnvPrefs === 'function' ? api.getSeasonEnvPrefs() : null;
+        const env = typeof api.getSeasonEnv === 'function' ? api.getSeasonEnv() : null;
+        const SEASON_LABEL = { auto: '自动', spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
+        const WEATHER_LABEL = { auto: '自动', clear: '晴', cloud: '多云', rain: '雨', snow: '雪' };
+        if (btnPrefSeason) {
+          const on = !sp || sp.enabled !== false;
+          btnPrefSeason.classList.toggle('on', on);
+          setPrefLabel(btnPrefSeason, 'leaf', on ? '季节环境: 开' : '季节环境: 关');
+          if (env) {
+            btnPrefSeason.title = '今日小镇：' + SEASON_LABEL[env.season] + '季 · ' +
+              WEATHER_LABEL[env.weather] + (env.weatherManual ? '（手动）' : '（本地推导，非实时）') +
+              (env.holiday ? ' · ' + env.holiday.name : '') +
+              '；安静勿扰与减少动态效果时自动抑制';
+          }
+        }
+        if (btnPrefWeather) {
+          const w = sp ? sp.weather : 'auto';
+          btnPrefWeather.classList.toggle('on', w !== 'auto');
+          setPrefLabel(btnPrefWeather, 'weather', '小镇天气: ' + (WEATHER_LABEL[w] || '自动'));
+        }
+        if (btnPrefSeasonPick) {
+          const sn = sp ? sp.season : 'auto';
+          btnPrefSeasonPick.classList.toggle('on', sn !== 'auto');
+          setPrefLabel(btnPrefSeasonPick, 'calendar', '季节: ' + (SEASON_LABEL[sn] || '自动'));
+        }
+      }
+      if (btnPrefFinish) {
+      const syncFinish = () => {
+        const fin = window.PetApp.storybookFinish;
+        const mode = fin ? fin.currentMode() : 'storybook';
+        btnPrefFinish.classList.toggle('on', mode !== 'off');
+        setPrefLabel(btnPrefFinish, 'palette', '绘本描边: ' + (fin ? fin.MODE_LABELS[mode] : '绘本描边'));
+      };
+      btnPrefFinish.addEventListener('click', () => {
+        const fin = window.PetApp.storybookFinish;
+        if (!fin) return;
+        fin.setMode(fin.nextMode(fin.currentMode()));
+        api.audio.pop();
+        syncFinish();
+      });
+      syncFinish();
+    }
+    if (btnPrefAutoUpd) {
         btnPrefAutoUpd.classList.toggle('on', autoOn);
-        btnPrefAutoUpd.textContent = autoOn
-          ? '🔄 空闲自动热更: 开（后台静默同步）'
-          : '🔄 空闲自动热更: 关（仅提示不自动刷新）';
+        setPrefLabel(btnPrefAutoUpd, 'refresh', autoOn
+          ? '空闲自动热更: 开（后台静默同步）'
+          : '空闲自动热更: 关（仅提示不自动刷新）');
       }
     };
 
@@ -493,7 +661,7 @@ window.PetApp.tools.register({
         if (locked) {
           api.setCharacter(ch.id); // triggers teaser speech
           licForm.classList.remove('hidden');
-          licMsg.textContent = `🔒 激活 Pro 即可永久解锁「${ch.name}」与无限角色导入！`;
+          licMsg.textContent = `激活 Pro 即可永久解锁「${ch.name}」与无限角色导入！`;
           licMsg.style.color = '#b54218';
           licInput.focus();
           return;
@@ -545,9 +713,9 @@ window.PetApp.tools.register({
 
         entry.badge.className = 'char-badge' + (locked ? ' locked' : (ch.proOnly ? ' pro' : ''));
         if (locked) {
-          entry.badge.textContent = '🔒 Pro 专属';
+          entry.badge.textContent = 'Pro 专属';
         } else if (ch.proOnly) {
-          entry.badge.textContent = '👑 ' + (ch.badge || 'Pro');
+          entry.badge.textContent = ' ' + (ch.badge || 'Pro');
         } else {
           entry.badge.textContent = ch.hidden ? '个人隐藏' : (ch.badge || ch.type);
         }
@@ -604,8 +772,8 @@ window.PetApp.tools.register({
       tuneScaleValEl.textContent = `${uiScale}%`;
       if (tuneTipEl) {
         tuneTipEl.textContent = activeTuneGroup === 'shades'
-          ? '👆 直接点击或拖动左图到眼睛位置'
-          : '👆 直接点击或拖动左图到头顶/帽顶';
+          ? '直接点击或拖动左图到眼睛位置'
+          : '直接点击或拖动左图到头顶/帽顶';
       }
       renderTuneCanvasPreview();
     }
@@ -789,11 +957,87 @@ window.PetApp.tools.register({
       });
     }
 
+    if (btnPrefSfx) {
+      btnPrefSfx.addEventListener('click', () => {
+        if (!api.audio || typeof api.audio.setEnabled !== 'function') return;
+        const next = !api.audio.isEnabled();
+        api.audio.setEnabled(next, api.storage);
+        if (next) api.audio.star(); // preview only after opt-in
+        renderPrefs();
+      });
+    }
+    if (btnPrefSfxVol) {
+      btnPrefSfxVol.addEventListener('click', () => {
+        if (!api.audio || typeof api.audio.setVolume !== 'function') return;
+        const steps = [0.3, 0.5, 0.7, 0.85, 1];
+        const cur = api.audio.getVolume();
+        const next = steps.find((v) => v > cur + 0.01) || steps[0];
+        api.audio.setVolume(next, api.storage);
+        if (api.audio.isEnabled()) api.audio.squeak();
+        renderPrefs();
+      });
+    }
+    if (btnPrefDayNight) {
+      btnPrefDayNight.addEventListener('click', () => {
+        if (typeof api.setDayNightEnabled !== 'function') return;
+        api.setDayNightEnabled(!api.getDayNightEnabled());
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
+
+    if (btnPrefSeason) {
+      btnPrefSeason.addEventListener('click', () => {
+        if (typeof api.setSeasonEnvPrefs !== 'function') return;
+        api.setSeasonEnvPrefs({ enabled: !(api.getSeasonEnvPrefs().enabled !== false) });
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
+    if (btnPrefWeather) {
+      btnPrefWeather.addEventListener('click', () => {
+        if (typeof api.setSeasonEnvPrefs !== 'function') return;
+        const order = ['auto', 'clear', 'cloud', 'rain', 'snow'];
+        const cur = api.getSeasonEnvPrefs().weather;
+        api.setSeasonEnvPrefs({ weather: order[(order.indexOf(cur) + 1) % order.length] });
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
+    if (btnPrefSeasonPick) {
+      btnPrefSeasonPick.addEventListener('click', () => {
+        if (typeof api.setSeasonEnvPrefs !== 'function') return;
+        const order = ['auto', 'spring', 'summer', 'autumn', 'winter'];
+        const cur = api.getSeasonEnvPrefs().season;
+        api.setSeasonEnvPrefs({ season: order[(order.indexOf(cur) + 1) % order.length] });
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
+
     if (btnPrefAutoUpd) {
       btnPrefAutoUpd.addEventListener('click', () => {
         if (typeof api.setAutoUpdate !== 'function') return;
         const next = !api.getAutoUpdate();
         api.setAutoUpdate(next);
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
+
+    if (btnPrefLang) {
+      btnPrefLang.addEventListener('click', () => {
+        if (!window.PetApp.setUiLocale || !window.PetApp.getUiLocale) return;
+        const cur = window.PetApp.getUiLocale();
+        window.PetApp.setUiLocale(cur === 'zh' ? 'en' : (cur === 'en' ? 'de' : 'zh'));
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
+    if (btnPrefAnnounce) {
+      btnPrefAnnounce.addEventListener('click', () => {
+        if (!window.PetApp.setAnnounceEnabled || !window.PetApp.getAnnounceEnabled) return;
+        window.PetApp.setAnnounceEnabled(!window.PetApp.getAnnounceEnabled());
         api.audio.pop();
         renderPrefs();
       });
@@ -818,7 +1062,7 @@ window.PetApp.tools.register({
         secretClicks = 0;
         const nextVal = !Boolean(api.storage.get('showHiddenChars', false));
         api.storage.set('showHiddenChars', nextVal);
-        api.say(nextVal ? '🔓 已显示隐藏的个人角色' : '🔒 已重新隐藏个人角色', 2200, true);
+        api.say(nextVal ? '已显示隐藏的个人角色' : '已重新隐藏个人角色', 2200, true);
         syncCharList();
       }
     });
@@ -826,13 +1070,69 @@ window.PetApp.tools.register({
     btnToggleLic.addEventListener('click', () => {
       if (!window.PetApp.license) return;
       if (window.PetApp.license.isPro()) {
+        // Two-step:解绑 is destructive-ish (needs the key again to undo),
+        // so the first click only arms it for a few seconds.
+        if (!licDeactivateArmed) {
+          licDeactivateArmed = true;
+          licForm.classList.remove('hidden');
+          licMsg.textContent = '解绑后这台设备回到免费版（陪伴与已导入角色不受影响）。再点一次「确认解绑」执行，几秒后自动取消。';
+          licMsg.style.color = '';
+          clearTimeout(licDeactivateTimer);
+          licDeactivateTimer = setTimeout(() => {
+            licDeactivateArmed = false;
+            renderLicense();
+          }, 5000);
+          renderLicense();
+          return;
+        }
+        clearTimeout(licDeactivateTimer);
+        licDeactivateArmed = false;
         window.PetApp.license.deactivate();
-        licMsg.textContent = '';
+        licMsg.textContent = '已解绑，回到免费版。激活码可以绑到另一台设备。';
+        licMsg.style.color = '';
         renderWardrobe();
         return;
       }
       licForm.classList.toggle('hidden');
+      renderLicense();
       if (!licForm.classList.contains('hidden')) licInput.focus();
+    });
+
+    if (btnLicTrial) {
+      btnLicTrial.addEventListener('click', () => {
+        if (!window.PetApp.license || typeof window.PetApp.license.startTrial !== 'function') return;
+        const res = window.PetApp.license.startTrial();
+        licMsg.textContent = res.message;
+        licMsg.style.color = res.ok ? '#4d9a55' : '#d9383a';
+        if (res.ok) {
+          api.audio.happy();
+          api.spawnParticles('star', 4);
+          api.say('Pro 试用开启！7 天内随便多导入几只、导出宠物包分享', 3600, true);
+        }
+        renderWardrobe();
+      });
+    }
+
+    if (btnLicCopyDevice) {
+      btnLicCopyDevice.addEventListener('click', async () => {
+        const id = licDevice ? licDevice.textContent : '';
+        if (!id || id === '—') return;
+        try {
+          await navigator.clipboard.writeText(id);
+          licMsg.textContent = '设备标识已复制，联系支持时发过去即可（它不是激活码，不用保密）。';
+          licMsg.style.color = '';
+        } catch (_) {
+          licMsg.textContent = `复制失败，手动抄一下：${id}`;
+          licMsg.style.color = '';
+        }
+      });
+    }
+
+    licInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        btnLicActivate.click();
+      }
     });
 
     btnLicActivate.addEventListener('click', async () => {
@@ -848,7 +1148,7 @@ window.PetApp.tools.register({
           api.audio.happy();
           api.spawnParticles('crimsonHeart', 6);
           api.spawnParticles('star', 4);
-          api.say('👑 Pro 授权已解锁！绯夜魅魔莉莉丝与无限导入已全部开放~', 3400, true);
+          api.say('Pro 已解锁！不限量导入与宠物包导出全部开放~', 3400, true);
           renderWardrobe();
         }
       } catch (_) {
@@ -882,7 +1182,7 @@ window.PetApp.tools.register({
       } else if (info && info.available) {
         hotReloadBtn.disabled = false;
         hotReloadBtn.classList.add('update-ready');
-        hotReloadBtn.textContent = '✨ 有新版 · 立即更新';
+        hotReloadBtn.textContent = '有新版 · 立即更新';
       } else {
         hotReloadBtn.disabled = false;
         hotReloadBtn.classList.remove('update-ready');
@@ -894,7 +1194,7 @@ window.PetApp.tools.register({
       if (!(window.desktopPet && window.desktopPet.isElectron)) return;
       window.desktopPet.getShellInfo().then((info) => {
         if (!info) return;
-        const modeText = info.mode === 'remote' ? '☁️ 云端热更' : '💾 本地离线';
+        const modeText = info.mode === 'remote' ? '云端热更' : '本地离线';
         shellStatusEl.textContent = `外壳 v${info.shellVersion} · ${modeText}`;
       }).catch(() => {});
     };
@@ -922,7 +1222,7 @@ window.PetApp.tools.register({
         try {
           const res = await api.checkForUpdate(true);
           if (res && res.status === 'latest') {
-            hotReloadBtn.textContent = '✅ 已是最新';
+            hotReloadBtn.textContent = '已是最新';
             setTimeout(renderUpdateBtn, 2000);
           }
         } catch (_) {

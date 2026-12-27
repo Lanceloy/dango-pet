@@ -139,6 +139,14 @@ window.PetApp = window.PetApp || {};
           }
         }
 
+        // R12 audit: loaded data is untrusted (tampered localStorage / hand-
+        // edited pet-data.json). Object.assign would honour a "__proto__"
+        // key via the setter and shadow cache lookups; strip the same
+        // forbidden keys set() rejects, so a poisoned store self-heals
+        // instead of failing every future save in the main process.
+        for (const k of ['__proto__', 'constructor', 'prototype']) {
+          if (Object.prototype.hasOwnProperty.call(loadedData, k)) delete loadedData[k];
+        }
         cache = Object.assign({}, loadedData, pendingWrites);
         pendingWrites = Object.create(null);
         initialized = true;
@@ -173,6 +181,46 @@ window.PetApp = window.PetApp || {};
         return;
       }
       scheduleSave();
+    },
+
+    // R21 save vault: deep-cloned snapshot of the whole store for
+    // backup export. JSON round-trip so callers can never mutate the
+    // live cache through the returned object.
+    snapshot() {
+      try {
+        return JSON.parse(JSON.stringify(cache));
+      } catch (_) {
+        return {};
+      }
+    },
+
+    // R21 save vault: apply a verified restore plan atomically — all
+    // sets and removes land in the cache first, then one flush writes
+    // the whole store. Forbidden keys are refused here too, so a
+    // crafted plan can never poison the cache. Resolves true only
+    // when the disk write succeeded; the caller reloads afterwards so
+    // every module re-reads its restored state from scratch.
+    applyRestore(plan) {
+      if (!initialized || !plan || typeof plan !== 'object') {
+        return Promise.resolve(false);
+      }
+      const setMap = plan.set && typeof plan.set === 'object' && !Array.isArray(plan.set)
+        ? plan.set : {};
+      const removeKeys = Array.isArray(plan.remove) ? plan.remove : [];
+      const forbidden = (k) => typeof k !== 'string' || !k ||
+        k === '__proto__' || k === 'constructor' || k === 'prototype';
+      for (const key of Object.keys(setMap)) {
+        if (forbidden(key)) continue;
+        cache[key] = setMap[key];
+      }
+      for (const key of removeKeys) {
+        if (forbidden(key)) continue;
+        delete cache[key];
+      }
+      dirty = true;
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      return flushToDisk();
     },
 
     flush() {

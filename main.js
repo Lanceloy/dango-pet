@@ -1,9 +1,12 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, net, globalShortcut, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, net, globalShortcut, powerMonitor, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { fileURLToPath } = require('url');
 const cursorFollow = require('./web/engine/cursor-follow.js');
+const displayLayout = require('./web/engine/display-layout.js');
+const healthLog = require('./web/engine/health-log.js'); // R25 scrub + recovery guard
+const statusHook = require('./status-hook-server.js');
 
 let mainWindow = null;
 let tray = null;
@@ -145,29 +148,62 @@ const SHELL_CONFIG = loadShellConfig();
 const DATA_FILE = path.join(app.getPath('userData'), 'pet-data.json');
 const SHELL_PREFS_FILE = path.join(app.getPath('userData'), 'shell-prefs.json');
 
-// 读取外壳偏好（独立于渲染层 pet-data.json，损坏或读取失败时回退默认）
-function loadPreferredDisplayId() {
+// R25 diagnostics log: the portable EXE has no visible console, so
+// crashes used to leave no trace a user could attach to a report.
+// Bounded by construction: one 512KB file + one rotated generation,
+// scrubbed text only (health-log.scrubText), rare events only (startup,
+// recovery, storage corruption, renderer-forwarded errors) — never a
+// per-frame or per-poll firehose. Writes are best-effort and can never
+// throw into the app.
+const LOG_DIR = path.join(app.getPath('userData'), 'logs');
+const LOG_FILE = path.join(LOG_DIR, 'dango.log');
+const LOG_MAX_BYTES = 512 * 1024;
+function writeHealthLog(level, source, message) {
   try {
-    if (!fs.existsSync(SHELL_PREFS_FILE)) return null;
-    const raw = fs.readFileSync(SHELL_PREFS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (isPlainObject(parsed) && typeof parsed.displayId === 'number' && Number.isFinite(parsed.displayId)) {
-      return parsed.displayId;
+    if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });
+    try {
+      if (fs.statSync(LOG_FILE).size > LOG_MAX_BYTES) {
+        fs.renameSync(LOG_FILE, LOG_FILE + '.1');
+      }
+    } catch (_) {}
+    const lv = healthLog.LEVELS.includes(level) ? level : 'info';
+    const src = String(source || 'main').replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 32);
+    const line = new Date().toISOString() + ' ' + lv + ' ' + src + ' ' +
+      healthLog.scrubText(message, 600) + '\n';
+    fs.appendFileSync(LOG_FILE, line, 'utf-8');
+  } catch (_) {}
+}
+
+// 读取外壳偏好（独立于渲染层 pet-data.json，损坏或读取失败时回退默认）
+// R24: prefs also carry followCursorDisplay (default OFF; old files
+// without the flag keep the manual display choice exactly as before).
+function loadShellPrefs() {
+  const fallback = { displayId: null, followCursorDisplay: false };
+  try {
+    if (!fs.existsSync(SHELL_PREFS_FILE)) return fallback;
+    const parsed = JSON.parse(fs.readFileSync(SHELL_PREFS_FILE, 'utf-8'));
+    if (!isPlainObject(parsed)) {
+      console.warn('[Display] Invalid shell-prefs.json, falling back to default display');
+      return fallback;
     }
-    console.warn('[Display] Invalid shell-prefs.json, falling back to default display');
-    return null;
+    return {
+      displayId: (typeof parsed.displayId === 'number' && Number.isFinite(parsed.displayId))
+        ? parsed.displayId : null,
+      followCursorDisplay: parsed.followCursorDisplay === true
+    };
   } catch (err) {
     console.warn('[Display] Failed to read shell-prefs.json:', err.message);
-    return null;
+    return fallback;
   }
 }
 
-function savePreferredDisplayId(displayId) {
+function saveShellPrefs() {
   try {
     const dir = path.dirname(SHELL_PREFS_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const tmp = `${SHELL_PREFS_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ displayId }, null, 2), 'utf-8');
+    fs.writeFileSync(tmp, JSON.stringify(
+      { displayId: preferredDisplayId, followCursorDisplay }, null, 2), 'utf-8');
     fs.renameSync(tmp, SHELL_PREFS_FILE);
     return true;
   } catch (err) {
@@ -176,7 +212,13 @@ function savePreferredDisplayId(displayId) {
   }
 }
 
-let preferredDisplayId = loadPreferredDisplayId();
+const shellPrefs = loadShellPrefs();
+let preferredDisplayId = shellPrefs.displayId;
+let followCursorDisplay = shellPrefs.followCursorDisplay;
+// Display the follow mode currently parks on; never overwrites the
+// manual preference, so turning follow off returns to the chosen screen.
+let followDisplayId = null;
+let followDisplayState = { candidateId: null, candidateSince: 0, lastSwitchAt: 0 };
 
 function getPrimaryDisplaySafe() {
   try {
@@ -201,6 +243,10 @@ function getAllDisplaysSafe() {
 // 目标显示器：偏好 id 仍在线则用它，否则回退主屏（不抹掉偏好，重连自动回去）
 function getTargetDisplay() {
   const displays = getAllDisplaysSafe();
+  if (followCursorDisplay && followDisplayId !== null) {
+    const followed = displays.find((d) => d && d.id === followDisplayId);
+    if (followed) return followed;
+  }
   if (preferredDisplayId !== null) {
     const matched = displays.find((d) => d && d.id === preferredDisplayId);
     if (matched) return matched;
@@ -264,9 +310,50 @@ function formatDisplayLabel(display, isPrimary, indexNum) {
 function selectDisplay(displayId) {
   if (typeof displayId !== 'number' || !Number.isFinite(displayId)) return;
   preferredDisplayId = displayId;
-  savePreferredDisplayId(displayId);
+  // An explicit manual choice wins over follow mode.
+  followCursorDisplay = false;
+  followDisplayId = null;
+  saveShellPrefs();
   syncWindowBounds();
   rebuildTrayMenu();
+}
+
+function setFollowCursorDisplay(enabled) {
+  followCursorDisplay = Boolean(enabled);
+  if (!followCursorDisplay) {
+    followDisplayId = null;
+    followDisplayState = { candidateId: null, candidateSince: 0, lastSwitchAt: 0 };
+    syncWindowBounds(); // back to the manually preferred display
+  }
+  saveShellPrefs();
+  rebuildTrayMenu();
+}
+
+// R24 follow-the-cursor's-display: evaluated on the existing cursor
+// poll (no new timer). The pure decision dwells 1.2s on the other
+// display and cools down 3s between switches; quiet mode never jumps.
+function maybeFollowCursorDisplay(screenPoint) {
+  if (!followCursorDisplay) return;
+  let cursorDisplayId = null;
+  try {
+    const near = typeof screen.getDisplayNearestPoint === 'function'
+      ? screen.getDisplayNearestPoint(screenPoint) : null;
+    if (near && typeof near.id === 'number') cursorDisplayId = near.id;
+  } catch (_) {}
+  const displays = getAllDisplaysSafe();
+  const decision = displayLayout.nextFollowDisplay(followDisplayState, {
+    enabled: followCursorDisplay,
+    quiet: Boolean(cursorPollState && cursorPollState.quiet),
+    cursorDisplayId,
+    currentDisplayId: getActualDisplayId(displays),
+    now: Date.now()
+  });
+  followDisplayState = decision.state;
+  if (decision.switchTo !== null && decision.switchTo !== undefined) {
+    followDisplayId = decision.switchTo;
+    syncWindowBounds();
+    rebuildTrayMenu();
+  }
 }
 
 function buildDisplaySubmenu() {
@@ -287,7 +374,7 @@ function buildDisplaySubmenu() {
     : displays.filter(Boolean);
 
   let nonPrimaryNum = primaryId !== null ? 2 : 1;
-  return ordered.map((d) => {
+  const items = ordered.map((d) => {
     const isPrimary = primaryId !== null && d.id === primaryId;
     const idx = isPrimary ? 1 : nonPrimaryNum++;
     return {
@@ -297,9 +384,23 @@ function buildDisplaySubmenu() {
       click: () => selectDisplay(d.id)
     };
   });
+  if (ordered.length > 1) {
+    items.push({ type: 'separator' });
+    items.push({
+      label: '跟随光标所在屏（停留1秒后跟过去）',
+      type: 'checkbox',
+      checked: followCursorDisplay,
+      click: (item) => setFollowCursorDisplay(Boolean(item && item.checked))
+    });
+  }
+  return items;
 }
 
 function handleDisplayChange() {
+  if (followDisplayId !== null &&
+      !getAllDisplaysSafe().some((d) => d && d.id === followDisplayId)) {
+    followDisplayId = null; // unplugged: fall back to preferred/primary
+  }
   syncWindowBounds();
   rebuildTrayMenu();
 }
@@ -431,6 +532,17 @@ function backupCorruptDataFile() {
   try {
     if (fs.existsSync(DATA_FILE)) {
       fs.copyFileSync(DATA_FILE, `${DATA_FILE}.corrupt.${Date.now()}`);
+      writeHealthLog('error', 'storage', 'pet-data.json unreadable; corrupt copy kept');
+      // R25: keep only the newest 3 corrupt copies — a persistently
+      // corrupt store used to mint a fresh full-size copy every launch.
+      const dir = path.dirname(DATA_FILE);
+      const prefix = path.basename(DATA_FILE) + '.corrupt.';
+      const copies = fs.readdirSync(dir)
+        .filter((name) => name.startsWith(prefix))
+        .sort();
+      for (const stale of copies.slice(0, Math.max(0, copies.length - 3))) {
+        try { fs.unlinkSync(path.join(dir, stale)); } catch (_) {}
+      }
     }
   } catch (_) {}
 }
@@ -509,7 +621,7 @@ function writePetData(data) {
 }
 
 // Procedurally generate a 16x16 pixel cowboy red panda tray icon
-function createTrayIcon() {
+function createTrayIcon(dotColor) {
   const size = 16;
   const buf = Buffer.alloc(size * size * 4);
   const setPx = (x, y, r, g, b, a = 255) => {
@@ -549,10 +661,61 @@ function createTrayIcon() {
   setPx(8, 10, 30, 18, 13);
   for (let x = 4; x <= 11; x++) setPx(x, 14, 217, 56, 58);
 
+  // R5 status dot: 4x4 px top-right, color whitelisted by the IPC handler.
+  if (typeof dotColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(dotColor)) {
+    const r = parseInt(dotColor.slice(1, 3), 16);
+    const g = parseInt(dotColor.slice(3, 5), 16);
+    const b = parseInt(dotColor.slice(5, 7), 16);
+    for (let y = 0; y <= 3; y++) {
+      for (let x = 12; x <= 15; x++) {
+        if ((x === 12 || x === 15) && (y === 0 || y === 3)) continue;
+        setPx(x, y, r, g, b);
+      }
+    }
+  }
+
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-async function fetchHttpsText(url, timeoutMs) {
+// R12 audit P1: hot-update fetches previously buffered the whole response
+// with no size cap — a compromised or misconfigured origin could stream
+// unbounded bytes into the main process at startup (OOM / stall before the
+// local fallback ever runs). Every fetch now streams with a hard cap and
+// aborts the moment the cap is exceeded. Caps are generous vs today's
+// bundle (index ~7KB, version.json ~6KB, largest file pet-engine ~311KB).
+const FETCH_CAP_HTML_BYTES = 512 * 1024;
+const FETCH_CAP_MANIFEST_BYTES = 256 * 1024;
+const FETCH_CAP_FILE_BYTES = 4 * 1024 * 1024;
+
+async function readBodyCapped(res, maxBytes) {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`Response too large (${declared} > ${maxBytes} bytes)`);
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch (_) {}
+        throw new Error(`Response too large (> ${maxBytes} bytes)`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, total);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) {
+    throw new Error(`Response too large (${buf.length} > ${maxBytes} bytes)`);
+  }
+  return buf;
+}
+
+async function fetchHttpsText(url, timeoutMs, maxBytes = FETCH_CAP_HTML_BYTES) {
   const fetchFn = (net && typeof net.fetch === 'function') ? net.fetch.bind(net) : global.fetch;
   if (typeof fetchFn !== 'function') throw new Error('fetch unavailable');
   const controller = new AbortController();
@@ -561,7 +724,7 @@ async function fetchHttpsText(url, timeoutMs) {
     const res = await fetchFn(url, { redirect: 'error', cache: 'no-store', signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const contentType = String(res.headers.get('content-type') || '');
-    const text = await res.text();
+    const text = (await readBodyCapped(res, maxBytes)).toString('utf-8');
     return { contentType, text };
   } finally {
     clearTimeout(timer);
@@ -570,7 +733,7 @@ async function fetchHttpsText(url, timeoutMs) {
 
 // Byte-exact variant for manifest hash checks (text decoding would corrupt
 // binary assets such as PNG sprite sheets).
-async function fetchHttpsBytes(url, timeoutMs) {
+async function fetchHttpsBytes(url, timeoutMs, maxBytes = FETCH_CAP_FILE_BYTES) {
   const fetchFn = (net && typeof net.fetch === 'function') ? net.fetch.bind(net) : global.fetch;
   if (typeof fetchFn !== 'function') throw new Error('fetch unavailable');
   const controller = new AbortController();
@@ -578,7 +741,7 @@ async function fetchHttpsBytes(url, timeoutMs) {
   try {
     const res = await fetchFn(url, { redirect: 'error', cache: 'no-store', signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+    return await readBodyCapped(res, maxBytes);
   } finally {
     clearTimeout(timer);
   }
@@ -604,10 +767,19 @@ function compareShellVersions(a, b) {
 // deploys, but they are same-origin self-attestation, NOT a trust root.
 // Server/release接入步骤见 README「热更新签名接入（发布侧待办）」。
 function canonicalManifestPayload(manifest) {
+  // R39: payload also covers minShellVersion + indexSha256 (previously
+  // unsigned update-behaviour fields), and the sorted table is rebuilt on a
+  // null-prototype object so a "__proto__" path cannot silently vanish.
+  // Byte-identical to scripts/sign-manifest.mjs (golden-vector test-locked).
   const files = (manifest && isPlainObject(manifest.files)) ? manifest.files : {};
-  const sorted = {};
+  const sorted = Object.create(null);
   Object.keys(files).sort().forEach((k) => { sorted[k] = files[k]; });
-  return JSON.stringify({ version: String(manifest.version || ''), files: sorted });
+  return JSON.stringify({
+    version: String((manifest && manifest.version) || ''),
+    minShellVersion: String((manifest && manifest.minShellVersion) || ''),
+    indexSha256: String((manifest && manifest.indexSha256) || ''),
+    files: sorted
+  });
 }
 
 function verifyManifestSignature(manifest) {
@@ -624,6 +796,11 @@ function verifyManifestSignature(manifest) {
     if (required) throw new Error('Remote manifest is unsigned');
     return { checked: false, reason: 'unsigned' };
   }
+  // R39: strict base64 of exactly 64 bytes (Node's decoder silently
+  // ignores junk characters and bad padding otherwise).
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(sig)) {
+    throw new Error('Remote manifest signature is not strict base64 of 64 bytes');
+  }
   let ok = false;
   try {
     ok = crypto.verify(
@@ -639,7 +816,10 @@ function verifyManifestSignature(manifest) {
   return { checked: true, valid: true };
 }
 
-const MANIFEST_MAX_FILES = 64;
+// R39: was 64 while the bundle grew to 73 files — every remote manifest
+// was rejected and users silently fell back to the local bundle. 256 keeps
+// a hard DoS bound with headroom; tests lock manifest count < this cap.
+const MANIFEST_MAX_FILES = 256;
 const MANIFEST_PATH_RE = /^[A-Za-z0-9._\/-]+$/;
 
 // Verify every file listed in the manifest against its SHA-256 by fetching
@@ -653,6 +833,11 @@ async function verifyManifestFiles(manifest, timeoutMs) {
   if (entries.length > MANIFEST_MAX_FILES) {
     throw new Error(`Remote manifest lists too many files (${entries.length})`);
   }
+  // R12 audit P1: per-file timeouts alone allowed ~9 batches x 5s of
+  // invisible startup stall on a hanging origin before local fallback.
+  // One overall deadline bounds the whole verification; expiry throws and
+  // the caller falls back to the intact local bundle.
+  const deadlineMs = Date.now() + Math.min(20000, Math.max(timeoutMs * 2, 10000));
   const verifyOne = async ([relPath, expectedRaw]) => {
     const expected = typeof expectedRaw === 'string' ? expectedRaw.trim().toLowerCase() : '';
     if (!/^[a-f0-9]{64}$/.test(expected)) {
@@ -665,8 +850,12 @@ async function verifyManifestFiles(manifest, timeoutMs) {
     if (fileUrl.origin !== ALLOWED_REMOTE_ORIGIN) {
       throw new Error(`Remote manifest path escapes origin: ${relPath}`);
     }
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error('Remote manifest verification exceeded overall deadline');
+    }
     fileUrl.searchParams.set('t', String(Date.now()));
-    const bytes = await fetchHttpsBytes(fileUrl.href, Math.min(timeoutMs, 5000));
+    const bytes = await fetchHttpsBytes(fileUrl.href, Math.min(timeoutMs, 5000, remainingMs));
     const actual = crypto.createHash('sha256').update(bytes).digest('hex');
     if (actual !== expected) {
       throw new Error(`Remote file SHA-256 mismatch: ${relPath}`);
@@ -686,8 +875,19 @@ async function verifyManifestFiles(manifest, timeoutMs) {
 // in web/index.html. Residual: preflight fetch and loadURL are separate
 // requests (TOCTOU) until signed manifests are enforced; local fallback is
 // always intact so a failed check never bricks startup.
-async function loadPetUI() {
+let lastLoadStartedAt = 0;
+const LOAD_MIN_INTERVAL_MS = 3000;
+
+async function loadPetUI(force) {
   if (!mainWindow || mainWindow.isDestroyed() || isLoadingUI) return;
+  // R12 audit P2: renderer IPC (reload-app / check-hot-update) could loop
+  // full reloads; isLoadingUI only serializes, it does not rate-limit.
+  // R25 recovery passes force=true: its own guard (max 3 reloads per
+  // 10 minutes, health-log.recoveryDecision) is the rate limit there,
+  // and a crash 1s after load must not be swallowed by this interval.
+  const nowMs = Date.now();
+  if (!force && lastLoadStartedAt && nowMs - lastLoadStartedAt < LOAD_MIN_INTERVAL_MS) return;
+  lastLoadStartedAt = nowMs;
   isLoadingUI = true;
   const fallbackToLocal = SHELL_CONFIG.fallbackToLocal !== false;
   const timeoutMs = Math.max(1500, Math.min(30000, Number(SHELL_CONFIG.remoteTimeoutMs) || 6000));
@@ -725,7 +925,7 @@ async function loadPetUI() {
           const verUrl = new URL('version.json', REMOTE_URL_INFO.href);
           verUrl.searchParams.set('t', String(Date.now()));
           if (verUrl.origin === ALLOWED_REMOTE_ORIGIN) {
-            const verRes = await fetchHttpsText(verUrl.href, Math.min(timeoutMs, 3000));
+            const verRes = await fetchHttpsText(verUrl.href, Math.min(timeoutMs, 3000), FETCH_CAP_MANIFEST_BYTES);
             const parsed = JSON.parse(verRes.text);
             if (isPlainObject(parsed)) manifest = parsed;
           }
@@ -834,6 +1034,7 @@ function runCursorPoll() {
         cursorLastScreenPoint = { x: screenPoint.x, y: screenPoint.y };
         cursorLastMoveAt = now;
       }
+      maybeFollowCursorDisplay(screenPoint);
       const bounds = mainWindow.getContentBounds();
       const point = cursorFollow.screenToWindowPoint(screenPoint, bounds);
       if (point && cursorFollow.shouldSendCursor(cursorLastSentPoint, point)) {
@@ -868,6 +1069,50 @@ function stopCursorPolling() {
   cursorPollTimer = null;
 }
 
+// R25 crash recovery: a dead/hung renderer used to leave a transparent
+// click-through ghost (mouse restored, pet gone, no reload, no log).
+// Recovery reloads the UI with backoff under the shared guard; when the
+// guard budget is spent we stop retrying and leave the tray as the
+// manual escape hatch instead of reload-looping forever.
+let recoveryHistory = [];
+let unresponsiveTimer = null;
+function scheduleRecovery(reason) {
+  writeHealthLog('error', 'recovery', 'renderer failure: ' + reason);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const decision = healthLog.recoveryDecision(recoveryHistory, Date.now());
+  recoveryHistory = decision.history;
+  if (!decision.allowed) {
+    writeHealthLog('error', 'recovery',
+      'auto-reload budget spent (' + decision.reloadsInWindow +
+      ' in 10min); tray reload remains available');
+    return;
+  }
+  recoveryHistory.push(Date.now());
+  writeHealthLog('warn', 'recovery',
+    'auto-reload in ' + decision.delayMs + 'ms (attempt ' +
+    (decision.reloadsInWindow + 1) + '/' + healthLog.RECOVERY.maxReloads + ')');
+  setTimeout(() => { loadPetUI(true); }, decision.delayMs);
+}
+
+// A main-process throw used to kill the pet with an OS dialog and no
+// trace. Storage writes are atomic (tmp+fsync+rename) and the status
+// server is isolated, so the deliberate choice for a desktop pet is:
+// log it, reload the UI under the same guard, keep the tray alive.
+// (Not a general licence to ignore bugs — every occurrence is logged.)
+process.on('uncaughtException', (err) => {
+  writeHealthLog('error', 'main', 'uncaughtException: ' + (err && err.message));
+  scheduleRecovery('uncaughtException');
+});
+process.on('unhandledRejection', (reason) => {
+  writeHealthLog('error', 'main',
+    'unhandledRejection: ' + ((reason && reason.message) || String(reason)));
+});
+app.on('child-process-gone', (_event, details) => {
+  writeHealthLog('warn', 'main',
+    'child-process-gone: ' + ((details && details.type) || '?') + ' ' +
+    ((details && details.reason) || ''));
+});
+
 function createWindow() {
   const initialBounds = getDisplayWindowBounds(getTargetDisplay()) || { x: 0, y: 0, width: 800, height: 600 };
 
@@ -896,6 +1141,19 @@ function createWindow() {
   try { mainWindow.webContents.setZoomFactor(1); } catch (_) {}
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   setWindowIgnoreMouse(mainWindow, true);
+
+  // R5 audit P0: deny renderer permissions by default. In particular
+  // clipboard-read must never let renderer code read back the status
+  // token that main-process copy actions placed on the clipboard.
+  // clipboard-sanitized-write stays allowed for the share-card PNG copy;
+  // paste import uses the paste event, which needs no permission.
+  try {
+    const ses = mainWindow.webContents.session;
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(permission === 'clipboard-sanitized-write');
+    });
+    ses.setPermissionCheckHandler((_wc, permission) => permission === 'clipboard-sanitized-write');
+  } catch (_) {}
 
   // Enforce HTTPS-only network requests inside the Electron session (block plaintext HTTP)
   mainWindow.webContents.session.webRequest.onBeforeRequest((details, callback) => {
@@ -931,18 +1189,32 @@ function createWindow() {
   // (they would swallow system volume keys with no pet visible); on
   // show/responsive they re-register iff the user left the switch on.
   mainWindow.webContents.on('did-start-navigation', () => {
+    statusRendererReady = false;
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
   });
-  mainWindow.webContents.on('render-process-gone', () => {
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
+    const reason = (details && details.reason) || 'unknown';
+    if (reason !== 'clean-exit') scheduleRecovery('render-process-gone:' + reason);
   });
   mainWindow.on('unresponsive', () => {
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
+    writeHealthLog('warn', 'recovery', 'renderer unresponsive; watching 15s');
+    // A GC pause or a heavy GIF encode can trip 'unresponsive' briefly;
+    // only a sustained hang earns a reload.
+    if (unresponsiveTimer) clearTimeout(unresponsiveTimer);
+    unresponsiveTimer = setTimeout(() => {
+      unresponsiveTimer = null;
+      scheduleRecovery('unresponsive-15s');
+    }, 15000);
   });
-  mainWindow.on('responsive', () => restoreVolumeKeysIfDesired());
+  mainWindow.on('responsive', () => {
+    if (unresponsiveTimer) { clearTimeout(unresponsiveTimer); unresponsiveTimer = null; }
+    restoreVolumeKeysIfDesired();
+  });
   mainWindow.on('hide', () => {
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
@@ -1026,6 +1298,13 @@ function rebuildTrayMenu() {
       click: () => loadPetUI()
     },
     {
+      label: '打开日志文件夹',
+      click: () => {
+        try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch (_) {}
+        shell.openPath(LOG_DIR);
+      }
+    },
+    {
       label: '开机自启',
       type: 'checkbox',
       checked: openAtLogin,
@@ -1057,6 +1336,139 @@ function createTray() {
   tray.on('double-click', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
   });
+}
+
+// === R5 local status hook (telegraph station) ===
+// Opt-in only: the HTTP listener starts ONLY when the user enabled it in
+// the toolbox (persisted httpEnabled, default false) or toggles it on.
+// Token lives in userData/status-hook-config.json (never in renderer
+// storage, never logged); discovery file in userData/runtime/ is the
+// single source of truth for scripts. No outbound requests from here.
+const STATUS_CONFIG_FILE = path.join(app.getPath('userData'), 'status-hook-config.json');
+const STATUS_DISCOVERY_PATH = path.join(app.getPath('userData'), 'runtime', 'status-hook.json');
+const STATUS_TRAY_DOT_COLORS = ['#3E4A6B', '#E08A4C', '#7A9B6D', '#B5543F'];
+let statusServer = null;
+let statusEnvFlags = { quietMode: false, focusMode: false };
+let statusTrayDotColor = null;
+let statusAwaySinceMs = 0;
+let statusScreenLocked = false;
+let statusRendererReady = false;
+let statusPendingEvents = [];
+let statusShuttingDown = false;
+
+function loadStatusConfig() {
+  const fallback = { httpEnabled: false, token: null, preferredPort: 47821, firstEnableConsentAt: null };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(STATUS_CONFIG_FILE, 'utf-8'));
+    if (!isPlainObject(parsed)) return fallback;
+    return {
+      httpEnabled: parsed.httpEnabled === true,
+      token: (typeof parsed.token === 'string' && /^[0-9a-f]{64}$/.test(parsed.token)) ? parsed.token : null,
+      preferredPort: (Number.isInteger(parsed.preferredPort) && parsed.preferredPort >= 1024 && parsed.preferredPort <= 65535)
+        ? parsed.preferredPort : 47821,
+      firstEnableConsentAt: (Number.isFinite(parsed.firstEnableConsentAt) && parsed.firstEnableConsentAt > 0)
+        ? parsed.firstEnableConsentAt : null
+    };
+  } catch (_) {
+    return fallback;
+  }
+}
+
+let statusConfig = loadStatusConfig();
+
+function saveStatusConfig() {
+  try {
+    const dir = path.dirname(STATUS_CONFIG_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${STATUS_CONFIG_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(statusConfig, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    try { fs.chmodSync(tmp, 0o600); } catch (_) {}
+    fs.renameSync(tmp, STATUS_CONFIG_FILE);
+    return true;
+  } catch (err) {
+    console.warn('[StatusHook] Failed to save config:', err && err.message);
+    return false;
+  }
+}
+
+function ensureStatusToken() {
+  if (!statusConfig.token) {
+    statusConfig.token = statusHook.generateToken();
+    saveStatusConfig();
+  }
+  return statusConfig.token;
+}
+
+function statusRuntime() {
+  const base = statusServer ? statusServer.getRuntime() : {
+    running: false,
+    host: '127.0.0.1',
+    port: null,
+    tokenMasked: statusConfig.token ? statusHook.maskToken(statusConfig.token) : null,
+    discoveryPath: STATUS_DISCOVERY_PATH,
+    stats: { accepted: 0, rejected: 0, rateLimited: 0 }
+  };
+  return Object.assign({}, base, {
+    httpEnabled: statusConfig.httpEnabled === true,
+    firstEnableConsentAt: statusConfig.firstEnableConsentAt,
+    preferredPort: statusConfig.preferredPort
+  });
+}
+
+function sendStatusToRenderer(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send(channel, payload); } catch (_) {}
+  }
+}
+
+async function startStatusServer() {
+  if (statusShuttingDown) throw new Error('shutting down');
+  ensureStatusToken();
+  if (!statusServer) {
+    statusServer = statusHook.createStatusHookServer({
+      token: statusConfig.token,
+      preferredPort: statusConfig.preferredPort,
+      discoveryPath: STATUS_DISCOVERY_PATH,
+      onEvent: (event) => {
+        if (!statusRendererReady) {
+          statusPendingEvents.push(event);
+          if (statusPendingEvents.length > 20) statusPendingEvents.shift();
+          return;
+        }
+        sendStatusToRenderer('status-incoming-event', event);
+      },
+      onAgentClear: (agentId) => sendStatusToRenderer('status-agent-cleared', { agentId, clearedAt: Date.now() })
+    });
+    statusServer.setEnvFlags(statusEnvFlags);
+  }
+  await statusServer.start();
+  return statusRuntime();
+}
+
+async function stopStatusServer() {
+  if (statusServer) {
+    try { await statusServer.stop(); } catch (_) {}
+  }
+  // Belt and braces: a stale discovery file must never point scripts at a
+  // dead port (or leak the token after the user switched the station off).
+  if (!statusServer || !statusServer.isRunning()) {
+    try { fs.unlinkSync(STATUS_DISCOVERY_PATH); } catch (_) {}
+    try { fs.unlinkSync(`${STATUS_DISCOVERY_PATH}.tmp`); } catch (_) {}
+  }
+  return statusRuntime();
+}
+
+function setStatusTrayDot(color) {
+  const next = STATUS_TRAY_DOT_COLORS.includes(color) ? color : null;
+  if (next === statusTrayDotColor) return;
+  statusTrayDotColor = next;
+  trayIcon = createTrayIcon(next || undefined);
+  if (tray && !(typeof tray.isDestroyed === 'function' && tray.isDestroyed())) {
+    try { tray.setImage(trayIcon); } catch (_) {}
+    try {
+      tray.setToolTip(next ? '像素桌宠 · 团子（有状态等你看）' : '像素桌宠 · 团子');
+    } catch (_) {}
+  }
 }
 
 // IPC Handlers (all validate trusted main-frame sender)
@@ -1179,6 +1591,115 @@ ipcMain.handle('set-volume-keys-enabled', (event, enabled) => {
 });
 
 
+// R5 status hook IPC (all trusted-sender gated; token never crosses to the
+// renderer — copy actions write the clipboard here in the main process).
+ipcMain.handle('status-get-runtime', (event) => {
+  if (!isTrustedIpcSender(event)) return null;
+  return statusRuntime();
+});
+
+ipcMain.handle('status-set-http-enabled', async (event, enabled) => {
+  if (!isTrustedIpcSender(event)) return null;
+  if (typeof enabled !== 'boolean') return Object.assign(statusRuntime(), { ok: false, error: 'invalid' });
+  if (!enabled) {
+    statusConfig.httpEnabled = false;
+    saveStatusConfig();
+    const rt = await stopStatusServer();
+    // agentId null = clear all external agent visuals in the renderer.
+    sendStatusToRenderer('status-agent-cleared', { agentId: null, clearedAt: Date.now() });
+    setStatusTrayDot(null);
+    return Object.assign(rt, { ok: true });
+  }
+  if (!statusConfig.firstEnableConsentAt) statusConfig.firstEnableConsentAt = Date.now();
+  try {
+    const rt = await startStatusServer();
+    statusConfig.httpEnabled = true;
+    saveStatusConfig();
+    return Object.assign(statusRuntime(), { ok: true });
+  } catch (err) {
+    console.warn('[StatusHook] Failed to start:', err && err.message);
+    statusConfig.httpEnabled = false;
+    saveStatusConfig();
+    return Object.assign(statusRuntime(), { ok: false, error: 'start-failed' });
+  }
+});
+
+ipcMain.handle('status-rotate-token', (event) => {
+  if (!isTrustedIpcSender(event)) return null;
+  if (!statusConfig.firstEnableConsentAt) {
+    return Object.assign(statusRuntime(), { ok: false, error: 'not-enabled' });
+  }
+  const previousToken = statusConfig.token;
+  statusConfig.token = statusHook.generateToken();
+  if (!saveStatusConfig()) {
+    statusConfig.token = previousToken;
+    return Object.assign(statusRuntime(), { ok: false, error: 'save-failed' });
+  }
+  if (statusServer) {
+    try {
+      statusServer.rotateToken(statusConfig.token);
+    } catch (err) {
+      console.warn('[StatusHook] rotate failed:', err && err.message);
+      statusConfig.token = previousToken;
+      saveStatusConfig();
+      try { if (previousToken) statusServer.rotateToken(previousToken); } catch (_) {}
+      return Object.assign(statusRuntime(), { ok: false, error: 'rotate-failed' });
+    }
+  }
+  return Object.assign(statusRuntime(), { ok: true });
+});
+
+ipcMain.handle('status-copy-token', (event) => {
+  if (!isTrustedIpcSender(event)) return { ok: false };
+  if (!statusConfig.token) return { ok: false, error: 'not-generated' };
+  try {
+    clipboard.writeText(statusConfig.token);
+    return { ok: true };
+  } catch (_) {
+    return { ok: false, error: 'clipboard' };
+  }
+});
+
+ipcMain.handle('status-copy-curl-example', (event) => {
+  if (!isTrustedIpcSender(event)) return { ok: false };
+  // Never mint a token before the user consented to enable the station.
+  if (!statusConfig.firstEnableConsentAt || !statusConfig.token) {
+    return { ok: false, error: 'not-enabled' };
+  }
+  const rt = statusRuntime();
+  const port = rt.port || statusConfig.preferredPort;
+  const example = [
+    `curl -sS -m 2 -X POST "http://127.0.0.1:${port}/v1/events" \\`,
+    `  -H "Authorization: Bearer ${statusConfig.token}" \\`,
+    '  -H "Content-Type: application/json" \\',
+    '  -d \'{"type":"agent.waiting","source":"my-agent","agentId":"task-1","title":"等你点头"}\''
+  ].join('\n');
+  try {
+    clipboard.writeText(example);
+    return { ok: true, port };
+  } catch (_) {
+    return { ok: false, error: 'clipboard' };
+  }
+});
+
+ipcMain.on('status-sync-env-flags', (event, flags) => {
+  if (!isTrustedIpcSender(event)) return;
+  if (!isPlainObject(flags)) return;
+  statusEnvFlags = { quietMode: flags.quietMode === true, focusMode: flags.focusMode === true };
+  if (statusServer) statusServer.setEnvFlags(statusEnvFlags);
+  if (!statusRendererReady) {
+    statusRendererReady = true;
+    const pending = statusPendingEvents;
+    statusPendingEvents = [];
+    for (const queued of pending) sendStatusToRenderer('status-incoming-event', queued);
+  }
+});
+
+ipcMain.on('status-set-tray-dot', (event, color) => {
+  if (!isTrustedIpcSender(event)) return;
+  setStatusTrayDot(typeof color === 'string' ? color : null);
+});
+
 ipcMain.on('cursor-poll-state', (event, payload) => {
   if (!isTrustedIpcSender(event)) return;
   const clean = cursorFollow.sanitizePollState(payload);
@@ -1193,6 +1714,23 @@ ipcMain.on('cursor-poll-state', (event, payload) => {
 ipcMain.handle('get-cursor-diagnostics', (event) => {
   if (!isTrustedIpcSender(event)) return null;
   return getCursorDiagnostics();
+});
+
+// R25: renderer-forwarded diagnostics (window errors, loop failures).
+// Untrusted input: whitelist level, pattern-clean source, scrub + cap
+// the message, and rate-limit so a broken renderer cannot fill the disk.
+let healthReportTimestamps = [];
+ipcMain.on('report-health', (event, payload) => {
+  if (!isTrustedIpcSender(event)) return;
+  if (!isPlainObject(payload)) return;
+  const nowMs = Date.now();
+  healthReportTimestamps = healthReportTimestamps.filter((t) => nowMs - t < 60000);
+  if (healthReportTimestamps.length >= 30) return;
+  healthReportTimestamps.push(nowMs);
+  writeHealthLog(
+    healthLog.LEVELS.includes(payload.level) ? payload.level : 'info',
+    typeof payload.source === 'string' ? payload.source : 'renderer',
+    typeof payload.message === 'string' ? payload.message : '');
 });
 
 ipcMain.on('reload-app', (event) => {
@@ -1211,14 +1749,36 @@ app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 app.whenReady().then(() => {
+  writeHealthLog('info', 'main',
+    'start shell=' + String(SHELL_CONFIG.shellVersion || '?') +
+    ' platform=' + process.platform + ' arch=' + process.arch +
+    ' electron=' + process.versions.electron);
   try {
-    powerMonitor.on('suspend', () => { cursorSuspended = true; });
-    powerMonitor.on('lock-screen', () => { cursorSuspended = true; });
-    powerMonitor.on('resume', () => { cursorSuspended = false; cursorLastMoveAt = Date.now(); });
-    powerMonitor.on('unlock-screen', () => { cursorSuspended = false; cursorLastMoveAt = Date.now(); });
+    powerMonitor.on('suspend', () => { cursorSuspended = true; if (!statusAwaySinceMs) statusAwaySinceMs = Date.now(); });
+    powerMonitor.on('lock-screen', () => { cursorSuspended = true; statusScreenLocked = true; if (!statusAwaySinceMs) statusAwaySinceMs = Date.now(); });
+    const onStatusWake = (isUnlock) => {
+      if (!isUnlock && statusScreenLocked) return; // resume before unlock: wait
+      if (isUnlock) statusScreenLocked = false;
+      cursorSuspended = false;
+      cursorLastMoveAt = Date.now();
+      if (statusAwaySinceMs) {
+        const awayDurationMs = Math.max(0, Date.now() - statusAwaySinceMs);
+        statusAwaySinceMs = 0;
+        // Renderer decides (>=30min, toggle, cooldown); never show/focus here.
+        sendStatusToRenderer('status-system-signal', { kind: 'wake', awayDurationMs, ts: Date.now() });
+      }
+    };
+    powerMonitor.on('resume', () => onStatusWake(false));
+    powerMonitor.on('unlock-screen', () => onStatusWake(true));
   } catch (_) {}
   createWindow();
   createTray();
+  if (statusConfig.httpEnabled) {
+    // User opted in during a previous session; restore their choice.
+    startStatusServer().catch((err) => {
+      console.warn('[StatusHook] Autostart failed:', err && err.message);
+    });
+  }
 });
 
 app.on('will-quit', () => {
@@ -1228,6 +1788,12 @@ app.on('will-quit', () => {
     console.warn('[VolumeKeys] unregisterAll failed on will-quit:', err && err.message);
   }
   registeredVolumeAccels.clear();
+  statusShuttingDown = true;
+  if (statusServer) {
+    // Fire-and-forget close; discovery file removal is synchronous below.
+    try { statusServer.stop(); } catch (_) {}
+  }
+  try { fs.unlinkSync(STATUS_DISCOVERY_PATH); } catch (_) {}
 });
 
 app.on('window-all-closed', () => {

@@ -8,6 +8,30 @@
     root.PetApp.actionDirector = api;
   }
 })(typeof window !== 'undefined' ? window : globalThis, function () {
+  // R2: secondary-motion spring chains + unified easing. Browser: loaded
+  // before this script (index.html). Node tests: sibling require.
+  let SM = null;
+  if (typeof window !== 'undefined' && window.PetApp && window.PetApp.secondaryMotion) {
+    SM = window.PetApp.secondaryMotion;
+  } else if (typeof module !== 'undefined' && typeof require === 'function') {
+    try { SM = require('./secondary-motion.js'); } catch (e) { SM = null; }
+  }
+  // R14: pseudo-rig gait grading (speed -> cycle Hz / bob / limb amp /
+  // lean, smoothly interpolated). Same load pattern as secondary-motion;
+  // absent module = gait fields stay neutral, renderers use fallbacks.
+  let PR = null;
+  if (typeof window !== 'undefined' && window.PetApp && window.PetApp.pseudoRig) {
+    PR = window.PetApp.pseudoRig;
+  } else if (typeof module !== 'undefined' && typeof require === 'function') {
+    try { PR = require('./pseudo-rig.js'); } catch (e) { PR = null; }
+  }
+  // R20: parametric emotion spectrum (eye/brow/mouth continuous).
+  let EX = null;
+  if (typeof window !== 'undefined' && window.PetApp && window.PetApp.expression) {
+    EX = window.PetApp.expression;
+  } else if (typeof module !== 'undefined' && typeof require === 'function') {
+    try { EX = require('./expression.js'); } catch (e) { EX = null; }
+  }
   const LAYERS = ['locomotion', 'body', 'face', 'appendage', 'fx'];
 
   const PRIORITIES = {
@@ -18,7 +42,7 @@
     P3: 3      // Autonomous: cursor gaze / stare / idle variants
   };
 
-  const IDLE_VARIANTS = ['sky', 'scratch', 'yawn', 'tailPlay', 'countStars'];
+  const IDLE_VARIANTS = ['sky', 'scratch', 'yawn', 'tailPlay', 'countStars', 'sitEdge'];
   const TAIL_MOODS = ['neutral', 'happy', 'curious', 'tucked', 'sleepy', 'playful'];
   const NAP_PHASES = ['awake', 'entering', 'sleeping', 'waking'];
 
@@ -94,7 +118,8 @@
     scratch:    { startDur: 0.2,  loopDur: 1.5, stopDur: 0.22 },
     yawn:       { startDur: 0.3,  loopDur: 1.35, stopDur: 0.3 },
     tailPlay:   { startDur: 0.22, loopDur: 1.75, stopDur: 0.25 },
-    countStars: { startDur: 0.28, loopDur: 2.1, stopDur: 0.28 }
+    countStars: { startDur: 0.28, loopDur: 2.1, stopDur: 0.28 },
+    sitEdge:    { startDur: 0.3,  loopDur: 3.4, stopDur: 0.3 }
   };
 
   function clamp(v, lo, hi) {
@@ -111,6 +136,32 @@
   function quantizeInt(v) {
     const q = Math.round(v);
     return q === 0 ? 0 : q;
+  }
+
+  // R2 continuous parameter: finite-clamped, never snapped to 0/0.5/1 or
+  // integer pixels. Pose values flow to screen-space transforms, so
+  // sub-grid fractions are visible motion, not noise.
+  function cont(v, lo, hi) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return clamp(n, lo === undefined ? -1 : lo, hi === undefined ? 1 : hi);
+  }
+  const easeEnv = SM ? SM.envelope : function (phase, progress) {
+    return phase === 'loop' ? 1 : clamp(progress, 0, 1);
+  };
+  const loopWave = SM ? SM.loopWave : function (elapsed, freq) {
+    return 0.5 - 0.5 * Math.cos(elapsed * freq * Math.PI * 2);
+  };
+  // Beat value continuous across start->loop->stop: envelope in start/stop,
+  // loop wave crossfaded from/to 1 at loop edges (no reset jumps).
+  function beatValue(slot, freq) {
+    if (slot.phase !== 'loop') return phaseProgress(slot);
+    const wave = loopWave(slot.phaseElapsed, freq);
+    if (!Number.isFinite(slot.loopDur) || slot.loopDur <= 0) return wave;
+    const p = clamp(slot.phaseElapsed / slot.loopDur, 0, 1);
+    const edge = clamp(Math.min(p, 1 - p) / 0.22, 0, 1);
+    const mix = edge * edge * (3 - 2 * edge);
+    return 1 + (wave - 1) * mix;
   }
 
   function moveToward(cur, target, maxDelta) {
@@ -137,8 +188,8 @@
     const nx = clamp((dx / dist) * scale, -1, 1);
     const ny = clamp((dy / dist) * scale, -1, 1);
     return {
-      x: quantizeHalf(nx),
-      y: quantizeHalf(ny),
+      x: cont(nx),
+      y: cont(ny),
       inRange: true
     };
   }
@@ -383,6 +434,9 @@
         return 1.8;
       case 'tailPlay':
         return (h >= 8 && h < 23) ? 2.0 : 0.6;
+      case 'sitEdge':
+        // R1: sit on the taskbar edge swinging legs; a daytime lounge.
+        return isNight ? 0.7 : 1.7;
       default:
         return 0;
     }
@@ -401,6 +455,9 @@
     for (let i = 0; i < variants.length; i++) {
       const id = variants[i];
       let w = getIdleVariantWeight(id, hour);
+      // R4 three-state multiplier (host-injected, floored, never zeroes)
+      const m = opts.weightMultipliers && opts.weightMultipliers[id];
+      if (typeof m === 'number' && Number.isFinite(m) && m > 0) w *= Math.max(0.05, m);
       if (w < 0 || !Number.isFinite(w)) w = 0;
       if (id === lastVariant) w = 0;
       weights[i] = w;
@@ -410,7 +467,9 @@
     // Fallback if excluding lastVariant zeroed every candidate
     if (total <= 0) {
       for (let i = 0; i < variants.length; i++) {
-        const w = Math.max(0, getIdleVariantWeight(variants[i], hour));
+        let w = Math.max(0, getIdleVariantWeight(variants[i], hour));
+        const m = opts.weightMultipliers && opts.weightMultipliers[variants[i]];
+        if (typeof m === 'number' && Number.isFinite(m) && m > 0) w *= Math.max(0.05, m);
         weights[i] = w;
         total += w;
       }
@@ -464,6 +523,12 @@
     }
     if (s.petState === 'nap' || s.napPhase === 'entering' || s.napPhase === 'sleeping') {
       return 'sleepy';
+    }
+    // R4: resting tail follows mood/energy/bond tiers (host signal);
+    // any explicit reaction/variant above still wins.
+    if (s.townTailEmotion === 'happy' || s.townTailEmotion === 'playful' ||
+        s.townTailEmotion === 'curious' || s.townTailEmotion === 'sleepy') {
+      return s.townTailEmotion;
     }
     return 'neutral';
   }
@@ -553,12 +618,15 @@
     return chain;
   }
 
+  // Unified easing: start easeOutCubic, stop easeInOutCubic (secondary-motion).
   function phaseProgress(slot) {
     if (slot.phase === 'start') {
-      return slot.startDur > 0 ? clamp(slot.phaseElapsed / slot.startDur, 0, 1) : 1;
+      const raw = slot.startDur > 0 ? clamp(slot.phaseElapsed / slot.startDur, 0, 1) : 1;
+      return easeEnv('start', raw);
     }
     if (slot.phase === 'stop') {
-      return slot.stopDur > 0 ? clamp(1 - slot.phaseElapsed / slot.stopDur, 0, 1) : 0;
+      const raw = slot.stopDur > 0 ? clamp(1 - slot.phaseElapsed / slot.stopDur, 0, 1) : 0;
+      return easeEnv('stop', raw);
     }
     return 1;
   }
@@ -581,16 +649,23 @@
             pose.reaction = reactionId;
             pose.reactionPhase = slot.phase;
             const env = phaseProgress(slot);
-            if (slot.phase === 'loop') {
-              const wave = 0.5 - 0.5 * Math.cos(slot.phaseElapsed * freq * Math.PI * 2);
-              pose.reactionBeat = quantizeHalf(wave);
-            } else {
-              pose.reactionBeat = quantizeHalf(env);
-            }
+            pose.reactionBeat = cont(beatValue(slot, freq), 0, 1);
+            pose.reactionEnv = cont(env, 0, 1);
+            const scale = reduced ? 0.35 : 1;
+            let sx = false;
             if (bodySquash) {
-              const scale = reduced ? 0.35 : 1;
-              const sx = bodySquash(slot, env, pose.reactionBeat, scale, internal.squashHintObj);
+              sx = bodySquash(slot, env, pose.reactionBeat, scale, internal.squashHintObj);
               if (sx) pose.squashHint = internal.squashHintObj;
+            }
+            // R20 anticipation/follow-through audit fix: reactions whose
+            // authored squash only covered loop used to snap squashHint
+            // off at loop->stop (and start with no wind-up). Generic
+            // crouch-in / settle-out fills every uncovered phase.
+            if (!sx && slot.phase !== 'loop' && env > 0.02) {
+              const amt = (slot.phase === 'start' ? 0.045 : 0.055) * env * scale;
+              internal.squashHintObj.x = clamp(1 + amt, 0.9, 1.12);
+              internal.squashHintObj.y = clamp(1 - amt * 0.85, 0.88, 1.12);
+              pose.squashHint = internal.squashHintObj;
             }
           }
         },
@@ -617,14 +692,28 @@
           stopDur,
           producePose(slot, pose, ctx, internal) {
             const reduced = Boolean(ctx && ctx.reducedMotion);
-            if (reactionId === 'loading' && !reduced) {
-              pose.headTilt = slot.phase === 'stop' ? 0 : 1;
-            } else if (reactionId === 'volume-change') {
-              pose.earPerk = 1;
-              pose.mouthOpen = slot.phase === 'stop' ? 0 : 1;
+            const env = phaseProgress(slot);
+            // R20: every reaction drives the face slot (expression
+            // spectrum blends by reactionEnv; ear/mouth channels keep
+            // sprite overlays in sync). Cheer mouth opens on the beat.
+            if (reactionId === 'loading') {
+              if (!reduced) pose.headTilt = cont(env, 0, 1);
+              pose.earPerk = cont(env * 0.5, 0, 1);
+            } else if (reactionId === 'volume-change' || reactionId === 'dodge') {
+              pose.earPerk = cont(env, 0, 1);
+              pose.mouthOpen = cont(env, 0, 1);
             } else if (reactionId === 'paw-pat') {
               pose.patDir = internal.patDir;
-              pose.gazeX = quantizeHalf(internal.patDir * (reduced ? 0.5 : 1));
+              pose.gazeX = cont(internal.patDir * (reduced ? 0.5 : 1) * env);
+              pose.earPerk = cont(env * 0.8, 0, 1);
+            } else if (reactionId === 'water-remind') {
+              pose.earPerk = cont(env * 0.6, 0, 1);
+              pose.mouthOpen = cont(env * (slot.phase === 'loop' ? 0.45 : 0.2), 0, 1);
+            } else {
+              // pomodoro/water/todo done + hourly chime: cheer face.
+              pose.earPerk = cont(env * 0.7, 0, 1);
+              const beat = slot.phase === 'loop' ? pose.reactionBeat : env;
+              pose.mouthOpen = cont(env * (0.25 + 0.55 * beat), 0, 1);
             }
           }
         },
@@ -655,19 +744,31 @@
             pose.idleVariant = variantId;
             pose.idlePhase = slot.phase;
             const env = phaseProgress(slot);
-            if (slot.phase === 'loop') {
-              const wave = 0.5 - 0.5 * Math.cos(slot.phaseElapsed * 2.4 * Math.PI * 2);
-              pose.idleBeat = quantizeHalf(wave);
-            } else {
-              pose.idleBeat = quantizeHalf(env);
-            }
-            if (variantId === 'yawn') {
+            pose.idleBeat = cont(beatValue(slot, 2.4), 0, 1);
+            pose.idleEnv = cont(env, 0, 1);
+            if (variantId === 'sitEdge') {
+              // Settled sitting squash; leg swing is drawn from idleBeat.
+              const s = (reduced ? 0.015 : 0.035) * env;
+              if (s > 0.003) {
+                internal.squashHintObj.x = clamp(1 + s * 0.7, 0.9, 1.1);
+                internal.squashHintObj.y = clamp(1 - s, 0.9, 1.12);
+                pose.squashHint = internal.squashHintObj;
+              }
+            } else if (variantId === 'yawn') {
               const s = (reduced ? 0.03 : 0.08) * env;
               if (s > 0.005) {
                 internal.squashHintObj.x = clamp(1 - s * 0.65, 0.9, 1.1);
                 internal.squashHintObj.y = clamp(1 + s, 0.9, 1.12);
                 pose.squashHint = internal.squashHintObj;
               }
+            } else if (slot.phase !== 'loop' && env > 0.02) {
+              // R20: sky/scratch/tailPlay/countStars get the same
+              // crouch-in/settle-out the reactions got; loop stays
+              // authored (arm/leg work) and unsquashed.
+              const amt = 0.035 * env * (reduced ? 0.4 : 1);
+              internal.squashHintObj.x = clamp(1 + amt, 0.92, 1.1);
+              internal.squashHintObj.y = clamp(1 - amt * 0.85, 0.9, 1.1);
+              pose.squashHint = internal.squashHintObj;
             }
           }
         },
@@ -691,17 +792,27 @@
             const reduced = Boolean(ctx && ctx.reducedMotion);
             const env = phaseProgress(slot);
             if (variantId === 'sky') {
-              pose.gazeY = env >= 0.5 ? (reduced ? -0.5 : -1) : 0;
-              pose.headTilt = (!reduced && env >= 0.5) ? 1 : 0;
+              pose.gazeY = cont(-env * (reduced ? 0.5 : 1));
+              pose.headTilt = reduced ? 0 : cont(env, 0, 1);
             } else if (variantId === 'countStars') {
-              pose.gazeY = env >= 0.5 ? (reduced ? -0.5 : -1) : 0;
+              pose.gazeY = cont(-env * (reduced ? 0.5 : 1));
               if (slot.phase === 'loop') {
                 const scan = Math.sin(slot.phaseElapsed * 1.9);
-                pose.gazeX = quantizeHalf(clamp(scan * (reduced ? 0.5 : 0.8), -1, 1));
+                pose.gazeX = cont(scan * (reduced ? 0.5 : 0.8) * env);
               }
             } else if (variantId === 'tailPlay') {
-              pose.gazeX = env >= 0.5 ? (reduced ? -0.5 : -1) : 0;
-              pose.gazeY = env >= 0.5 ? 0.5 : 0;
+              pose.gazeX = cont(-env * (reduced ? 0.5 : 1));
+              pose.gazeY = cont(0.5 * env, 0, 1);
+              pose.earPerk = cont(env * 0.6, 0, 1);
+            } else if (variantId === 'yawn') {
+              // Mouth grows with the envelope instead of snapping open
+              // at loop start (old renderer branch keyed on phase).
+              pose.mouthOpen = cont(env * (slot.phase === 'loop' ? 1 : 0.7), 0, 1);
+            } else if (variantId === 'scratch') {
+              pose.earPerk = cont(env * 0.4, 0, 1);
+              pose.headTilt = reduced ? 0 : cont(-env * 0.8, -2, 2);
+            } else if (variantId === 'sitEdge') {
+              pose.earPerk = cont(env * 0.25, 0, 1);
             }
           }
         }
@@ -731,8 +842,8 @@
       'water-remind': makeReactionDefs('water-remind', 0.28, 1.8, 0.3, {
         beatFreq: 2.2,
         bodySquash(slot, env, beat, scale, out) {
-          if (slot.phase === 'loop' && beat >= 0.5) {
-            const amt = 0.04 * scale;
+          if (slot.phase === 'loop' && beat > 0.02) {
+            const amt = 0.04 * beat * scale;
             out.x = clamp(1 + amt, 0.94, 1.06);
             out.y = clamp(1 - amt * 0.7, 0.94, 1.06);
             return true;
@@ -821,9 +932,15 @@
         loopDur: cfg.dodgeLoopDur,
         stopDur: cfg.dodgeStopDur,
         producePose(slot, pose) {
-          if (slot.phase === 'start') pose.dodgeArc = 0.5;
-          else if (slot.phase === 'loop') pose.dodgeArc = 1;
-          else pose.dodgeArc = quantizeHalf(phaseProgress(slot) * 0.5);
+          // One continuous hop arc: crouch-in, peak mid-loop, settle-out.
+          if (slot.phase === 'start') {
+            pose.dodgeArc = cont(phaseProgress(slot) * 0.55, 0, 1);
+          } else if (slot.phase === 'loop') {
+            const p = slot.loopDur > 0 ? clamp(slot.phaseElapsed / slot.loopDur, 0, 1) : 1;
+            pose.dodgeArc = cont(0.55 + 0.45 * Math.sin(p * Math.PI), 0, 1);
+          } else {
+            pose.dodgeArc = cont(phaseProgress(slot) * 0.55, 0, 1);
+          }
         }
       },
       body: {
@@ -839,7 +956,8 @@
           const env = phaseProgress(slot);
           pose.reaction = 'dodge';
           pose.reactionPhase = slot.phase;
-          pose.reactionBeat = quantizeHalf(env);
+          pose.reactionBeat = cont(env, 0, 1);
+          pose.reactionEnv = cont(env, 0, 1);
           if (slot.phase === 'start') {
             const amt = 0.12 * env * scale;
             internal.squashHintObj.x = clamp(1 + amt, 0.88, 1.16);
@@ -875,7 +993,9 @@
         loopDur: cfg.dodgeLoopDur,
         stopDur: cfg.dodgeStopDur,
         producePose(slot, pose) {
-          pose.earPerk = 1;
+          const env = phaseProgress(slot);
+          pose.earPerk = cont(env, 0, 1);
+          pose.mouthOpen = cont(env * 0.6, 0, 1);
         }
       },
       fx: {
@@ -907,17 +1027,34 @@
         stopDur: 0.16,
         producePose(slot, pose, ctx, internal) {
           const reduced = Boolean(ctx && ctx.reducedMotion);
-          pose.gazeX = quantizeHalf(clamp(internal.gazeCurX, -1, 1));
-          pose.gazeY = quantizeHalf(clamp(internal.gazeCurY, -1, 1));
-          if (reduced) {
-            pose.headTilt = 0;
-          } else if (pose.gazeX >= 0.5) {
-            pose.headTilt = 2; // 2px pixel-quantized tilt: visible on desktop
-          } else if (pose.gazeX <= -0.5) {
-            pose.headTilt = -2;
-          } else {
-            pose.headTilt = 0;
-          }
+          pose.gazeX = cont(internal.gazeCurX);
+          pose.gazeY = cont(internal.gazeCurY);
+          // Head tilt follows gaze proportionally (grid px, max 2 = 8 screen px).
+          pose.headTilt = cont(internal.gazeCurX * (reduced ? 0.8 : 2), -2, 2);
+        }
+      },
+      // R1 spatial play: P3 autonomous locomotion slot. The spatial-play
+      // state machine (engine/spatial-play.js) owns position/phase and
+      // streams pose parameters via pet.spatial.pose; the director owns
+      // priority arbitration so P0/P1/P2 always preempt the trick.
+      spatial: {
+        id: 'spatial-locomotion',
+        layer: 'locomotion',
+        priority: PRIORITIES.P3,
+        startDur: 0.05,
+        loopDur: Infinity,
+        stopDur: 0.08,
+        producePose(slot, pose, ctx, internal) {
+          const sp = internal.spatial;
+          if (!sp || !sp.kind) return;
+          pose.spatialKind = sp.kind;
+          pose.spatialPhase = sp.phase;
+          pose.spatialSide = sp.side;
+          pose.spatialBeat = sp.beat;
+          pose.spatialSway = sp.sway;
+          pose.spatialLegSwing = sp.legSwing;
+          pose.spatialHatRisk = sp.hatRisk;
+          pose.spatialLazySleep = sp.lazySleep;
         }
       },
       tapBody: {
@@ -928,9 +1065,11 @@
         loopDur: 0.12,
         stopDur: 0.16,
         producePose(slot, pose, ctx, internal) {
-          if (slot.phase === 'stop') return;
           const reduced = Boolean(ctx && ctx.reducedMotion);
-          const pulse = pose.pawTap;
+          // R20 follow-through: stop phase decays the tap squash with
+          // the envelope instead of dropping it in one frame.
+          const pulse = slot.phase === 'stop'
+            ? phaseProgress(slot) * 0.8 : pose.pawTap;
           if (pulse > 0) {
             const amp = reduced ? 0.02 : 0.05;
             internal.squashHintObj.x = clamp(1 - amp * pulse, 0.88, 1.12);
@@ -949,17 +1088,16 @@
         producePose(slot, pose, ctx, internal) {
           if (slot.phase === 'start') {
             const p = slot.startDur > 0 ? clamp(slot.phaseElapsed / slot.startDur, 0, 1) : 1;
-            pose.pawTap = quantizeHalf(p);
+            pose.pawTap = cont(easeEnv(slot.phase === 'start' ? 'start' : 'stop', p), 0, 1);
           } else if (slot.phase === 'loop') {
             if (internal.tapInLoop) {
-              const wave = 0.5 - 0.5 * Math.cos(internal.tapPhase * Math.PI * 2);
-              pose.pawTap = quantizeHalf(wave);
+              pose.pawTap = cont(loopWave(internal.tapPhase, 1), 0, 1);
             } else {
               pose.pawTap = 1;
             }
           } else if (slot.phase === 'stop') {
             const p = slot.stopDur > 0 ? clamp(1 - slot.phaseElapsed / slot.stopDur, 0, 1) : 0;
-            pose.pawTap = quantizeHalf(p);
+            pose.pawTap = cont(easeEnv(slot.phase === 'start' ? 'start' : 'stop', p), 0, 1);
           }
           pose.pawSide = pose.pawTap > 0 ? internal.pawSide : 0;
         }
@@ -972,7 +1110,7 @@
         loopDur: 0.12,
         stopDur: 0.16,
         producePose(slot, pose, ctx, internal) {
-          pose.annoyed = quantizeHalf(clamp(internal.annoyedLevel, 0, 1));
+          pose.annoyed = cont(internal.annoyedLevel, 0, 1);
         }
       },
       tapFx: {
@@ -1001,7 +1139,7 @@
           } else if (slot.phase === 'stop') {
             raw = slot.stopDur > 0 ? clamp(1 - slot.phaseElapsed / slot.stopDur, 0, 1) : 0;
           }
-          const qLift = quantizeHalf(raw);
+          const qLift = cont(easeEnv(slot.phase === 'stop' ? 'stop' : 'start', raw), 0, 1);
           pose.lifted = qLift;
           const maxY = reduced ? cfg.liftSquashMaxYReduced : cfg.liftSquashMaxY;
           const minX = reduced ? cfg.liftSquashMinXReduced : cfg.liftSquashMinX;
@@ -1023,7 +1161,7 @@
         producePose(slot, pose, ctx) {
           const reduced = Boolean(ctx && ctx.reducedMotion);
           const maxDrop = reduced ? cfg.liftHatDropMaxReduced : cfg.liftHatDropMax;
-          pose.hatDrop = quantizeInt(pose.lifted * maxDrop);
+          pose.hatDrop = cont(pose.lifted * maxDrop, 0, maxDrop);
         }
       },
       liftFace: {
@@ -1033,9 +1171,45 @@
         startDur: cfg.liftStartDur,
         loopDur: Infinity,
         stopDur: cfg.liftStopDur,
-        producePose() {}
+        producePose(slot, pose) {
+          // R20: lifted face grows with the lift envelope (surprised
+          // spectrum overlay reads pose.lifted; mouth/ear sync here).
+          const env = phaseProgress(slot);
+          pose.earPerk = cont(env, 0, 1);
+          pose.mouthOpen = cont(env * 0.7, 0, 1);
+        }
       }
     };
+  }
+
+  // R20 anticipation/follow-through audit: enumerate every director
+  // action definition from the real factory (no hand-copied table to
+  // drift) and report its start/loop/stop timing. Tests assert every
+  // action has a non-zero anticipation (start) and follow-through
+  // (stop) phase; host-side states are audited in the same test file
+  // against pet-engine/duo/mischief/spatial sources.
+  function auditActionTiming(userConfig) {
+    const cfg = Object.assign({}, DEFAULT_CONFIG, userConfig || {});
+    const defs = createDefaultActions(cfg);
+    const rows = [];
+    const push = (group, name, layerDefs) => {
+      for (const layer of Object.keys(layerDefs)) {
+        const d = layerDefs[layer];
+        rows.push({
+          group, name, layer, id: d.id, priority: d.priority,
+          startDur: d.startDur, loopDur: d.loopDur, stopDur: d.stopDur,
+          anticipation: d.startDur > 0, followThrough: d.stopDur > 0
+        });
+      }
+    };
+    for (const name of Object.keys(defs.reactions)) push('reaction', name, defs.reactions[name]);
+    for (const name of Object.keys(defs.idleVariants)) push('idle', name, defs.idleVariants[name]);
+    push('reflex', 'dodge', { locomotion: defs.dodge.locomotion, body: defs.dodge.body, appendage: defs.dodge.appendage, face: defs.dodge.face, fx: defs.dodge.fx });
+    push('gaze', 'gaze', { face: defs.gaze });
+    push('spatial', 'spatial', { locomotion: defs.spatial });
+    push('tap', 'tap', { body: defs.tapBody, appendage: defs.tapAppendage, face: defs.tapFace, fx: defs.tapFx });
+    push('lift', 'lift', { body: defs.liftBody, appendage: defs.liftAppendage, face: defs.liftFace });
+    return rows;
   }
 
   function makeEmptySlot(layer) {
@@ -1110,7 +1284,34 @@
       mouthOpen: 0,
       dodgeArc: 0,
       starePhase: 'none',
-      patDir: 0
+      patDir: 0,
+      // R1 spatial play fields (defensive defaults)
+      spatialKind: '',
+      spatialPhase: 'none',
+      spatialSide: -1,
+      spatialBeat: 0,
+      spatialSway: 0,
+      spatialLegSwing: 0,
+      spatialHatRisk: 0,
+      spatialLazySleep: false,
+      // R2 secondary-motion fields (grid px, continuous; see secondary-motion.js)
+      earLagYL: 0, earLagYR: 0, earLagX: 0,
+      hatLagX: 0, hatLagY: 0, hatRot: 0,
+      scarf0X: 0, scarf0Y: 0, scarf1X: 0, scarf1Y: 0, scarf2X: 0, scarf2Y: 0,
+      tailSeg0X: 0, tailSeg1X: 0, tailSeg2X: 0,
+      bodySwayX: 0, bodyBobY: 0, breath: 0,
+      // R14 gait grading: phase in cycles (integrated, never derived from
+      // absolute time, so speed changes cannot teleport the legs), amp is
+      // the smoothed limb-amplitude factor, blend crossfades locomotion.
+      gaitPhase: 0, gaitAmp: 0, gaitBlend: 0, gaitLean: 0, gaitBob: 0,
+      gaitTier: 'idle', gaitSpeed: 0,
+      // R20 expression spectrum: envelopes + continuous face vector.
+      reactionEnv: 0, idleEnv: 0,
+      expression: EX ? EX.neutralOut({}) : {
+        eyeOpen: 1, eyeArc: 0, eyeWide: 0, browRaise: 0, browAngle: 0,
+        mouthCurve: 0.08, mouthOpen: 0, mouthWidth: 0.5, cheek: 0,
+        valence: 0, arousal: 0.3, emotion: 'neutral'
+      }
     };
 
     const p0Locks = {
@@ -1148,8 +1349,29 @@
       napPhase: 'awake'
     };
 
+    const secondary = SM ? SM.createSecondaryMotion() : null;
+    const secondaryInput = {
+      dt: 0, vx: 0, vy: 0, dir: 1, state: 'idle', reducedMotion: false,
+      lazy: false, timeSec: 0, tailRootX: 0, tailRootY: 0,
+      tailSwayY: [0, 0, 0], earPerk: 0, hatLift: 0
+    };
     const internal = {
       squashHintObj,
+      lastLazy: false,
+      tailTuckSmooth: 0,
+      faceEarPerk: 0,
+      faceMouthOpen: 0,
+      exprCurrent: EX ? EX.restingExpression(60, 60, {}) : null, // no startup drift
+      exprTarget: EX ? EX.neutralOut({}) : null,
+      exprSettled: true,
+      // R14 expression continuity: smoothed face/head outputs. Slot
+      // switches and clears change the target, never the rendered value
+      // in one frame.
+      faceGazeX: 0, faceGazeY: 0, faceHeadTilt: 0,
+      // R14 gait integration state.
+      gaitPhase: 0, gaitAmp: 0, gaitBlend: 0, gaitLean: 0, gaitBob: 0,
+      gaitTier: 'idle', gaitSpeed: 0,
+      stareTiltCur: 0,
       elapsedTime: 0,
       // Gaze continuous state
       gazeInRange: false,
@@ -1192,6 +1414,11 @@
       stareApproachCooldown: 0,
       pendingApproach: null,
       patDir: 1,
+      // R1 spatial play pose stream (written by pet.spatial.pose events)
+      spatial: {
+        kind: '', phase: 'none', side: -1, beat: 0, sway: 0,
+        legSwing: 0, hatRisk: 0, lazySleep: false
+      },
       // Pointer gesture disambiguator
       gesture: {
         state: 'idle',
@@ -1216,9 +1443,11 @@
       pose.reaction = '';
       pose.reactionPhase = 'idle';
       pose.reactionBeat = 0;
+      pose.reactionEnv = 0;
       pose.idleVariant = '';
       pose.idlePhase = 'idle';
       pose.idleBeat = 0;
+      pose.idleEnv = 0;
       pose.napPhase = 'awake';
       pose.napProgress = 0;
       pose.hatPopY = 0;
@@ -1235,6 +1464,34 @@
       pose.dodgeArc = 0;
       pose.starePhase = 'none';
       pose.patDir = 0;
+      pose.spatialKind = '';
+      pose.spatialPhase = 'none';
+      pose.spatialSide = -1;
+      pose.spatialBeat = 0;
+      pose.spatialSway = 0;
+      pose.spatialLegSwing = 0;
+      pose.spatialHatRisk = 0;
+      pose.spatialLazySleep = false;
+      pose.earLagYL = 0; pose.earLagYR = 0; pose.earLagX = 0;
+      pose.hatLagX = 0; pose.hatLagY = 0; pose.hatRot = 0;
+      pose.scarf0X = 0; pose.scarf0Y = 0; pose.scarf1X = 0; pose.scarf1Y = 0;
+      pose.scarf2X = 0; pose.scarf2Y = 0;
+      pose.tailSeg0X = 0; pose.tailSeg1X = 0; pose.tailSeg2X = 0;
+      pose.bodySwayX = 0; pose.bodyBobY = 0; pose.breath = 0;
+      // expression intentionally survives resetPoseToNeutral: it is
+      // smoothed state (stepExpression owns it), resetting would snap
+      // the face. Same for gait* below: it is integrated
+      // locomotion state (stepGait owns it), resetting would snap legs.
+    }
+
+    function clearSpatialState() {
+      internal.spatial.kind = '';
+      internal.spatial.phase = 'none';
+      internal.spatial.beat = 0;
+      internal.spatial.sway = 0;
+      internal.spatial.legSwing = 0;
+      internal.spatial.hatRisk = 0;
+      internal.spatial.lazySleep = false;
     }
 
     function resetStare() {
@@ -1267,6 +1524,7 @@
       internal.cursorHasSpeed = false;
       internal.cursorSpeed = 0;
       resetStare();
+      clearSpatialState();
     }
 
     function clearAllLowerSlots(thresholdPriority) {
@@ -1297,9 +1555,11 @@
       internal.annoyedLevel = 0;
       internal.annoyedSignaled = false;
       internal.isLifted = false;
-      internal.hatSpringY = 0;
-      internal.hatSpringVY = 0;
+      internal.faceEarPerk = 0;
+      internal.faceMouthOpen = 0;
+      internal.stareTiltCur = 0;
       resetStare();
+      clearSpatialState();
       if (!preserveNap) {
         clearNapState();
       } else {
@@ -1391,15 +1651,12 @@
       if (isP0Suppressed() || internal.isLifted || internal.napPhase === 'sleeping') {
         return { accepted: false };
       }
-      const cap = reducedMotion ? cfg.hatPopMaxPxReduced : cfg.hatPopMaxPx;
       const s = clamp(Number(strength) || 0, 0, 1);
       if (s <= 0) return { accepted: false };
-      // Negative velocity pops the hat upward before the spring pulls it back down
-      const targetVel = -(22 + 34 * s) * (reducedMotion ? 0.55 : 1);
-      if (targetVel < internal.hatSpringVY) {
-        internal.hatSpringVY = targetVel;
-      }
-      internal.hatSpringY = clamp(internal.hatSpringY, -cap, 1);
+      // R2: impulse kicks the whole follow-through system (hat pops, ears
+      // bounce late, scarf/tail tips trail) instead of one hat spring.
+      if (secondary) secondary.impulse(0.35 + 0.65 * s, Boolean(reducedMotion), Boolean(internal.lastLazy));
+      internal.hatSpringVY = -(22 + 34 * s) * (reducedMotion ? 0.55 : 1);
       return { accepted: true, velocity: internal.hatSpringVY };
     }
 
@@ -1414,6 +1671,7 @@
       // loading spinner so it never plays over the sleeping pose.
       clearAllLowerSlots(PRIORITIES.P2);
       resetStare();
+      clearSpatialState();
       stopActionById('body', actions.reactions.loading.body.id);
       stopActionById('appendage', actions.reactions.loading.appendage.id);
       stopActionById('face', actions.reactions.loading.face.id);
@@ -1571,7 +1829,8 @@
         : pickIdleVariant({
             hour: p.hour,
             lastVariant: internal.lastIdleVariant,
-            rng: p.rng
+            rng: p.rng,
+            weightMultipliers: p.weightMultipliers
           });
       const defs = actions.idleVariants[variantId];
       if (!defs) return { accepted: false, variant: '' };
@@ -1604,6 +1863,7 @@
       if ((Number(idleSec) || 0) < cfg.idleVariantMinIdleSec) return false;
       if (internal.idleVariantCooldown > 0) return false;
       if (slots.body.active || slots.appendage.active || slots.face.active) return false;
+      if (slots.locomotion.active) return false; // spatial play owns the pet
       return true;
     }
 
@@ -1698,6 +1958,59 @@
       const s2 = stopActionById('appendage', 'lift-appendage');
       const s3 = stopActionById('face', 'lift-face');
       return { accepted: s1 || s2 || s3 };
+    }
+
+    // R1 spatial play events. Start is P3 autonomous: blocked by every P0
+    // lock, focus, nap, lift and any in-flight gesture; a higher-priority
+    // locomotion occupant (dodge P1.5) also rejects it via startAction.
+    function handleSpatialStart(payload) {
+      if (
+        isP0Suppressed() || isFocusSuppressed() || internal.isLifted ||
+        internal.napPhase !== 'awake' || internal.gesture.state !== 'idle'
+      ) {
+        return { accepted: false, suppressed: true };
+      }
+      const p = payload || {};
+      const kind = (p.kind === 'climb' || p.kind === 'sit' || p.kind === 'weed')
+        ? p.kind : '';
+      if (!kind) return { accepted: false, ignored: true };
+      // Spatial play replaces idle variants, never stacks on them.
+      for (let i = 0; i < LAYERS.length; i++) {
+        const s = slots[LAYERS[i]];
+        if (s.active && s.priority === PRIORITIES.P3 && s.id.indexOf('idle-') === 0) {
+          clearSlot(s);
+        }
+      }
+      const ok = startAction(actions.spatial, { allowRefresh: true });
+      if (!ok) return { accepted: false, blockedByPriority: true };
+      internal.spatial.kind = kind;
+      internal.spatial.phase = typeof p.phase === 'string' ? p.phase : 'toEdge';
+      internal.spatial.side = Number(p.side) < 0 ? -1 : 1;
+      resetStare();
+      return { accepted: true, kind };
+    }
+
+    function handleSpatialPose(payload) {
+      const slot = slots.locomotion;
+      if (!slot.active || slot.id !== 'spatial-locomotion' || !internal.spatial.kind) {
+        return { accepted: false };
+      }
+      const p = payload || {};
+      if (typeof p.phase === 'string') internal.spatial.phase = p.phase;
+      if (Number.isFinite(Number(p.side))) internal.spatial.side = Number(p.side) < 0 ? -1 : 1;
+      internal.spatial.beat = clamp(Number(p.beat) || 0, -1, 1);
+      internal.spatial.sway = clamp(Number(p.sway) || 0, -0.6, 0.6);
+      internal.spatial.legSwing = clamp(Number(p.legSwing) || 0, -1, 1);
+      internal.spatial.hatRisk = clamp(Number(p.hatRisk) || 0, 0, 1);
+      internal.spatial.lazySleep = Boolean(p.lazySleep);
+      return { accepted: true };
+    }
+
+    function handleSpatialEnd() {
+      const had = Boolean(internal.spatial.kind);
+      clearSpatialState();
+      const stopped = stopActionById('locomotion', 'spatial-locomotion');
+      return { accepted: had || stopped };
     }
 
     function handleCursorNear(payload) {
@@ -1892,6 +2205,12 @@
           return handleNapWake(payload);
         case 'pet.idle.variant':
           return handleIdleVariant(payload);
+        case 'pet.spatial.start':
+          return handleSpatialStart(payload);
+        case 'pet.spatial.pose':
+          return handleSpatialPose(payload);
+        case 'pet.spatial.end':
+          return handleSpatialEnd(payload);
         case 'pet.hat.impulse':
           return triggerHatImpulse(payload && payload.strength, Boolean(payload && payload.reducedMotion));
         case 'pet.drag.start':
@@ -2017,11 +2336,136 @@
       return internal.gesture.state;
     }
 
+    // R14: integrate gait phase from ground speed. Speed comes from
+    // ctx.speed when the host knows it (walk 66 / follow 96|230 / chase
+    // 135), else |vx|, else the known stroll speed while walking.
+    // Amp/blend/lean/bob are smoothed so start/stop/speed-change are
+    // crossfades; phase only ever advances, so legs never teleport.
+    const gaitScratch = { speed: 0, tier: 'idle', freqHz: 0, bobPx: 0, limbAmp: 0, leanRad: 0, blend: 0 };
+    function stepGait(dt, ctx, reduced, forceIdle) {
+      const walking = !forceIdle && (ctx.petState === 'walk' ||
+        (ctx.petState === 'eat' && Number(ctx.speed) > 0));
+      let speed = Number.isFinite(ctx.speed) ? Math.abs(ctx.speed)
+        : Math.abs(Number(ctx.vx) || 0);
+      if (walking && speed < 1) speed = 66;
+      if (!walking) speed = 0;
+      if (PR) {
+        PR.gaitForSpeed(speed, { reducedMotion: reduced, lazy: Boolean(ctx.lazy) }, gaitScratch);
+      } else {
+        gaitScratch.speed = speed;
+        gaitScratch.tier = speed > 0 ? 'walk' : 'idle';
+        gaitScratch.freqHz = speed > 0 ? 1.5 : 0;
+        gaitScratch.bobPx = speed > 0 ? 1.1 : 0;
+        gaitScratch.limbAmp = speed > 0 ? 0.68 : 0;
+        gaitScratch.leanRad = speed > 0 ? 0.026 : 0;
+        gaitScratch.blend = speed > 0 ? 1 : 0;
+      }
+      // Phase advances at the (already speed-graded) cycle rate, scaled
+      // by blend so the cycle eases in/out instead of starting mid-stride
+      // at full amplitude.
+      const blendTau = gaitScratch.blend > internal.gaitBlend ? 0.16 : 0.22;
+      internal.gaitBlend = SM
+        ? SM.approach(internal.gaitBlend, gaitScratch.blend, dt, blendTau)
+        : gaitScratch.blend;
+      if (Math.abs(internal.gaitBlend - gaitScratch.blend) < 0.002) {
+        internal.gaitBlend = gaitScratch.blend;
+      }
+      internal.gaitPhase = (internal.gaitPhase +
+        gaitScratch.freqHz * internal.gaitBlend * dt) % 1;
+      const ampTau = 0.14;
+      const smooth = (cur, target) => {
+        if (!SM) return target;
+        const v = SM.approach(cur, target, dt, ampTau);
+        return Math.abs(v - target) < 0.002 ? target : v;
+      };
+      internal.gaitAmp = smooth(internal.gaitAmp, gaitScratch.limbAmp * internal.gaitBlend);
+      internal.gaitLean = smooth(internal.gaitLean, gaitScratch.leanRad * internal.gaitBlend);
+      internal.gaitBob = smooth(internal.gaitBob, gaitScratch.bobPx * internal.gaitBlend);
+      internal.gaitTier = gaitScratch.tier;
+      internal.gaitSpeed = gaitScratch.speed;
+      pose.gaitPhase = internal.gaitPhase;
+      pose.gaitAmp = cont(internal.gaitAmp, 0, 1.4);
+      pose.gaitBlend = cont(internal.gaitBlend, 0, 1);
+      pose.gaitLean = cont(internal.gaitLean, 0, 0.16);
+      pose.gaitBob = cont(internal.gaitBob, 0, 3.2);
+      pose.gaitTier = internal.gaitTier;
+      pose.gaitSpeed = internal.gaitSpeed;
+    }
+
+    // R14: face/head expression smoothing. Targets come from whichever
+    // slot produced pose this tick (or neutral after a clear); outputs
+    // ramp with the unified face duration and snap only when settled,
+    // so exact settled values (gaze 1, tilt 2) are still reached.
+    function smoothFace(dt) {
+      if (!SM) {
+        internal.faceGazeX = pose.gazeX;
+        internal.faceGazeY = pose.gazeY;
+        internal.faceHeadTilt = pose.headTilt;
+        internal.faceEarPerk = pose.earPerk;
+        internal.faceMouthOpen = pose.mouthOpen;
+        return;
+      }
+      const tau = SM.CONFIG.ease.faceDur / 3;
+      const step = (cur, target) => {
+        const v = SM.approach(cur, target, dt, tau);
+        return Math.abs(v - target) < 0.002 ? target : v;
+      };
+      // Gaze/tilt use a slew-rate limit (same rate the gaze itself
+      // slews at): a slot switch can never move them faster than a
+      // natural gaze shift, and settled values are reached exactly.
+      internal.faceGazeX = moveToward(internal.faceGazeX, pose.gazeX, cfg.gazeSpeed * dt);
+      internal.faceGazeY = moveToward(internal.faceGazeY, pose.gazeY, cfg.gazeSpeed * dt);
+      internal.faceHeadTilt = moveToward(internal.faceHeadTilt, pose.headTilt, cfg.gazeSpeed * 2 * dt);
+      internal.faceEarPerk = step(internal.faceEarPerk, pose.earPerk);
+      internal.faceMouthOpen = step(internal.faceMouthOpen, pose.mouthOpen);
+      pose.gazeX = cont(internal.faceGazeX, -1, 1);
+      pose.gazeY = cont(internal.faceGazeY, -1, 1);
+      pose.headTilt = cont(internal.faceHeadTilt, -2, 2);
+      pose.earPerk = cont(internal.faceEarPerk, 0, 1);
+      pose.mouthOpen = cont(internal.faceMouthOpen, 0, 1);
+    }
+
+    // R20: resolve + smooth the expression spectrum into pose. Signals
+    // read the merged pose (reaction/idle envelopes are the overlay
+    // weights) plus host context (town mood/energy, focus, pet state).
+    const exprSignals = {
+      mood: 60, energy: 60, focus: false, idleVariant: '', idleEnv: 0,
+      petState: 'idle', starePhase: 'none', reaction: '', reactionEnv: 0,
+      annoyed: 0, lifted: 0, dragging: false, napPhase: 'awake',
+      napProgress: 0, mouthOpen: 0
+    };
+    function stepExpressionPose(dt, ctx, reduced) {
+      if (!EX) return;
+      exprSignals.mood = Number.isFinite(ctx.mood) ? ctx.mood : 60;
+      exprSignals.energy = Number.isFinite(ctx.energy) ? ctx.energy : 60;
+      exprSignals.focus = Boolean(ctx.focus || p0Locks.focus);
+      exprSignals.idleVariant = pose.idleVariant;
+      exprSignals.idleEnv = pose.idleEnv;
+      exprSignals.petState = ctx.petState || 'idle';
+      exprSignals.starePhase = pose.starePhase;
+      exprSignals.reaction = pose.reaction;
+      exprSignals.reactionEnv = pose.reactionEnv;
+      exprSignals.annoyed = pose.annoyed;
+      exprSignals.lifted = pose.lifted;
+      exprSignals.dragging = Boolean(p0Locks.drag || ctx.petState === 'drag');
+      exprSignals.napPhase = pose.napPhase;
+      exprSignals.napProgress = pose.napProgress;
+      exprSignals.mouthOpen = pose.mouthOpen;
+      EX.resolveExpression(exprSignals, internal.exprTarget);
+      internal.exprSettled = EX.stepExpression(
+        internal.exprCurrent, internal.exprTarget, dt, reduced);
+      const src = internal.exprCurrent;
+      const dst = pose.expression;
+      for (let i = 0; i < EX.PARAMS.length; i++) dst[EX.PARAMS[i]] = src[EX.PARAMS[i]];
+      dst.emotion = src.emotion;
+    }
+
     // Advance all active layer slots & timers and compute the merged pose object (in-place)
     function tick(rawDt, context) {
       const dt = Math.max(0, Math.min(0.25, Number(rawDt) || 0));
       const ctx = context || {};
       const reduced = Boolean(ctx.reducedMotion);
+      internal.lastLazy = Boolean(ctx.lazy);
       internal.elapsedTime += dt;
 
       if (internal.idleVariantCooldown > 0) {
@@ -2036,18 +2480,52 @@
 
       if (isP0Suppressed()) {
         resetPoseToNeutral();
+        if (secondary) {
+          // Parts keep settling during P0 (drag lag / quiet calm-down);
+          // outputs stay continuous, never snapped to integer steps.
+          secondaryInput.dt = dt;
+          secondaryInput.vx = Number(ctx.vx) || 0;
+          secondaryInput.vy = Number(ctx.vy) || 0;
+          secondaryInput.dir = ctx.dir === -1 ? -1 : 1;
+          secondaryInput.state = p0Locks.drag ? 'drag' : (ctx.petState || 'idle');
+          secondaryInput.reducedMotion = reduced;
+          secondaryInput.lazy = Boolean(ctx.lazy);
+          secondaryInput.timeSec = Number.isFinite(ctx.animTime) ? ctx.animTime : internal.elapsedTime;
+          secondaryInput.tailRootX = p0Locks.drag ? (reduced ? 1 : 2) : 0;
+          secondaryInput.tailRootY = p0Locks.drag ? (reduced ? 1.4 : 2.2) : 0;
+          secondaryInput.tailSwayY[1] = p0Locks.drag ? 0.4 : 0;
+          secondaryInput.tailSwayY[2] = p0Locks.drag ? 0.6 : 0;
+          secondaryInput.earPerk = 0;
+          secondaryInput.hatLift = 0;
+          const so = secondary.step(secondaryInput);
+          pose.earLagYL = so.earYL; pose.earLagYR = so.earYR; pose.earLagX = so.earX;
+          pose.hatLagX = so.hatX; pose.hatLagY = so.hatY; pose.hatRot = so.hatRot;
+          pose.hatPopY = cont(so.hatY, -cfg.hatPopMaxPx, 1);
+          pose.scarf0X = so.scarfX[0]; pose.scarf0Y = so.scarfY[0];
+          pose.scarf1X = so.scarfX[1]; pose.scarf1Y = so.scarfY[1];
+          pose.scarf2X = so.scarfX[2]; pose.scarf2Y = so.scarfY[2];
+          pose.tailSeg0X = so.tailX[0]; pose.tailSeg1X = so.tailX[1]; pose.tailSeg2X = so.tailX[2];
+          pose.tailSeg0Y = so.tailY[0]; pose.tailSeg1Y = so.tailY[1]; pose.tailSeg2Y = so.tailY[2];
+          pose.bodySwayX = so.bodySwayX; pose.bodyBobY = so.bodyBobY; pose.breath = so.breath;
+          internal.hatSpringY = so.hatY;
+        }
         if (p0Locks.drag) {
-          // Even during drag P0, keep tail tucked gently so drag feels expressive
           pose.tailMood = 'tucked';
-          pose.tailTuck = reduced ? 1 : 2;
-          pose.tailSeg0Y = 1;
-          pose.tailSeg1Y = 2;
-          pose.tailSeg2Y = reduced ? 2 : 3;
+          const tuckTarget = reduced ? 1 : 2;
+          internal.tailTuckSmooth = SM
+            ? SM.approach(internal.tailTuckSmooth, tuckTarget, dt, 0.09)
+            : tuckTarget;
+          pose.tailTuck = cont(internal.tailTuckSmooth, 0, 3);
         } else if (p0Locks.quiet && internal.napPhase !== 'awake') {
           pose.napPhase = internal.napPhase;
           pose.napProgress = internal.napPhase === 'sleeping' ? 1 : 0;
           if (internal.napPhase === 'sleeping') pose.hatMode = 'pillow';
         }
+        // R14: expression decays to neutral under P0 instead of snapping,
+        // and gait blends out (drag/quiet stop the legs softly).
+        smoothFace(dt);
+        stepExpressionPose(dt, ctx, reduced);
+        stepGait(dt, ctx, reduced, true);
         return pose;
       }
 
@@ -2126,8 +2604,11 @@
         internal.gazeCurX = moveToward(internal.gazeCurX, tx, maxDelta);
         internal.gazeCurY = moveToward(internal.gazeCurY, ty, maxDelta);
       } else {
-        internal.gazeCurX = 0;
-        internal.gazeCurY = 0;
+        // R14: decay toward neutral at gaze speed instead of snapping;
+        // the residual is emitted below until it settles.
+        const maxDelta = cfg.gazeSpeed * dt;
+        internal.gazeCurX = moveToward(internal.gazeCurX, 0, maxDelta);
+        internal.gazeCurY = moveToward(internal.gazeCurY, 0, maxDelta);
       }
 
       const stareEligible =
@@ -2174,28 +2655,7 @@
         resetStare();
       }
 
-      // 5. Advance hat pop damped spring (substepped for stability)
-      if (Math.abs(internal.hatSpringY) > 0.005 || Math.abs(internal.hatSpringVY) > 0.01) {
-        const k = reduced ? cfg.hatSpringK * 0.8 : cfg.hatSpringK;
-        const c = reduced ? cfg.hatSpringC * 1.9 : cfg.hatSpringC;
-        const cap = reduced ? cfg.hatPopMaxPxReduced : cfg.hatPopMaxPx;
-        const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
-        const h = dt / steps;
-        let hy = internal.hatSpringY;
-        let hv = internal.hatSpringVY;
-        for (let i = 0; i < steps; i++) {
-          hv += (-k * hy - c * hv) * h;
-          hy += hv * h;
-          if (hy < -cap) { hy = -cap; if (hv < 0) hv = 0; }
-          else if (hy > 1) { hy = 1; if (hv > 0) hv = 0; }
-        }
-        if (Math.abs(hy) < 0.04 && Math.abs(hv) < 0.15) {
-          hy = 0;
-          hv = 0;
-        }
-        internal.hatSpringY = hy;
-        internal.hatSpringVY = hv;
-      }
+      // 5. (R2) Hat/ear/scarf/tail springs advance in step 10 via secondary-motion.
 
       // 6. Advance layer slot phases (start -> loop -> stop -> idle)
       for (let i = 0; i < LAYERS.length; i++) {
@@ -2236,33 +2696,46 @@
       }
 
       if (internal.annoyedLevel > 0 && pose.lifted === 0) {
-        const qAnnoyed = quantizeHalf(clamp(internal.annoyedLevel, 0, 1));
+        const qAnnoyed = cont(internal.annoyedLevel, 0, 1);
         if (qAnnoyed > pose.annoyed) pose.annoyed = qAnnoyed;
       }
 
       // 7b. Apply curious stare tilt & ear perk when gaze slot holds steady
       if (gazeActive && faceSlot.phase !== 'stop' && (internal.starePhase === 'tilt' || internal.starePhase === 'approach')) {
         pose.starePhase = internal.starePhase;
-        pose.earPerk = 1;
-        if (!reduced && pose.headTilt === 0) {
-          pose.headTilt = internal.cursorDx >= 0 ? 1 : -1;
+        pose.earPerk = 1; // target; smoothed to a continuous ramp below
+        if (!reduced && Math.abs(pose.headTilt) < 1) {
+          pose.headTilt = (internal.cursorDx >= 0 ? 1 : -1) * Math.max(Math.abs(pose.headTilt), 0.999);
         }
       } else if (gazeActive && internal.starePhase === 'dwell') {
         pose.starePhase = 'dwell';
       }
 
+      // 7c. R14 expression continuity: if the gaze slot was cleared or
+      // preempted, its residual decays through the same channel instead
+      // of vanishing; then all face/head targets ramp via smoothFace.
+      if (!gazeActive && pose.gazeX === 0 && pose.gazeY === 0 &&
+          (Math.abs(internal.gazeCurX) > 0.001 || Math.abs(internal.gazeCurY) > 0.001)) {
+        pose.gazeX = cont(internal.gazeCurX);
+        pose.gazeY = cont(internal.gazeCurY);
+        if (pose.headTilt === 0) {
+          pose.headTilt = cont(internal.gazeCurX * (reduced ? 0.8 : 2), -2, 2);
+        }
+      }
+      smoothFace(dt);
+
       // 8. Apply nap transition pose (pillow hat + gentle wake stretch)
       pose.napPhase = internal.napPhase;
       if (internal.napPhase === 'entering') {
         const p = cfg.napEnterDur > 0 ? clamp(internal.napElapsed / cfg.napEnterDur, 0, 1) : 1;
-        pose.napProgress = quantizeHalf(p);
+        pose.napProgress = cont(easeEnv('start', p), 0, 1);
         pose.hatMode = p >= 0.5 ? 'pillow' : 'normal';
       } else if (internal.napPhase === 'sleeping') {
         pose.napProgress = 1;
         pose.hatMode = 'pillow';
       } else if (internal.napPhase === 'waking') {
         const p = cfg.napWakeDur > 0 ? clamp(internal.napElapsed / cfg.napWakeDur, 0, 1) : 1;
-        pose.napProgress = quantizeHalf(1 - p);
+        pose.napProgress = cont(easeEnv('stop', 1 - p), 0, 1);
         pose.hatMode = 'normal';
         // Stretch upward during first half of waking, then shake settle
         if (!pose.squashHint) {
@@ -2274,21 +2747,19 @@
             pose.squashHint = internal.squashHintObj;
           }
         }
-        // Subtle 1px fur/hat shake in second half of waking
-        if (!reduced && p >= 0.55 && p < 0.92) {
-          const shakeStep = Math.floor((p - 0.55) * 26) % 2;
-          pose.hatOffsetX = shakeStep === 0 ? 1 : -1;
+        // Wake-up shake: decaying sine, continuous (was +-1 integer steps)
+        if (!reduced && p >= 0.5 && p < 0.95) {
+          const shakeEnv = Math.sin(clamp((p - 0.5) / 0.45, 0, 1) * Math.PI);
+          pose.hatOffsetX = cont(Math.sin((p - 0.5) * 40) * shakeEnv, -1, 1);
         }
       }
 
-      // 9. Hat pop spring output (quantized integer pixels; suppressed while lifted/pillow)
-      if (pose.lifted === 0 && pose.hatMode === 'normal') {
-        pose.hatPopY = quantizeInt(internal.hatSpringY);
-      } else {
-        pose.hatPopY = 0;
-      }
+      // 8b. R20 expression spectrum (after nap pose so eyelids read
+      // the final napProgress; envelopes carry anticipation/settle).
+      stepExpressionPose(dt, ctx, reduced);
 
-      // 10. Tail emotion state machine & 3-segment chain lag (quantized integer pixels)
+      // 9+10. Tail mood machine feeds the R2 spring chains; hat/ears/scarf
+      // lag the body with follow-through. All outputs continuous grid px.
       tailSignals.lifted = pose.lifted > 0;
       tailSignals.dragging = Boolean(ctx.petState === 'drag');
       tailSignals.annoyed = pose.annoyed;
@@ -2297,22 +2768,61 @@
       tailSignals.idleVariant = pose.idleVariant;
       tailSignals.gazeActive = gazeActive && (pose.gazeX !== 0 || pose.gazeY !== 0);
       tailSignals.napPhase = internal.napPhase;
+      tailSignals.townTailEmotion = ctx.townTailEmotion || '';
 
       const mood = resolveTailMood(tailSignals);
       internal.tailMood = mood;
       const tailParams = getTailMoodParams(mood, reduced);
       internal.tailWavePhase += dt * tailParams.freq;
       if (internal.tailWavePhase > 1e6) internal.tailWavePhase %= (Math.PI * 2);
-
       const waveRoot = Math.sin(internal.tailWavePhase) * tailParams.amp + tailParams.droopY;
-      stepTailChain(internal.tailChain, waveRoot, tailParams.tipHookY, dt, ctx.vx || 0);
 
       pose.tailMood = mood;
-      pose.tailSeg0Y = quantizeInt(internal.tailChain.y0);
-      pose.tailSeg1Y = quantizeInt(internal.tailChain.y1);
-      pose.tailSeg2Y = quantizeInt(internal.tailChain.y2);
-      pose.tailTipHook = quantizeInt(tailParams.tipHookY);
-      pose.tailTuck = quantizeInt(tailParams.tuckX);
+      pose.tailTipHook = cont(tailParams.tipHookY, -2, 2);
+      pose.tailTuck = cont(tailParams.tuckX, 0, 3);
+
+      if (secondary) {
+        secondaryInput.dt = dt;
+        secondaryInput.vx = Number(ctx.vx) || 0;
+        secondaryInput.vy = Number(ctx.vy) || 0;
+        secondaryInput.dir = ctx.dir === -1 ? -1 : 1;
+        secondaryInput.state = internal.napPhase === 'sleeping' || internal.napPhase === 'entering'
+          ? 'nap' : (ctx.petState || 'idle');
+        secondaryInput.reducedMotion = reduced;
+        secondaryInput.lazy = Boolean(ctx.lazy);
+        secondaryInput.timeSec = Number.isFinite(ctx.animTime) ? ctx.animTime : internal.elapsedTime;
+        secondaryInput.tailRootX = tailParams.tuckX;
+        secondaryInput.tailRootY = waveRoot;
+        secondaryInput.tailSwayY[1] = tailParams.tipHookY * 0.4;
+        secondaryInput.tailSwayY[2] = tailParams.tipHookY * 0.7;
+        secondaryInput.earPerk = pose.earPerk;
+        secondaryInput.hatLift = pose.lifted;
+        const so = secondary.step(secondaryInput);
+        pose.earLagYL = so.earYL; pose.earLagYR = so.earYR; pose.earLagX = so.earX;
+        pose.hatLagX = so.hatX; pose.hatLagY = so.hatY; pose.hatRot = so.hatRot;
+        pose.scarf0X = so.scarfX[0]; pose.scarf0Y = so.scarfY[0];
+        pose.scarf1X = so.scarfX[1]; pose.scarf1Y = so.scarfY[1];
+        pose.scarf2X = so.scarfX[2]; pose.scarf2Y = so.scarfY[2];
+        pose.tailSeg0X = so.tailX[0]; pose.tailSeg1X = so.tailX[1]; pose.tailSeg2X = so.tailX[2];
+        pose.tailSeg0Y = cont(so.tailY[0], -4, 4);
+        pose.tailSeg1Y = cont(so.tailY[1], -4, 4);
+        pose.tailSeg2Y = cont(so.tailY[2], -4, 4);
+        pose.bodySwayX = so.bodySwayX; pose.bodyBobY = so.bodyBobY; pose.breath = so.breath;
+        internal.hatSpringY = so.hatY;
+        // Legacy field: hat pop = spring hat Y (continuous, capped).
+        pose.hatPopY = (pose.lifted === 0 && pose.hatMode === 'normal')
+          ? cont(so.hatY, -(reduced ? cfg.hatPopMaxPxReduced + 0.6 : cfg.hatPopMaxPx), 1)
+          : 0;
+      } else {
+        // Fallback if secondary-motion failed to load: legacy tail chain.
+        stepTailChain(internal.tailChain, waveRoot, tailParams.tipHookY, dt, ctx.vx || 0);
+        pose.tailSeg0Y = cont(internal.tailChain.y0, -4, 4);
+        pose.tailSeg1Y = cont(internal.tailChain.y1, -4, 4);
+        pose.tailSeg2Y = cont(internal.tailChain.y2, -4, 4);
+      }
+
+      // 11. R14 gait grading (phase integration + tier crossfade).
+      stepGait(dt, ctx, reduced);
 
       return pose;
     }
@@ -2322,7 +2832,12 @@
       if (isP0Suppressed()) return false;
       if (internal.gesture.state === 'pending' || internal.gesture.state === 'lifted') return true;
       if (internal.napPhase === 'entering' || internal.napPhase === 'waking') return true;
-      if (Math.abs(internal.hatSpringY) > 0.04 || Math.abs(internal.hatSpringVY) > 0.15) return true;
+      if (secondary && secondary.impulseEnergy() > 0.6) return true;
+      if (Math.abs(internal.faceEarPerk - pose.earPerk) > 0.01) return true;
+      if (Math.abs(internal.faceGazeX - pose.gazeX) > 0.01) return true;
+      if (Math.abs(internal.faceHeadTilt - pose.headTilt) > 0.01) return true;
+      if (!internal.exprSettled) return true;
+      if (internal.gaitBlend > 0.01 && internal.gaitBlend < 0.99) return true;
       for (let i = 0; i < LAYERS.length; i++) {
         const slot = slots[LAYERS[i]];
         if (!slot.active) continue;
@@ -2382,7 +2897,14 @@
         tailMood: internal.tailMood,
         dodgeCooldown: internal.dodgeCooldown,
         starePhase: internal.starePhase,
-        stareTimer: internal.stareTimer
+        stareTimer: internal.stareTimer,
+        gaitPhase: internal.gaitPhase,
+        gaitBlend: internal.gaitBlend,
+        gaitTier: internal.gaitTier,
+        gaitSpeed: internal.gaitSpeed,
+        spatialKind: internal.spatial.kind,
+        spatialPhase: internal.spatial.phase,
+        emotion: pose.expression ? pose.expression.emotion : 'neutral'
       };
     }
 
@@ -2420,6 +2942,10 @@
     DEFAULT_CONFIG,
     quantizeHalf,
     quantizeInt,
+    cont,
+    secondaryConfig: SM ? SM.CONFIG : null,
+    pseudoRigConfig: PR ? PR.CONFIG : null,
+    gaitForSpeed: PR ? PR.gaitForSpeed : null,
     computeGazeTarget,
     evaluateDodge,
     computeMsUntilNextHour,
@@ -2429,6 +2955,8 @@
     resolveTailMood,
     getTailMoodParams,
     stepTailChain,
+    auditActionTiming,
+    expression: EX,
     createActionDirector
   };
 });

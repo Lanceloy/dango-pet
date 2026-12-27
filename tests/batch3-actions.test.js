@@ -151,12 +151,15 @@ test('batch3 stare: 2s dwell -> curious tilt + ears -> +2s small 2-step approach
   advance(dir, 1.15, 0.05, { petState: 'idle' });
   assert.equal(dir.getDebugState().starePhase, 'tilt');
   assert.equal(dir.pose.starePhase, 'tilt');
-  assert.equal(dir.pose.earPerk, 1);
-  assert.equal(dir.pose.headTilt, 2); // widened gaze tilt
-  assert.equal(dir.needsFullFrame(), false); // still zero 60fps waste while holding steady tilt!
+  assert.ok(dir.pose.earPerk > 0.9, `earPerk ramps continuously to ~1, got ${dir.pose.earPerk}`);
+  assert.ok(dir.pose.headTilt > 1.9, `headTilt proportional to gaze, got ${dir.pose.headTilt}`);
+  // R2: ear perk is a continuous ramp + spring, so full frame is correct
+  // during the ~0.4s transition, then idle 10fps throttling resumes.
+  advance(dir, 0.6, 0.05, { petState: 'idle' });
+  assert.equal(dir.needsFullFrame(), false);
 
-  // Another ~2.0s -> approach request emitted (toward cursor, small step, stops before getting in cursor's face)
-  advance(dir, 2.0, 0.05, { petState: 'idle' });
+  // Another ~1.4s -> approach request emitted (toward cursor, small step, stops before getting in cursor's face)
+  advance(dir, 1.6, 0.05, { petState: 'idle' });
   const req = dir.consumePendingApproach();
   assert.ok(req !== null, 'expected pending approach after ~4s dwell');
   assert.equal(req.dir, 1);
@@ -245,8 +248,8 @@ test('batch3 volume media keys: >=800ms throttling, quiet/nap suppression, opt-i
   assert.equal(dir.getSlot('body').priority, AD.PRIORITIES.P2);
   advance(dir, 0.12, 0.02);
   assert.equal(dir.pose.reaction, 'volume-change');
-  assert.equal(dir.pose.earPerk, 1);
-  assert.equal(dir.pose.mouthOpen, 1);
+  assert.ok(dir.pose.earPerk > 0.8, `earPerk continuous ramp, got ${dir.pose.earPerk}`);
+  assert.ok(dir.pose.mouthOpen > 0.8, `mouthOpen continuous ramp, got ${dir.pose.mouthOpen}`);
 
   // Repeat within 800ms coalesces (no double sound/restart)
   advance(dir, 0.2, 0.02);
@@ -421,7 +424,8 @@ test('batch3 cowboy-panda defensive draw: dodge, stare tilt, hourly-chime bell, 
   const fakeCtx = {
     fillStyle: '',
     fillRect(x, y, w, h) {
-      assert.ok(Number.isInteger(x) && Number.isInteger(y), `non-integer rect (${x},${y})`);
+      assert.ok(Number.isInteger(x * 4) && Number.isInteger(y * 4), `rect off quarter-grid (${x},${y})`);
+      assert.ok(x >= -4 && y >= -4 && x <= 44 && y <= 44, `rect out of sprite bounds (${x},${y})`);
       assert.ok(x >= 0 && y >= 0 && x + w <= 42 && y + h <= 42, `out-of-grid rect (${x},${y},${w},${h})`);
     }
   };

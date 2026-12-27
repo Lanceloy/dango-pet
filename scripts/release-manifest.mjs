@@ -10,7 +10,9 @@
 // NOTE: same-origin hashes are integrity-against-accidents, not a trust
 // root. The trust root arrives when version.json also carries an Ed25519
 // `signature` over the canonical payload and the shell pins the public key
-// (see README「热更新签名接入」). This script intentionally does not sign.
+// (see README「热更新签名接入」). Signing itself lives in
+// scripts/sign-manifest.mjs; this script only hashes (and drops any stale
+// signature the new hashes would invalidate).
 //
 // Usage:
 //   node scripts/release-manifest.mjs [--root web] [--check]
@@ -82,5 +84,12 @@ if (checkOnly) {
 
 manifest.indexSha256 = files['index.html'];
 manifest.files = files;
+// R39: regenerating hashes invalidates any existing signature. Drop the
+// stale one loudly instead of shipping a manifest that fails verification
+// (or, worse, looks signed). Re-sign with scripts/sign-manifest.mjs.
+if (manifest.signature) {
+  delete manifest.signature;
+  console.error('release-manifest: WARNING removed stale signature — re-sign with scripts/sign-manifest.mjs before publishing');
+}
 writeFileSync(versionPath, JSON.stringify(manifest) + '\n', 'utf-8');
 console.log(`release-manifest: wrote ${versionPath} (${Object.keys(files).length} files, version ${manifest.version})`);

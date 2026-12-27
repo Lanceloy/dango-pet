@@ -29,7 +29,7 @@ window.PetApp = window.PetApp || {};
   window.PetApp.characters.register({
     id: 'cowboy-panda',
     name: '牛仔小熊猫 · 团子',
-    shortTitle: '🤠 团子随身工具箱',
+    shortTitle: '团子随身工具箱',
     badge: '代码像素',
     type: 'procedural',
     gridSize: 40,
@@ -37,15 +37,15 @@ window.PetApp = window.PetApp || {};
     groundOffset: 8,
 
     accessories: [
-      { id: 'sunglasses', label: '🕶️ 西部墨镜', default: false },
-      { id: 'blueScarf', label: '🧣 丹宁蓝围巾', default: false },
-      { id: 'santaHat', label: '🎅 节日红白帽', default: false }
+      { id: 'sunglasses', label: '西部墨镜', default: false },
+      { id: 'blueScarf', label: '丹宁蓝围巾', default: false },
+      { id: 'santaHat', label: '节日红白帽', default: false }
     ],
 
     customActions: [
       {
         id: 'salute',
-        label: '🤠 掀帽打招呼',
+        label: '掀帽打招呼',
         duration: 1.2,
         particle: 'star',
         sfx: 'happy',
@@ -53,7 +53,7 @@ window.PetApp = window.PetApp || {};
       },
       {
         id: 'dance',
-        label: '🎸 西部摇摆舞',
+        label: '西部摇摆舞',
         duration: 2.6,
         particle: 'heart',
         sfx: 'happy',
@@ -62,7 +62,7 @@ window.PetApp = window.PetApp || {};
     ],
 
     lines: {
-      greeting: 'Howdy 搭档！牛仔团子来报到啦 🤠',
+      greeting: 'Howdy 搭档！牛仔团子来报到啦',
       chat: [
         'Howdy 搭档！今天也要精神满满！',
         '西部小熊猫正在巡逻任务栏~',
@@ -81,6 +81,46 @@ window.PetApp = window.PetApp || {};
       nap: '压低帽檐打个盹… Zzz',
       wake: '伸个懒腰~ 醒来继续陪你！'
     },
+    linesEn: {
+      greeting: 'Howdy, partner! Cowboy Dango reporting in',
+      chat: [
+        'Howdy, partner! Full of beans today!',
+        'The western red panda is patrolling your taskbar~',
+        'How about some water and a rest for your eyes?',
+        'Pat my head and I am full of energy!',
+        'Right-click to feed me a red apple or bamboo shoot!',
+        'Tough problem? Hat on, we will handle it together!',
+        'Wardrobe, top-right: shades for me, or a new partner~'
+      ],
+      focus: [
+        'Glasses on. Western focus mode engaged!',
+        'Shh — serious work time now~'
+      ],
+      petted: 'Purr purr~ Head pats are the best!',
+      eat: 'Nom nom~ Delicious! Thanks, partner!',
+      nap: 'Hat low, little nap… Zzz',
+      wake: 'Big stretch~ Awake and back with you!'
+    },
+    linesDe: {
+      greeting: 'Howdy, Partner! Cowboy Dango meldet sich',
+      chat: [
+        'Howdy, Partner! Heute voller Energie!',
+        'Der Western-Rote-Panda patrouilliert deine Taskleiste~',
+        'Wie wäre es mit Wasser und einer Pause für die Augen?',
+        'Streichle meinen Kopf, dann habe ich Kraft für alles!',
+        'Rechtsklick: Füttere mich mit Apfel oder Bambussprossen!',
+        'Schwieriges Problem? Hut auf, wir schaffen das zusammen!',
+        'Garderobe oben rechts: Sonnenbrille für mich oder ein neuer Partner~'
+      ],
+      focus: [
+        'Brille auf. Western-Fokusmodus läuft!',
+        'Psst — jetzt ist ernsthafte Arbeitszeit~'
+      ],
+      petted: 'Schnurr schnurr~ Streicheln ist das Beste!',
+      eat: 'Haps haps~ Lecker! Danke, Partner!',
+      nap: 'Hut tief, kleines Nickerchen… Zzz',
+      wake: 'Großes Strecken~ Wach und wieder bei dir!'
+    },
 
     draw(pctx, pet, options) {
       const acc = options.accessories || {};
@@ -93,7 +133,9 @@ window.PetApp = window.PetApp || {};
           pctx.fillStyle = color;
           lastColor = color;
         }
-        pctx.fillRect(Math.round(x), Math.round(y), w, h);
+        // R2: quarter-grid placement (1 screen px at x4) so spring-chain
+        // offsets move continuously instead of jumping whole grid pixels.
+        pctx.fillRect(Math.round(x * 4) / 4, Math.round(y * 4) / 4, w, h);
       };
       const px = rect;
 
@@ -120,12 +162,14 @@ window.PetApp = window.PetApp || {};
       const pawTap = (!isLifted && pose) ? Math.max(0, Math.min(1, Number(pose.pawTap) || 0)) : 0;
       const pawSide = pose ? (Number(pose.pawSide) || 1) : 1;
       const annoyed = (!isLifted && pose) ? Math.max(0, Math.min(1, Number(pose.annoyed) || 0)) : 0;
-      const hatDrop = (isLifted && pose) ? Math.max(0, Math.min(5, Math.round(Number(pose.hatDrop) || 0))) : 0;
+      const hatDrop = (isLifted && pose) ? Math.max(0, Math.min(5, Number(pose.hatDrop) || 0)) : 0;
       const rawHeadTilt = (!isLifted && !isNap && !isDrag && pose) ? (Number(pose.headTilt) || 0) : 0;
-      const hx = Math.max(-2, Math.min(2, Math.round(rawHeadTilt * dir)));
-      const snapGaze = (v) => (v >= 0.3 ? 1 : (v <= -0.3 ? -1 : 0));
-      const gazeLocalX = (!isLifted && !isNap && !isDrag && pose) ? snapGaze((Number(pose.gazeX) || 0) * dir) : 0;
-      const gazeLocalY = (!isLifted && !isNap && !isDrag && pose) ? snapGaze(Number(pose.gazeY) || 0) : 0;
+      const hx = Math.max(-2, Math.min(2, rawHeadTilt * dir));
+      // Pupils track continuously (grid px), no 3-state snap.
+      const gazeLocalX = (!isLifted && !isNap && !isDrag && pose)
+        ? Math.max(-1, Math.min(1, (Number(pose.gazeX) || 0) * dir)) : 0;
+      const gazeLocalY = (!isLifted && !isNap && !isDrag && pose)
+        ? Math.max(-0.75, Math.min(0.75, (Number(pose.gazeY) || 0) * 0.75)) : 0;
 
       // Batch 2 pose fields (defensive)
       const reaction = (!isLifted && !isDrag && pose && typeof pose.reaction === 'string') ? pose.reaction : '';
@@ -134,50 +178,125 @@ window.PetApp = window.PetApp || {};
       const idleVariant = (!isLifted && !isDrag && !isNap && !reaction && pose && typeof pose.idleVariant === 'string') ? pose.idleVariant : '';
       const idlePhase = (pose && typeof pose.idlePhase === 'string') ? pose.idlePhase : 'idle';
       const idleBeat = pose ? Math.max(0, Math.min(1, Number(pose.idleBeat) || 0)) : 0;
-      const hatPopY = (!isLifted && pose) ? Math.max(-4, Math.min(2, Math.round(Number(pose.hatPopY) || 0))) : 0;
-      const hatOffsetX = (!isLifted && pose) ? Math.max(-2, Math.min(2, Math.round(Number(pose.hatOffsetX) || 0))) : 0;
+      const hatPopY = (!isLifted && pose) ? Math.max(-4, Math.min(2, Number(pose.hatPopY) || 0)) : 0;
+      const hatOffsetX = (!isLifted && pose) ? Math.max(-2, Math.min(2, Number(pose.hatOffsetX) || 0)) : 0;
       const hatAsPillow = Boolean(!isLifted && !isSalute && pose && pose.hatMode === 'pillow' && isNap);
       const hasTailChain = Boolean(pose && typeof pose.tailSeg0Y === 'number' && typeof pose.tailSeg1Y === 'number' && typeof pose.tailSeg2Y === 'number');
 
       // Batch 3 pose fields (defensive: missing fields fall back cleanly to original draw)
-      const earPerk = (!isLifted && !isNap && !isDrag && pose) ? (Number(pose.earPerk) > 0 ? 1 : 0) : 0;
-      const mouthOpen = (!isLifted && !isNap && !isDrag && pose) ? (Number(pose.mouthOpen) > 0 ? 1 : 0) : 0;
+      const earPerk = (!isLifted && !isNap && !isDrag && pose)
+        ? Math.max(0, Math.min(1, Number(pose.earPerk) || 0)) : 0;
+      const mouthOpen = (!isLifted && !isNap && !isDrag && pose)
+        ? Math.max(0, Math.min(1, Number(pose.mouthOpen) || 0)) : 0;
+      // R2 spring-chain offsets (defensive: absent pose = zero lag)
+      const earLagYL = pose ? (Number(pose.earLagYL) || 0) : 0;
+      const earLagYR = pose ? (Number(pose.earLagYR) || 0) : 0;
+      const earLagX = pose ? (Number(pose.earLagX) || 0) : 0;
+      const hatLagX = pose ? (Number(pose.hatLagX) || 0) : 0;
+      const scarfLag = pose
+        ? [[Number(pose.scarf0X) || 0, Number(pose.scarf0Y) || 0],
+           [Number(pose.scarf1X) || 0, Number(pose.scarf1Y) || 0],
+           [Number(pose.scarf2X) || 0, Number(pose.scarf2Y) || 0]]
+        : [[0, 0], [0, 0], [0, 0]];
+      const blink01 = Math.max(0, Math.min(1,
+        Number(pet.blink01 !== undefined ? pet.blink01 : (pet.isBlinking ? 1 : 0)) || 0));
       const dodgeArc = (!isLifted && !isDrag && pose) ? Math.max(0, Math.min(1, Number(pose.dodgeArc) || 0)) : 0;
       const starePhase = (!isLifted && !isNap && !isDrag && pose && typeof pose.starePhase === 'string') ? pose.starePhase : 'none';
 
+      // R1 spatial play pose (director stream, engine mirror as fallback
+      // during a quiet/focus slide-down when the director slot is cleared)
+      const spatialKind = (!isLifted && !isDrag && pose && pose.spatialKind)
+        ? pose.spatialKind
+        : ((!isLifted && !isDrag && pet.spatialKind) ? pet.spatialKind : '');
+      const spatialPhase = spatialKind
+        ? ((pose && pose.spatialKind) ? pose.spatialPhase : pet.spatialPhase)
+        : 'none';
+      const spatialBeat = spatialKind
+        ? Math.max(-1, Math.min(1, Number((pose && pose.spatialKind) ? pose.spatialBeat : pet.spatialBeat) || 0))
+        : 0;
+      const spatialLegSwing = spatialKind
+        ? Math.max(-1, Math.min(1, Number((pose && pose.spatialKind) ? pose.spatialLegSwing : pet.spatialLegSwing) || 0))
+        : 0;
+      const spatialHatRisk = spatialKind
+        ? Math.max(0, Math.min(1, Number((pose && pose.spatialKind) ? pose.spatialHatRisk : pet.spatialHatRisk) || 0))
+        : 0;
+      const spatialLazySleep = Boolean(spatialKind &&
+        ((pose && pose.spatialKind) ? pose.spatialLazySleep : pet.spatialLazySleep));
+      const isClimbing = spatialPhase === 'climbUp' || spatialPhase === 'climbTop';
+      const isSliding = spatialPhase === 'slideDown';
+      const isHanging = spatialPhase === 'hang' || spatialPhase === 'slip';
+      const isPerching = spatialPhase === 'perch';
+      const isSitting = spatialPhase === 'sit' || idleVariant === 'sitEdge';
+      const sitLegSwing = spatialPhase === 'sit'
+        ? spatialLegSwing
+        : (idleVariant === 'sitEdge'
+          ? Math.sin(t * Math.PI * 2 * (reducedMotion ? 0.45 : 0.95)) *
+            (idlePhase === 'loop' ? 1 : idleBeat)
+          : 0);
+
       // ANIM TUNING 2026-12-26 (motion-design: continuous phase, no binary frame jumps)
       const ANIM = { walkHz: 9.5, walkBobPx: 2, breathHz: 2.4, breathPx: 1, tailAmp: 2.0, headLagSec: 0.09 };
+      // R14 gait grading: when the director integrates a gait phase,
+      // legs/bob/arms/head-lag all read from it (speed-graded, phase-
+      // continuous across speed changes); standalone draws (landing
+      // stage, thumbnails) fall back to the authored fixed cycle.
+      const hasGait = Boolean(pose && Number.isFinite(pose.gaitPhase) &&
+        (Number(pose.gaitBlend) || 0) > 0.05);
+      const gaitAngle = hasGait ? pose.gaitPhase * Math.PI * 2 : null;
+      const gaitAmpF = hasGait
+        ? Math.max(0.45, Math.min(1.65, (Number(pose.gaitAmp) || 0.68) / 0.68)) : 1;
+      const gaitBobPx = hasGait
+        ? Math.max(0, Math.min(3.2, Number(pose.gaitBob) || 0)) : ANIM.walkBobPx;
+      const gaitLeanPx = hasGait && isWalk
+        ? Math.max(0, Math.min(0.16, Number(pose.gaitLean) || 0)) * 14 : 0;
       const walkPhase = t * ANIM.walkHz;
-      const walkFrame = isWalk ? Math.floor(walkPhase) % 4 : 0;
-      const danceBeat = isDance ? Math.floor(t * 7) % 2 : 0;
+      const danceBeat = isDance ? (0.5 - 0.5 * Math.cos(t * 7 * Math.PI)) : 0;
       const breathWave = Math.sin(t * (isNap ? 1.6 : ANIM.breathHz));
-      const breathY = (!isWalk && !isDrag && !isDance && !isLifted && !reaction) ? Math.round((breathWave + 1) * 0.5 * ANIM.breathPx) : 0;
-      const walkBobY = isWalk ? -Math.round(Math.abs(Math.sin(walkPhase * Math.PI * 0.5)) * ANIM.walkBobPx) : 0;
-      const legSwing = isWalk ? Math.round(Math.sin(walkPhase * Math.PI * 0.5) * 2) : 0;
+      const breathY = (!isWalk && !isDrag && !isDance && !isLifted && !reaction)
+        ? (breathWave + 1) * 0.5 * ANIM.breathPx : 0;
+      const walkBobY = isWalk
+        ? (hasGait
+          ? -Math.abs(Math.sin(gaitAngle)) * gaitBobPx
+          : -Math.abs(Math.sin(walkPhase * Math.PI * 0.5)) * ANIM.walkBobPx)
+        : 0;
+      const legSwing = isWalk
+        ? (hasGait ? Math.sin(gaitAngle) * 2 * gaitAmpF
+          : Math.sin(walkPhase * Math.PI * 0.5) * 2)
+        : 0;
 
       // Reaction vertical hop / nod offsets (quantized integer pixels, reduced under reducedMotion)
       let reactionHopY = 0;
       let nodY = 0;
+      const hopScale = reducedMotion ? 0.45 : 1;
       if (reaction === 'dodge') {
-        reactionHopY = dodgeArc >= 1 ? (reducedMotion ? -2 : -4) : (dodgeArc >= 0.5 ? (reducedMotion ? -1 : -2) : 0);
+        reactionHopY = -dodgeArc * 4 * hopScale;
       } else if (reaction === 'todo-done') {
-        if (reactionPhase === 'start') reactionHopY = 1;
-        else if (reactionPhase === 'loop') reactionHopY = reactionBeat >= 0.5 ? (reducedMotion ? -1 : -3) : (reducedMotion ? 0 : -1);
-      } else if (reaction === 'pomodoro-done' && reactionPhase === 'loop') {
-        reactionHopY = reactionBeat >= 0.5 ? (reducedMotion ? -1 : -2) : 0;
+        if (reactionPhase === 'start') reactionHopY = reactionBeat;
+        else if (reactionPhase === 'loop') reactionHopY = (0.5 - reactionBeat * 3.5) * hopScale;
+        else reactionHopY = -reactionBeat * hopScale;
+      } else if (reaction === 'pomodoro-done') {
+        reactionHopY = reactionPhase === 'loop' ? -reactionBeat * 2 * hopScale : -reactionBeat * hopScale;
       } else if (reaction === 'hourly-chime' && reactionPhase === 'loop') {
-        reactionHopY = reactionBeat >= 0.5 ? -1 : 0;
+        reactionHopY = -reactionBeat * hopScale;
       } else if (reaction === 'volume-change' && reactionPhase === 'start') {
-        reactionHopY = reducedMotion ? 0 : -1;
+        reactionHopY = reducedMotion ? 0 : -reactionBeat;
       } else if (reaction === 'water-done' && reactionPhase === 'loop') {
-        nodY = reactionBeat >= 0.5 ? 1 : 0;
+        nodY = reactionBeat;
       }
 
-      const napSink = isNapSleeping ? 2 : (isNapEntering ? Math.round(napProgress * 2) : 0);
-      const bodyBob = (isWalk ? walkBobY : (isDance ? (danceBeat ? -2 : 0) : breathY)) + reactionHopY;
-      const tailWag = Math.round(Math.sin(t * (isPetted || isDance ? 14 : 5.0) - 0.6) * (isNap ? 0.4 : ANIM.tailAmp)); // follow-through lag
-      const headLagBob = isWalk ? -Math.round(Math.abs(Math.sin((t - ANIM.headLagSec) * ANIM.walkHz * Math.PI * 0.5)) * ANIM.walkBobPx) : breathY;
-      const headBob = (isWalk ? headLagBob : bodyBob) + reactionHopY + (isMunch ? (Math.floor(t * 10) % 2) : 0) + nodY;
+      const napSink = isNapSleeping ? 2 : (isNapEntering ? napProgress * 2 : (isNapWaking ? napProgress * 2 : 0));
+      const sitSink = isSitting ? 2 : 0;
+      const bodyBob = (isWalk ? walkBobY : (isDance ? -danceBeat * 2 : breathY)) + reactionHopY + sitSink;
+      const tailWag = Math.sin(t * (isPetted || isDance ? 14 : 5.0) - 0.6) * (isNap ? 0.4 : ANIM.tailAmp);
+      const headLagBob = isWalk
+        ? (hasGait
+          // Head bob lags the body by ~6% of a gait cycle (follow-through
+          // that scales with stride instead of a fixed time delay).
+          ? -Math.abs(Math.sin(gaitAngle - Math.PI * 2 * 0.06)) * gaitBobPx
+          : -Math.abs(Math.sin((t - ANIM.headLagSec) * ANIM.walkHz * Math.PI * 0.5)) * ANIM.walkBobPx)
+        : breathY;
+      const munchBob = isMunch ? (0.5 - 0.5 * Math.cos(t * 10 * Math.PI)) * 0.7 : 0;
+      const headBob = (isWalk ? headLagBob : bodyBob) + reactionHopY + munchBob + nodY;
 
       function drawHat(hatX, hatY) {
         if (acc.santaHat) {
@@ -213,7 +332,8 @@ window.PetApp = window.PetApp || {};
 
       // 1. Fluffy Ringed Tail (3-segment chain lag when pose provides tailSeg*Y; exact original fallback otherwise)
       if (!hasTailChain) {
-        const ty = 24 + tailWag + (isNap ? 3 : 0) + reactionHopY;
+        const ty = 24 + tailWag + (isNap ? 3 : 0) + reactionHopY +
+          ((isClimbing || isHanging || isSliding) ? 3 : 0);
         px(4, ty + 1, C.out, 11, 6);
         px(3, ty + 2, C.out, 2, 4);
         px(6, ty, C.out, 8, 1);
@@ -225,15 +345,17 @@ window.PetApp = window.PetApp || {};
         px(10, ty + 1, C.tailStripe, 2, 5);
         px(4, ty + 2, C.dark, 2, 4);
       } else {
-        const tuck = Math.max(0, Math.min(3, Math.round(Number(pose.tailTuck) || 0)));
-        const tipHook = Math.max(-2, Math.min(2, Math.round(Number(pose.tailTipHook) || 0)));
-        const baseY = 24 + napSink + reactionHopY;
-        const y0 = Math.max(20, Math.min(30, baseY + Math.round(pose.tailSeg0Y)));
-        const y1 = Math.max(19, Math.min(31, baseY + Math.round(pose.tailSeg1Y)));
-        const y2 = Math.max(18, Math.min(31, baseY + Math.round(pose.tailSeg2Y)));
+        const tuck = Math.max(0, Math.min(3, Number(pose.tailTuck) || 0));
+        const tipHook = Math.max(-2, Math.min(2, Number(pose.tailTipHook) || 0));
+        const tailDroop = (isClimbing || isHanging || isSliding) ? 3 : 0;
+        const baseY = 24 + napSink + reactionHopY + tailDroop;
+        const y0 = Math.max(20, Math.min(30, baseY + (Number(pose.tailSeg0Y) || 0)));
+        const y1 = Math.max(19, Math.min(31, baseY + (Number(pose.tailSeg1Y) || 0)));
+        const y2 = Math.max(18, Math.min(31, baseY + (Number(pose.tailSeg2Y) || 0)));
+        const segX = [Number(pose.tailSeg0X) || 0, Number(pose.tailSeg1X) || 0, Number(pose.tailSeg2X) || 0];
 
         // Root segment (nearest body, x = 11..14 + tuck)
-        const rx = 11 + Math.min(1, tuck);
+        const rx = 11 + Math.min(1, tuck) + segX[0] * 0.4;
         px(rx, y0, C.out, 4, 8);
         px(rx, y0 + 1, C.furHi, 4, 2);
         px(rx, y0 + 2, C.fur, 4, 3);
@@ -241,7 +363,7 @@ window.PetApp = window.PetApp || {};
         px(rx - 1, y0 + 1, C.tailStripe, 2, 5);
 
         // Mid segment (x = 7..10 + tuck)
-        const mx = 7 + tuck;
+        const mx = 7 + tuck + segX[1] * 0.6;
         px(mx, y1, C.out, 5, 8);
         px(mx, y1 + 1, C.furHi, 4, 2);
         px(mx, y1 + 2, C.fur, 5, 3);
@@ -249,15 +371,15 @@ window.PetApp = window.PetApp || {};
         px(mx + 2, y1 + 1, C.tailStripe, 2, 5);
 
         // Tip segment (x = 3..6 + tuck, hooks upward when curious)
-        const tx = 3 + tuck;
+        const tx = 3 + tuck + segX[2] * 0.8;
         const tipY = Math.max(17, Math.min(31, y2 + (tipHook < 0 ? Math.max(-1, tipHook) : 0)));
         px(tx + 1, tipY + 1, C.out, 4, 6);
         px(tx, tipY + 2, C.out, 2, 4);
         px(tx + 1, tipY + 2, C.fur, 4, 3);
         px(tx + 3, tipY + 1, C.tailStripe, 2, 5);
         px(tx + 1, tipY + 2, C.dark, 2, 4);
-        // Curious hooked tail-tip pixel accent
-        if (tipHook <= -1) {
+        // Curious hooked tail-tip accent (fades in with hook amount)
+        if (tipHook <= -0.5) {
           px(tx, tipY, C.out, 3, 2);
           px(tx + 1, tipY + 1, C.dark, 2, 1);
         }
@@ -267,26 +389,51 @@ window.PetApp = window.PetApp || {};
       const by = 22 + bodyBob + napSink;
       let legL = 0, legR = 0;
       let legSplay = 0;
-      if (isLifted) {
-        legSplay = lifted >= 1 ? 2 : 1;
-        const dangle = Math.floor(t * 8) % 2;
-        legL = 1 + (dangle ? 0 : 1);
-        legR = 1 + (dangle ? 1 : 0);
+      if (isClimbing) {
+        legL = spatialBeat * 2;
+        legR = -legL;
+      } else if (isSliding) {
+        legL = -1; legR = 1; // feet braced, friction braking
+      } else if (isHanging) {
+        // Dangling legs lag the pendulum sway
+        legL = spatialLegSwing * 2;
+        legR = -spatialLegSwing * 2 + 1;
+        legSplay = 1;
+      } else if (isSitting) {
+        // Legs dangle over the edge, swinging in alternation
+        legL = sitLegSwing * 2;
+        legR = -sitLegSwing * 2;
+      } else if (spatialPhase === 'pounce' || spatialPhase === 'hug') {
+        legSplay = 2;
+        legL = 1; legR = 2;
+      } else if (spatialPhase === 'brake') {
+        legL = -2; legR = 1; // skid brace
+      } else if (isLifted) {
+        legSplay = 1 + lifted;
+        const dangle = Math.sin(t * 8 * Math.PI * 0.5);
+        legL = 1.5 + dangle * 0.5;
+        legR = 1.5 - dangle * 0.5;
       } else if (isWalk) {
         legL = -legSwing;
         legR = legSwing;
       } else if (isDrag || isDance) {
-        const flail = Math.floor(t * (isDrag ? 14 : 7)) % 2;
-        legL = flail ? -2 : 1;
-        legR = flail ? 1 : -2;
+        const flail = Math.sin(t * (isDrag ? 14 : 7) * Math.PI * 0.5);
+        legL = -0.5 + flail * 1.5;
+        legR = -0.5 - flail * 1.5;
       }
 
       if (!isNapSleeping) {
-        const ly = 33 + reactionHopY + (isNapEntering ? Math.round(napProgress * 2) : 0);
+        const ly = 33 + reactionHopY + (isNapEntering ? napProgress * 2 : 0) +
+          (isSitting ? 2 : 0);
         px(16 - legSplay, ly + legL, C.out, 5, 5);
         px(17 - legSplay, ly + legL, C.dark, 3, 4);
         px(23 + legSplay, ly + legR, C.out, 5, 5);
         px(24 + legSplay, ly + legR, C.dark, 3, 4);
+        if (spatialKind) {
+          // Light shoe soles: leg alternation must read at desktop size
+          px(17 - legSplay, ly + legL + 4, C.white, 3, 1);
+          px(24 + legSplay, ly + legR + 4, C.white, 3, 1);
+        }
       } else {
         px(15, 35, C.out, 14, 3);
         px(16, 36, C.dark, 4, 1);
@@ -307,8 +454,61 @@ window.PetApp = window.PetApp || {};
 
       // Arms / Paws
       const armY = by + 4;
-      if (isLifted) {
-        const armSplay = lifted >= 1 ? 3 : 2;
+      if (isClimbing) {
+        // Alternating reaches; the wall-side paw (local +x, facing the
+        // wall) grips higher with visible claw pixels on the edge.
+        const reachL = spatialBeat * 2;
+        const reachR = -spatialBeat * 2;
+        px(10, armY - 8 + reachL, C.out, 4, 9);
+        px(11, armY - 7 + reachL, C.fur, 2, 5);
+        px(10, armY - 9 + reachL, C.white, 4, 1);
+        px(29, armY - 9 + reachR, C.out, 4, 10);
+        px(30, armY - 8 + reachR, C.fur, 2, 5);
+        px(29, armY - 10 + reachR, C.white, 4, 1);
+        px(33, armY - 9 + reachR, C.white, 2, 1);
+        px(33, armY - 7 + reachR, C.white, 2, 1);
+      } else if (isSliding) {
+        // Both paws up, claws braking on the wall + friction streaks
+        px(10, armY - 8, C.out, 4, 9);
+        px(11, armY - 7, C.fur, 2, 5);
+        px(10, armY - 9, C.white, 4, 1);
+        px(29, armY - 8, C.out, 4, 9);
+        px(30, armY - 7, C.fur, 2, 5);
+        px(29, armY - 9, C.white, 4, 1);
+        if (!reducedMotion) {
+          px(34, armY - 2, C.white, 1, 4);
+          px(8, armY - 1, C.white, 1, 3);
+        }
+      } else if (isHanging) {
+        // Both paws grip the top edge; on slip one paw drops away
+        const slipDrop = spatialPhase === 'slip' ? 4 : 0;
+        px(11, armY - 11, C.out, 4, 12);
+        px(12, armY - 10, C.fur, 2, 6);
+        px(11, armY - 12, C.white, 4, 1);
+        px(26, armY - 11 + slipDrop, C.out, 4, 12 - slipDrop);
+        px(27, armY - 10 + slipDrop, C.fur, 2, 6);
+        if (!slipDrop) px(26, armY - 12, C.white, 4, 1);
+      } else if (isPerching || isSitting) {
+        // Paws planted beside the body, supporting the sit
+        px(10, armY + 2, C.out, 4, 7);
+        px(11, armY + 3, C.fur, 2, 4);
+        px(10, armY + 8, C.white, 4, 1);
+        px(29, armY + 2, C.out, 4, 7);
+        px(30, armY + 3, C.fur, 2, 4);
+        px(29, armY + 8, C.white, 4, 1);
+      } else if (spatialPhase === 'pounce' || spatialPhase === 'hug') {
+        // Both paws forward, grabbing the tumbleweed
+        px(26, armY - 1, C.out, 6, 4);
+        px(27, armY, C.dark, 4, 2);
+        px(13, armY + 1, C.out, 4, 5);
+        px(14, armY + 2, C.dark, 2, 3);
+      } else if (spatialPhase === 'brake') {
+        px(11, armY - 2, C.out, 4, 5);
+        px(12, armY - 1, C.dark, 2, 3);
+        px(28, armY + 2, C.out, 4, 5);
+        px(29, armY + 3, C.dark, 2, 3);
+      } else if (isLifted) {
+        const armSplay = 2 + lifted;
         px(13 - armSplay, armY, C.out, 5, 4);
         px(14 - armSplay, armY + 1, C.dark, 3, 2);
         px(25 + armSplay, armY, C.out, 5, 4);
@@ -321,15 +521,15 @@ window.PetApp = window.PetApp || {};
         px(28, armY - 4, C.dark, 2, 4);
       } else if (reaction === 'pomodoro-done') {
         // Stretch up in start, alternating high cheer in loop
-        const waveL = reactionPhase === 'loop' ? (reactionBeat >= 0.5 ? -6 : -4) : -5;
-        const waveR = reactionPhase === 'loop' ? (reactionBeat >= 0.5 ? -4 : -6) : -5;
+        const waveL = reactionPhase === 'loop' ? -4 - reactionBeat * 2 : -4 - reactionBeat;
+        const waveR = reactionPhase === 'loop' ? -6 + reactionBeat * 2 : -4 - reactionBeat;
         px(12, armY + waveL, C.out, 4, 6);
         px(13, armY + waveL + 1, C.dark, 2, 4);
         px(27, armY + waveR, C.out, 4, 6);
         px(28, armY + waveR + 1, C.dark, 2, 4);
       } else if (reaction === 'todo-done') {
         // One triumphant raised paw during hop
-        const liftR = reactionPhase === 'stop' ? -2 : -6;
+        const liftR = -2 - reactionBeat * 4;
         px(13, armY + 1, C.out, 4, 5);
         px(14, armY + 2, C.dark, 2, 3);
         px(27, armY + liftR, C.out, 4, 6);
@@ -342,22 +542,22 @@ window.PetApp = window.PetApp || {};
         px(28, armY, C.dark, 2, 2);
       } else if (reaction === 'hourly-chime') {
         // Right paw raised ringing golden pixel bell
-        const bellLift = (reactionPhase === 'loop' && reactionBeat >= 0.5) ? -5 : -4;
+        const bellLift = -4 - reactionBeat;
         px(13, armY + 1, C.out, 4, 5);
         px(14, armY + 2, C.dark, 2, 3);
         px(27, armY + bellLift, C.out, 4, 6);
         px(28, armY + bellLift + 1, C.dark, 2, 4);
       } else if (reaction === 'paw-pat') {
         // Playful forward paw pat toward cursor direction
-        const patExt = (reactionPhase === 'loop' && reactionBeat >= 0.5) ? 2 : 0;
-        const patDrop = (reactionPhase === 'loop' && reactionBeat >= 0.5) ? 1 : -1;
+        const patExt = reactionBeat * 2;
+        const patDrop = -1 + reactionBeat * 2;
         px(13, armY + 1, C.out, 4, 5);
         px(14, armY + 2, C.dark, 2, 3);
         px(27 + patExt, armY + patDrop, C.out, 5, 4);
         px(28 + patExt, armY + patDrop + 1, C.dark, 3, 2);
       } else if (reaction === 'water-remind') {
         // Left paw resting, right paw holding pixel water cup (cup drawn after head so it sits cleanly in front)
-        const cupLift = (reactionPhase === 'loop' && reactionBeat >= 0.5) ? -3 : -2;
+        const cupLift = -2 - reactionBeat;
         px(13, armY + 1, C.out, 4, 5);
         px(14, armY + 2, C.dark, 2, 3);
         px(27, armY + cupLift, C.out, 4, 5);
@@ -368,13 +568,13 @@ window.PetApp = window.PetApp || {};
         px(13, armY + 1, C.out, 4, 5);
         px(14, armY + 2, C.dark, 2, 3);
       } else if (isDrag || isDance) {
-        const f = Math.floor(t * (isDrag ? 14 : 7)) % 2;
+        const f = 0.5 - 0.5 * Math.cos(t * (isDrag ? 14 : 7) * Math.PI * 0.5);
         px(11, armY - 2 + f * 2, C.out, 4, 4);
         px(12, armY - 1 + f * 2, C.dark, 2, 2);
         px(28, armY - f * 2, C.out, 4, 4);
         px(29, armY + 1 - f * 2, C.dark, 2, 2);
       } else if (pawTap > 0) {
-        const liftPx = pawTap >= 1 ? 4 : 2;
+        const liftPx = pawTap * 4;
         if (pawSide >= 0) {
           px(13, armY + 1, C.out, 4, 5);
           px(14, armY + 2, C.dark, 2, 3);
@@ -387,33 +587,45 @@ window.PetApp = window.PetApp || {};
           px(27, armY + 2, C.dark, 2, 3);
         }
       } else if (idleVariant === 'scratch') {
-        const scrOsc = (idlePhase === 'loop' && idleBeat >= 0.5) ? 1 : 0;
+        const scrOsc = idleBeat;
         px(12, armY - 4 + scrOsc, C.out, 4, 5);
         px(13, armY - 3 + scrOsc, C.dark, 2, 3);
         px(26, armY + 1, C.out, 4, 5);
         px(27, armY + 2, C.dark, 2, 3);
       } else if (idleVariant === 'tailPlay') {
-        const reach = idlePhase === 'loop' && idleBeat >= 0.5 ? 2 : 1;
+        const reach = 1 + idleBeat;
         px(12 - reach, armY + 1, C.out, 4, 4);
         px(13 - reach, armY + 2, C.dark, 2, 2);
         px(26, armY + 1, C.out, 4, 5);
         px(27, armY + 2, C.dark, 2, 3);
       } else if (idleVariant === 'countStars') {
-        const ptY = idlePhase === 'loop' ? -5 : -3;
+        const ptY = -3 - idleBeat * 2;
         px(13, armY + 1, C.out, 4, 5);
         px(14, armY + 2, C.dark, 2, 3);
         px(27, armY + ptY, C.out, 4, 6);
         px(28, armY + ptY + 1, C.dark, 2, 4);
       } else {
-        const armSwing = isWalk ? Math.round(Math.sin(walkPhase * Math.PI * 0.5) * 1.5) : 0;
+        const armSwing = isWalk
+          ? (hasGait ? Math.sin(gaitAngle) * 1.5 * gaitAmpF
+            : Math.sin(walkPhase * Math.PI * 0.5) * 1.5)
+          : 0;
         px(13, armY + 1 + armSwing, C.out, 4, 5);
         px(14, armY + 2 + armSwing, C.dark, 2, 3);
         px(26, armY + 1 - armSwing, C.out, 4, 5);
         px(27, armY + 2 - armSwing, C.dark, 2, 3);
       }
 
-      // 3. Bandana / Scarf
+      // 3. Bandana / Scarf + trailing spring-chain tail (R2 follow-through)
       const sy = by;
+      // Trailing tail behind the knot: segments lag body accel/velocity,
+      // tip arrives last. Drawn first so the knot overlaps the root.
+      for (let i = 2; i >= 0; i--) {
+        const segX = 17 - i * 3 + scarfLag[i][0] * (0.5 + i * 0.35);
+        const segY = sy + 3 + i * 1.6 + scarfLag[i][1] * (0.5 + i * 0.3);
+        px(segX, segY, C.out, 5, 3.5);
+        px(segX + 0.5, segY + 0.5, i === 2 ? C.scarfDk : C.scarf, 4, 2);
+        if (i === 0) px(segX + 0.5, segY + 0.5, C.scarfHi, 2.5, 1);
+      }
       px(14, sy, C.out, 15, 4);
       px(15, sy + 1, C.scarf, 13, 2);
       px(16, sy + 1, C.scarfHi, 9, 1);
@@ -424,25 +636,26 @@ window.PetApp = window.PetApp || {};
 
       // 4. Head & Ears (1px pixel-aligned horizontal headTilt via hx; never rotates sprite)
       const headShakeX = (isNapWaking && !reducedMotion) ? hatOffsetX : 0;
-      const headX = hx + headShakeX;
-      const hy = 11 + headBob + napSink;
-      let earLiftL = 0;
-      let earLiftR = 0;
+      const headX = hx + headShakeX + gaitLeanPx + (isSitting ? sitLegSwing * 0.6 : 0);
+      const hy = 11 + headBob + napSink +
+        (isClimbing ? -1 : (isHanging ? 1 : 0));
+      // Ears: spring lag (perk baked into lag target) + stare asymmetry,
+      // all continuous. Fallback when pose has no lag: -earPerk lift.
+      const hasEarLag = pose && typeof pose.earLagYL === 'number';
+      let earLiftL = hasEarLag ? earLagYL : -earPerk;
+      let earLiftR = hasEarLag ? earLagYR : -earPerk;
       if (starePhase === 'tilt' || starePhase === 'approach') {
-        earLiftL = hx >= 0 ? -1 : 0;
-        earLiftR = hx >= 0 ? 0 : -1;
-      } else if (earPerk > 0) {
-        earLiftL = -1;
-        earLiftR = -1;
+        const asym = earPerk * 0.45;
+        if (hx >= 0) earLiftL -= asym; else earLiftR -= asym;
       }
       const earYL = Math.max(0, hy - 1 + earLiftL);
       const earYR = Math.max(0, hy - 1 + earLiftR);
-      px(headX + 13, earYL, C.out, 5, 5);
-      px(headX + 14, earYL + 1, C.white, 3, 3);
-      px(headX + 15, earYL + 2, C.furDk, 2, 2);
-      px(headX + 25, earYR, C.out, 5, 5);
-      px(headX + 26, earYR + 1, C.white, 3, 3);
-      px(headX + 26, earYR + 2, C.furDk, 2, 2);
+      px(headX + 13 + earLagX * 0.5, earYL, C.out, 5, 5);
+      px(headX + 14 + earLagX * 0.5, earYL + 1, C.white, 3, 3);
+      px(headX + 15 + earLagX * 0.5, earYL + 2, C.furDk, 2, 2);
+      px(headX + 25 + earLagX * 0.5, earYR, C.out, 5, 5);
+      px(headX + 26 + earLagX * 0.5, earYR + 1, C.white, 3, 3);
+      px(headX + 26 + earLagX * 0.5, earYR + 2, C.furDk, 2, 2);
 
       px(headX + 14, hy + 1, C.out, 15, 11);
       px(headX + 13, hy + 3, C.out, 17, 7);
@@ -458,94 +671,147 @@ window.PetApp = window.PetApp || {};
       const isHappyReaction = reaction === 'pomodoro-done' || reaction === 'water-done' || reaction === 'todo-done' || reaction === 'hourly-chime';
       const isAlertReaction = reaction === 'volume-change' || reaction === 'dodge';
       const isYawnOpen = idleVariant === 'yawn' && idlePhase === 'loop';
-      const isGulping = reaction === 'water-remind' && reactionPhase === 'loop' && reactionBeat >= 0.5;
-      const canGazePupil = !isNap && !isLifted && !isPetted && !isSalute && !isDance && !isDrag && !isHappyReaction && !isAlertReaction && !isYawnOpen && annoyed < 0.5 && !pet.isBlinking && !acc.sunglasses && !isFocus;
-      const browY = hy + 4 + (canGazePupil && gazeLocalY < 0 ? -1 : 0);
-      px(headX + 17, browY, C.white, 2, 1);
-      px(headX + 24, browY, C.white, 2, 1);
+      const isGulping = reaction === 'water-remind' && reactionPhase === 'loop' && reactionBeat > 0.35;
+      const canGazePupil = !isNap && !isLifted && !isPetted && !isSalute && !isDance && !isDrag && !isHappyReaction && !isAlertReaction && !isYawnOpen && annoyed < 0.5 && blink01 < 0.5 && !acc.sunglasses && !isFocus;
+
+      // R20 parametric face: eye shape / brow / mouth are continuous
+      // parameters (engine/expression.js), blended by action envelope
+      // and smoothed per-parameter in the director. Standalone draws
+      // without a director pose (landing stage, thumbnails) synthesise
+      // the same vector from the old discrete conditions so they keep
+      // the authored look instead of going neutral.
+      const expr = (pose && pose.expression && typeof pose.expression.eyeOpen === 'number')
+        ? pose.expression : null;
+      const F = expr || {
+        eyeOpen: isNapSleeping || isYawnOpen || spatialLazySleep ? 0.06
+          : isNapEntering ? 0.45 : annoyed >= 0.5 ? 0.45 : 1,
+        eyeArc: (isPetted || isSalute || isDance || isHappyReaction ||
+          idleVariant === 'scratch' || spatialPhase === 'hug') ? 1 : 0,
+        eyeWide: (isLifted || isDrag || isAlertReaction || isHanging ||
+          spatialPhase === 'brake') ? 1 : 0,
+        browRaise: isAlertReaction || isLifted ? 0.8 : 0,
+        browAngle: annoyed >= 0.5 ? 1 : 0,
+        mouthCurve: isHappyReaction || isPetted || isDance ? 0.85
+          : annoyed >= 0.5 ? -0.6 : 0.08,
+        mouthOpen: isLifted || isYawnOpen ? 0.9 : mouthOpen,
+        mouthWidth: isHappyReaction ? 0.8 : 0.5,
+        cheek: (isPetted || isSalute || isDance || isHappyReaction ||
+          isLifted || isAlertReaction) ? 0.75 : 0
+      };
+      const fEyeOpen = Math.max(0, Math.min(1, Number(F.eyeOpen) || 0));
+      const fEyeArc = Math.max(0, Math.min(1, Number(F.eyeArc) || 0));
+      const fEyeWide = Math.max(0, Math.min(1, Number(F.eyeWide) || 0));
+      const fBrowRaise = Math.max(-1, Math.min(1, Number(F.browRaise) || 0));
+      const fBrowAngle = Math.max(-1, Math.min(1, Number(F.browAngle) || 0));
+      const fMouthCurve = Math.max(-1, Math.min(1, Number(F.mouthCurve) || 0));
+      const fMouthOpen = Math.max(0, Math.min(1,
+        Math.max(Number(F.mouthOpen) || 0, mouthOpen)));
+      const fMouthWidth = Math.max(0, Math.min(1, Number(F.mouthWidth) || 0.5));
+      const fCheek = Math.max(0, Math.min(1, Number(F.cheek) || 0));
+
+      // Cheek blush fades in with the emotion, never pops.
+      if (fCheek > 0.03 && !isNapSleeping) {
+        pctx.globalAlpha = fCheek * 0.85;
+        px(headX + 15, hy + 7, C.blush, 2, 1);
+        px(headX + 26, hy + 7, C.blush, 2, 1);
+        pctx.globalAlpha = 1;
+      }
+      // Brows: raise shifts the whole brow, angle tilts inner vs outer
+      // ends (inner-down = annoyed/determined, inner-up = shy/sleepy).
+      // Colour crossfades cream -> ink as the angle hardens.
+      const browBaseY = hy + 4 - fBrowRaise * 0.75 +
+        (canGazePupil && gazeLocalY < 0 ? -0.5 : 0);
+      const browInner = fBrowAngle * 1.0;
+      const browOuter = -fBrowAngle * 0.35;
+      px(headX + 17, browBaseY + browOuter, C.white, 1, 1);
+      px(headX + 18, browBaseY + browInner, C.white, 1, 1);
+      px(headX + 24, browBaseY + browInner, C.white, 1, 1);
+      px(headX + 25, browBaseY + browOuter, C.white, 1, 1);
+      if (fBrowAngle > 0.25) {
+        pctx.globalAlpha = Math.min(1, (fBrowAngle - 0.25) / 0.6);
+        px(headX + 17, browBaseY + browOuter, C.out, 1, 1);
+        px(headX + 18, browBaseY + browInner, C.out, 1, 1);
+        px(headX + 24, browBaseY + browInner, C.out, 1, 1);
+        px(headX + 25, browBaseY + browOuter, C.out, 1, 1);
+        pctx.globalAlpha = 1;
+      }
       px(headX + 17, hy + 8, C.furDk, 2, 2);
       px(headX + 25, hy + 8, C.furDk, 2, 2);
 
       px(headX + 19, hy + 7, C.white, 6, 4);
       px(headX + 20, hy + 6, C.white, 4, 1);
       px(headX + 21, hy + 7, C.eye, 2, 1);
-      if (isLifted || isYawnOpen || mouthOpen > 0) {
-        px(headX + 21, hy + 9, C.out, 2, 2);
-        px(headX + 21, hy + 9, '#d9383a', 1, 1);
-      } else if (isGulping) {
-        // Cheek puff & throat gulp rhythm
+      if (isGulping) {
+        // Cheek puff & throat gulp rhythm (authored prop beat)
         px(headX + 16, hy + 8, C.blush, 2, 1);
         px(headX + 25, hy + 8, C.blush, 2, 1);
         px(headX + 21, hy + 9, C.water, 2, 1);
         px(headX + 21, hy + 11, C.furHi, 2, 1);
-      } else if (isMunch && Math.floor(t * 10) % 2 === 0) {
-        px(headX + 21, hy + 9, '#d9383a', 2, 1);
+      } else if (isMunch) {
+        px(headX + 21, hy + 9, '#d9383a', 2, 0.4 + munchBob);
+      } else if (fMouthOpen > 0.06) {
+        // Open mouth: height/width continuous, tongue fades in deep.
+        const openH = 0.35 + fMouthOpen * 1.85;
+        const openW = Math.max(1.4, (1.1 + fMouthWidth * 2.1) * 0.78);
+        px(headX + 22 - openW / 2, hy + 9, C.out, openW, openH);
+        if (fMouthOpen > 0.35) {
+          pctx.globalAlpha = Math.min(1, (fMouthOpen - 0.35) / 0.4);
+          px(headX + 21.4, hy + 9 + openH * 0.45, '#d9383a', 1.1,
+            Math.max(0.4, openH * 0.5));
+          pctx.globalAlpha = 1;
+        }
       } else {
-        px(headX + 21, hy + 9, C.out, 2, 1);
+        // Closed mouth: three segments, corners ride the curve
+        // (smile corners up / frown corners down), width parametric.
+        const mw = 1.1 + fMouthWidth * 2.1;
+        const seg = mw / 3;
+        const cornerY = hy + 9 - fMouthCurve * 0.7;
+        const centreY = hy + 9 + fMouthCurve * 0.35;
+        px(headX + 22 - mw / 2, cornerY, C.out, seg, 1);
+        px(headX + 22 - seg / 2, centreY, C.out, seg, 1);
+        px(headX + 22 + mw / 2 - seg, cornerY, C.out, seg, 1);
       }
 
-      // 5. Eyes
-      if (isNapSleeping || (isNapEntering && napProgress >= 0.5) || isYawnOpen) {
-        px(headX + 17, hy + 6, C.eye, 2, 1);
-        px(headX + 24, hy + 6, C.eye, 2, 1);
-        if (isYawnOpen) {
-          px(headX + 16, hy + 7, C.waterHi, 1, 1);
+      // 5. Eyes: oval and happy-arc crossfade by eyeArc; eyeOpen and
+      // blink multiply into lid height; eyeWide widens startled eyes.
+      // No branch swaps the whole shape in one frame any more.
+      const eyeGX = canGazePupil ? gazeLocalX : 0;
+      const eyeGY = canGazePupil ? gazeLocalY : 0;
+      const ovalAlpha = 1 - fEyeArc * 0.88;
+      if (ovalAlpha > 0.03) {
+        pctx.globalAlpha = ovalAlpha;
+        const eyeW = 2 + fEyeWide * 0.7;
+        const eyeH = Math.max(0.22,
+          (2.0 + fEyeWide * 1.2) * fEyeOpen * (1 - blink01 * 0.88));
+        const ey = hy + 5 + eyeGY + (1 - fEyeOpen) * 0.95 + blink01 * 0.75;
+        px(headX + 17 + eyeGX - (eyeW - 2) / 2, ey, C.eye, eyeW, eyeH);
+        px(headX + 24 + eyeGX - (eyeW - 2) / 2, ey, C.eye, eyeW, eyeH);
+        if (blink01 < 0.6 && fEyeOpen > 0.35) {
+          const cx = Math.max(0, eyeGX) * 0.75;
+          const cy = Math.max(0, eyeGY) * 0.75;
+          px(headX + 17 + eyeGX + cx, ey + cy, C.white, 1, 1);
+          px(headX + 24 + eyeGX + cx, ey + cy, C.white, 1, 1);
         }
-      } else if (isNapEntering) {
-        // Half-closed drowsy eyes entering sleep
-        px(headX + 17, hy + 5, C.furDk, 2, 1);
-        px(headX + 24, hy + 5, C.furDk, 2, 1);
-        px(headX + 17, hy + 6, C.eye, 2, 1);
-        px(headX + 24, hy + 6, C.eye, 2, 1);
-      } else if (isLifted) {
-        px(headX + 17, hy + 5, C.eye, 2, 3);
-        px(headX + 17, hy + 5, C.white, 1, 1);
-        px(headX + 24, hy + 5, C.eye, 2, 3);
-        px(headX + 24, hy + 5, C.white, 1, 1);
-        px(headX + 15, hy + 7, C.blush, 2, 1);
-        px(headX + 26, hy + 7, C.blush, 2, 1);
-      } else if (isPetted || isSalute || isDance || isHappyReaction || idleVariant === 'scratch') {
-        px(headX + 17, hy + 6, C.eye, 1, 1);
-        px(headX + 18, hy + 5, C.eye, 1, 1);
-        px(headX + 19, hy + 6, C.eye, 1, 1);
-        px(headX + 24, hy + 6, C.eye, 1, 1);
-        px(headX + 25, hy + 5, C.eye, 1, 1);
-        px(headX + 26, hy + 6, C.eye, 1, 1);
-        px(headX + 15, hy + 7, C.blush, 2, 1);
-        px(headX + 26, hy + 7, C.blush, 2, 1);
-      } else if (isDrag || isAlertReaction) {
-        px(headX + 17, hy + 5, C.eye, 2, 3);
-        px(headX + 17, hy + 5, C.white, 1, 1);
-        px(headX + 24, hy + 5, C.eye, 2, 3);
-        px(headX + 24, hy + 5, C.white, 1, 1);
-        px(headX + 15, hy + 7, C.blush, 2, 1);
-        px(headX + 26, hy + 7, C.blush, 2, 1);
-      } else if (annoyed >= 0.5) {
-        px(headX + 16, hy + 4, C.out, 2, 1);
-        px(headX + 18, hy + 5, C.out, 1, 1);
-        px(headX + 25, hy + 4, C.out, 2, 1);
-        px(headX + 24, hy + 5, C.out, 1, 1);
-        px(headX + 17, hy + 5, C.furDk, 2, 1);
-        px(headX + 24, hy + 5, C.furDk, 2, 1);
-        px(headX + 17, hy + 6, C.eye, 2, 1);
-        px(headX + 24, hy + 6, C.eye, 2, 1);
-        if (annoyed >= 1) {
-          px(headX + 28, hy + 3, '#53b7ff', 1, 2);
-          px(headX + 28, hy + 3, '#e8f8ff', 1, 1);
-        }
-      } else if (pet.isBlinking) {
-        px(headX + 17, hy + 6, C.eye, 2, 1);
-        px(headX + 24, hy + 6, C.eye, 2, 1);
-      } else {
-        const exL = headX + 17 + (canGazePupil ? gazeLocalX : 0);
-        const exR = headX + 24 + (canGazePupil ? gazeLocalX : 0);
-        const ey = hy + 5 + (canGazePupil ? gazeLocalY : 0);
-        const cx = (canGazePupil && gazeLocalX > 0) ? 1 : 0;
-        const cy = (canGazePupil && gazeLocalY > 0) ? 1 : 0;
-        px(exL, ey, C.eye, 2, 2);
-        px(exL + cx, ey + cy, C.white, 1, 1);
-        px(exR, ey, C.eye, 2, 2);
-        px(exR + cx, ey + cy, C.white, 1, 1);
+        pctx.globalAlpha = 1;
+      }
+      if (fEyeArc > 0.03) {
+        pctx.globalAlpha = fEyeArc;
+        const arcY = hy + 6 - fEyeOpen * 0.3;
+        px(headX + 17, arcY, C.eye, 1, 1.2);
+        px(headX + 18, arcY - 1, C.eye, 1, 1.2);
+        px(headX + 19, arcY, C.eye, 1, 1.2);
+        px(headX + 24, arcY, C.eye, 1, 1.2);
+        px(headX + 25, arcY - 1, C.eye, 1, 1.2);
+        px(headX + 26, arcY, C.eye, 1, 1.2);
+        pctx.globalAlpha = 1;
+      }
+      if (isYawnOpen) px(headX + 16, hy + 7, C.waterHi, 1, 1);
+      if (annoyed > 0.75) {
+        // Sweat drop fades in at peak annoyance instead of popping.
+        pctx.globalAlpha = Math.min(1, (annoyed - 0.75) / 0.25);
+        px(headX + 28, hy + 3, '#53b7ff', 1, 2);
+        px(headX + 28, hy + 3, '#e8f8ff', 1, 1);
+        pctx.globalAlpha = 1;
       }
 
       // Accessory: Cool Pixel Sunglasses OR Focus Glasses
@@ -573,16 +839,17 @@ window.PetApp = window.PetApp || {};
 
       // 6. Hat (Classic Cowboy Hat OR Festive Santa Hat; skips top draw when tucked as pillow)
       if (!hatAsPillow) {
-        let hatOffsetY = Math.round(pet.hatLagY || 0) + hatDrop + hatPopY;
+        // hatPopY already is the spring hat Y; pet.hatLagY is drag/air lag.
+        let hatOffsetY = (Number(pet.hatLagY) || 0) + hatDrop + hatPopY;
         if (isSalute && !isLifted) hatOffsetY -= 2;
-        if (isNap) hatOffsetY += 2;
-        const hatY = Math.max(0, hy - 7 + hatOffsetY);
-        drawHat(hx + hatOffsetX, hatY);
+        if (isNap) hatOffsetY += napSink;
+        const hatY = Math.max(0, hy - 7 + hatOffsetY + spatialHatRisk * 2);
+        drawHat(hx + hatOffsetX + hatLagX + spatialHatRisk * 2, hatY);
       }
 
       // 7. Reaction Pixel Props (Water Cup / Loading Forehead Spinner / Hourly Chime Bell / Volume Sound Mark)
       if (reaction === 'water-remind') {
-        const cupY = armY - 4 + (isGulping ? -1 : 0);
+        const cupY = armY - 4 - reactionBeat;
         const cupX = 28;
         px(cupX, cupY, C.out, 6, 6);
         px(cupX + 1, cupY + 1, C.white, 4, 4);
@@ -592,7 +859,7 @@ window.PetApp = window.PetApp || {};
         px(cupX + 6, cupY + 1, C.out, 1, 3);
       } else if (reaction === 'hourly-chime') {
         // Crisp golden pixel bell held in raised right paw (stays cleanly within 0..39 grid)
-        const swing = (reactionPhase === 'loop' && reactionBeat >= 0.5 && !reducedMotion) ? 1 : 0;
+        const swing = reducedMotion ? 0 : (reactionBeat - 0.5) * 1.6;
         const bx = Math.min(31, 28 + swing);
         const byBell = Math.max(2, armY - 9);
         px(bx + 1, byBell, C.out, 4, 1);
@@ -600,7 +867,7 @@ window.PetApp = window.PetApp || {};
         px(bx + 1, byBell + 1, C.gold, 4, 3);
         px(bx + 1, byBell + 1, C.white, 1, 1);
         px(bx + 2, byBell + 5, C.out, 2, 1);
-        if (reactionPhase === 'loop' && reactionBeat >= 0.5 && bx + 7 <= 38) {
+        if (reactionPhase === 'loop' && reactionBeat > 0.5 && bx + 7 <= 38) {
           px(bx + 7, byBell + 1, C.gold, 1, 2);
         }
       } else if (reaction === 'volume-change' && mouthOpen > 0) {
@@ -622,11 +889,15 @@ window.PetApp = window.PetApp || {};
           px(sx + 2, sy + 2, C.out, 1, 1);
           px(sx + 2, sy + 4, C.gold, 1, 1);
         } else {
-          const step = Math.floor(t * 6) % 4;
-          px(sx + 1, sy, step === 0 ? C.gold : C.white, 2, 1);
-          px(sx + 3, sy + 1, step === 1 ? C.gold : C.white, 1, 2);
-          px(sx + 1, sy + 3, step === 2 ? C.gold : C.white, 2, 1);
-          px(sx, sy + 1, step === 3 ? C.gold : C.white, 1, 2);
+          // Ring brightness sweeps continuously around the 4 dots.
+          const dots = [[sx + 1, sy, 2, 1], [sx + 3, sy + 1, 1, 2],
+                        [sx + 1, sy + 3, 2, 1], [sx, sy + 1, 1, 2]];
+          for (let i = 0; i < 4; i++) {
+            const glow = 0.5 + 0.5 * Math.cos(t * 6 * Math.PI * 0.5 - i * Math.PI * 0.5);
+            pctx.globalAlpha = 0.35 + 0.65 * glow;
+            px(dots[i][0], dots[i][1], glow > 0.55 ? C.gold : C.white, dots[i][2], dots[i][3]);
+          }
+          pctx.globalAlpha = 1;
         }
       }
     }

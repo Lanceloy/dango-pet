@@ -186,7 +186,7 @@ window.PetApp = window.PetApp || {};
     const idleFrames = raw.idleFrames !== undefined ? clampInt(raw.idleFrames, 1, cols, cols) : undefined;
 
     const name = cleanStr(raw.name, 30, '自定义伙伴');
-    const shortTitle = cleanStr(raw.shortTitle, 40, `✨ ${name} 的工具箱`);
+    const shortTitle = cleanStr(raw.shortTitle, 40, `${name} 的工具箱`);
     const facing = raw.facing === 'left' ? 'left' : 'right';
     const motionPreset = 'jelly'; // imported PNG: single fixed motion, preset UI removed; legacy values ignored
 
@@ -344,7 +344,7 @@ window.PetApp = window.PetApp || {};
           : [`你好呀！我是 ${raw.name}~`, '今天也要开心度过哦！']);
 
     const defaultLines = {
-      greeting: raw.greeting || `你好呀！我是 ${raw.name} ✨`,
+      greeting: raw.greeting || `你好呀！我是 ${raw.name}`,
       chat: chatLines,
       focus: ['进入专注状态，我安静陪着你~', '加油！保持节奏！'],
       petted: raw.pettedLine || '蹭蹭~ 摸头好舒服！',
@@ -361,7 +361,7 @@ window.PetApp = window.PetApp || {};
       : [
           {
             id: 'salute',
-            label: '✨ 表演小才艺',
+            label: '表演小才艺',
             duration: 1.25,
             particle: 'heart',
             sfx: 'happy',
@@ -372,7 +372,7 @@ window.PetApp = window.PetApp || {};
     if (hasThunderbolt && !baseActions.some((a) => a.id === 'thunderbolt-mode')) {
       baseActions.unshift({
         id: 'thunderbolt-mode',
-        label: '⚡ 十万伏特（点哪电哪）',
+        label: '十万伏特（点哪电哪）',
         run(api) {
           if (typeof api.toggleThunderboltMode === 'function') {
             api.toggleThunderboltMode();

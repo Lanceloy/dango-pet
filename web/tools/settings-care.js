@@ -1,0 +1,524 @@
+window.PetApp = window.PetApp || {};
+
+/**
+ * settings-care.js — R21 host for save-vault.js (not a tab).
+ *
+ * Mounted by the wardrobe tab in two spots: the settings search box at
+ * the top, and the "设置与存档" block (backup/restore + shortcut
+ * customization) above the Pro box. Also owns the in-app shortcut
+ * dispatcher: one window keydown listener, installed once, matching
+ * against the user's bindings from storage. No global hotkeys are
+ * registered here or anywhere for these actions — when the app window
+ * does not have focus, the keys simply do nothing.
+ */
+(function () {
+  'use strict';
+
+  function vault() {
+    return (window.PetApp && window.PetApp.saveVault) || null;
+  }
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function downloadText(fileName, text) {
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  function flashTarget(node) {
+    if (!node) return;
+    node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    node.classList.remove('settings-flash');
+    // Restart the animation even on repeat clicks.
+    void node.offsetWidth;
+    node.classList.add('settings-flash');
+    setTimeout(() => node.classList.remove('settings-flash'), 1600);
+  }
+  function gotoSetting(entry) {
+    const tools = window.PetApp && window.PetApp.tools;
+    if (tools && typeof tools.activateTab === 'function') tools.activateTab(entry.tabId);
+    if (entry.focusId) {
+      // The tab body may need a frame to become visible before scroll.
+      requestAnimationFrame(() => flashTarget(document.getElementById(entry.focusId)));
+    }
+  }
+
+  // ------------------------------------------------------ settings search
+  function mountSearch(container, api) {
+    const V = vault();
+    if (!V || !container) return;
+    container.innerHTML = '';
+    const box = el('div', 'settings-search-box');
+    const input = el('input', 'settings-search-input');
+    input.type = 'search';
+    input.placeholder = '搜设置：安静 / 音效 / 备份 / 快捷键…';
+    input.setAttribute('aria-label', '搜索设置');
+    const results = el('div', 'settings-search-results hidden');
+    results.setAttribute('aria-label', '设置搜索结果');
+    box.appendChild(input);
+    box.appendChild(results);
+    container.appendChild(box);
+
+    function render() {
+      const q = input.value.trim();
+      results.innerHTML = '';
+      if (!q) { results.classList.add('hidden'); return; }
+      const hits = V.searchSettings(q).slice(0, 8);
+      results.classList.remove('hidden');
+      if (!hits.length) {
+        results.appendChild(el('div', 'settings-search-empty',
+          '没找到这个设置，换个词试试，比如「安静」「备份」「音量」。'));
+        return;
+      }
+      hits.forEach((entry) => {
+        const btn = el('button', 'settings-search-hit');
+        btn.type = 'button';
+        const label = el('span', 'settings-search-hit-label', entry.label);
+        const blurb = el('span', 'settings-search-hit-blurb', entry.blurb);
+        btn.appendChild(label);
+        btn.appendChild(blurb);
+        btn.addEventListener('click', () => {
+          input.value = '';
+          render();
+          gotoSetting(entry);
+        });
+        results.appendChild(btn);
+      });
+    }
+    input.addEventListener('input', render);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const hits = V.searchSettings(input.value.trim());
+        if (hits.length) {
+          e.preventDefault();
+          input.value = '';
+          render();
+          gotoSetting(hits[0]);
+        }
+      } else if (e.key === 'Escape' && input.value) {
+        // First Esc clears the search; the app-level Esc (close panel)
+        // only fires on the next press.
+        e.stopPropagation();
+        input.value = '';
+        render();
+      }
+    });
+    searchInputRef = input;
+  }
+
+  // ------------------------------------------------------------ shortcuts
+  let searchInputRef = null;
+  let dispatchInstalled = false;
+  let currentApi = null;
+
+  function readBindings(api) {
+    const V = vault();
+    if (!V) return {};
+    const raw = api && api.storage ? api.storage.get('shortcuts.v1', null) : null;
+    return V.sanitizeShortcuts(raw);
+  }
+  function writeBindings(api, bindings) {
+    if (api && api.storage) api.storage.set('shortcuts.v1', bindings);
+  }
+
+  function runAction(actionId, api) {
+    if (!api) return;
+    switch (actionId) {
+      case 'toggle-toolbox':
+        if (typeof window.PetApp.toggleToolbox === 'function') window.PetApp.toggleToolbox();
+        break;
+      case 'quiet': {
+        const next = !api.getQuietMode();
+        api.setQuietMode(next);
+        api.say(next ? '安静勿扰开，我就在这儿陪着。' : '安静勿扰关，活动活动筋骨。', 2200);
+        break;
+      }
+      case 'mute': {
+        if (api.audio && typeof api.audio.toggleMute === 'function') {
+          api.audio.toggleMute(api.storage);
+          const muted = api.audio.isMuted();
+          api.say(muted ? '像素音效关。' : '像素音效开。', 1800);
+          if (!muted && typeof api.audio.star === 'function') api.audio.star();
+        }
+        break;
+      }
+      case 'duo': {
+        const snap = typeof api.getDuoSnapshot === 'function' ? api.getDuoSnapshot() : null;
+        const active = Boolean(snap && snap.active);
+        if (active && typeof api.duoDismiss === 'function') api.duoDismiss();
+        else if (typeof api.duoSummon === 'function') api.duoSummon();
+        break;
+      }
+      case 'reset-position':
+        if (typeof api.resetPetPosition === 'function') {
+          api.resetPetPosition();
+          api.say('我回来啦，就在桌面中央。', 2000);
+        }
+        break;
+      case 'help': {
+        const panel = document.getElementById('toolbox-panel');
+        if (panel && panel.classList.contains('hidden') &&
+            typeof window.PetApp.toggleToolbox === 'function') {
+          window.PetApp.toggleToolbox();
+        }
+        const btn = document.getElementById('btn-help');
+        if (btn) btn.click();
+        break;
+      }
+      case 'settings-search': {
+        const panel = document.getElementById('toolbox-panel');
+        if (panel && panel.classList.contains('hidden') &&
+            typeof window.PetApp.toggleToolbox === 'function') {
+          window.PetApp.toggleToolbox();
+        }
+        const tools = window.PetApp && window.PetApp.tools;
+        if (tools && typeof tools.activateTab === 'function') tools.activateTab('wardrobe');
+        requestAnimationFrame(() => { if (searchInputRef) searchInputRef.focus(); });
+        break;
+      }
+      case 'salute':
+        if (typeof api.triggerAction === 'function') api.triggerAction('salute');
+        break;
+      default:
+        break;
+    }
+  }
+
+  function installDispatch(api) {
+    currentApi = api;
+    if (dispatchInstalled) return;
+    dispatchInstalled = true;
+    window.addEventListener('keydown', (e) => {
+      const V = vault();
+      if (!V || !currentApi) return;
+      // A rebind capture in progress owns the keyboard.
+      if (captureState) return;
+      const actionId = V.matchShortcut(readBindings(currentApi), e);
+      if (!actionId) return;
+      e.preventDefault();
+      runAction(actionId, currentApi);
+    });
+  }
+
+  let captureState = null; // { actionId, btn, done }
+
+  function mountShortcuts(box, api) {
+    const V = vault();
+    const head = el('div', 'section-label');
+    head.appendChild(el('span', null, '快捷键自定义（应用内）'));
+    const resetBtn = el('button', 'icon-btn', '恢复默认');
+    resetBtn.type = 'button';
+    head.appendChild(resetBtn);
+    box.appendChild(head);
+    box.appendChild(el('p', 'care-note',
+      '只在桌宠窗口获得焦点时生效，不注册全局热键，不会抢其他软件的按键。点「改绑」后按下新组合（需带 Ctrl 或 Alt，F 键可单独用）；Esc 取消。'));
+    const list = el('div', 'shortcut-list');
+    box.appendChild(list);
+    const msg = el('div', 'imp-status');
+    msg.setAttribute('role', 'status');
+    msg.setAttribute('aria-live', 'polite');
+    box.appendChild(msg);
+
+    function render() {
+      const bindings = readBindings(api);
+      list.innerHTML = '';
+      V.SHORTCUT_ACTIONS.forEach((action) => {
+        const row = el('div', 'shortcut-row');
+        const label = el('span', 'shortcut-label', action.label);
+        label.title = action.blurb;
+        const keyBtn = el('button', 'shortcut-key',
+          bindings[action.id] || '未绑定');
+        keyBtn.type = 'button';
+        keyBtn.dataset.action = action.id;
+        keyBtn.title = '点击改绑：' + action.blurb;
+        keyBtn.setAttribute('aria-label',
+          action.label + '，当前 ' + (bindings[action.id] || '未绑定') + '，点击改绑');
+        const clearBtn = el('button', 'icon-btn', '清除');
+        clearBtn.type = 'button';
+        clearBtn.disabled = !bindings[action.id];
+        keyBtn.addEventListener('click', () => startCapture(action, keyBtn));
+        clearBtn.addEventListener('click', () => {
+          const res = V.assignShortcut(readBindings(api), action.id, null);
+          if (res.ok) {
+            writeBindings(api, res.bindings);
+            msg.textContent = '已清除「' + action.label + '」的快捷键。';
+            render();
+          }
+        });
+        row.appendChild(label);
+        row.appendChild(keyBtn);
+        row.appendChild(clearBtn);
+        list.appendChild(row);
+      });
+    }
+
+    function startCapture(action, btn) {
+      if (captureState) {
+        // Finishing the old capture re-renders the list, detaching btn;
+        // restart on the fresh node for the same action.
+        captureState.done();
+        const fresh = list.querySelector('[data-action="' + action.id + '"]');
+        if (fresh && fresh !== btn) { startCapture(action, fresh); return; }
+      }
+      const prevText = btn.textContent;
+      btn.textContent = '按下新组合…';
+      btn.classList.add('capturing');
+      msg.textContent = '正在为「' + action.label + '」改绑：按下带 Ctrl / Alt 的组合，Esc 取消。';
+      const onKey = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          msg.textContent = '已取消改绑。';
+          done();
+          return;
+        }
+        const binding = V.bindingFromEvent(e);
+        if (!binding) {
+          // Modifier-only or reserved: keep listening, explain once.
+          if (!['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+            msg.textContent = '这个组合不能用：需带 Ctrl 或 Alt（F 键可单独），且不能是 Esc / 方向键 / 音量键等保留键。再按一次试试。';
+          }
+          return;
+        }
+        const res = V.assignShortcut(readBindings(api), action.id, binding);
+        if (!res.ok && res.reason === 'conflict') {
+          const other = V.SHORTCUT_ACTIONS.find((a) => a.id === res.conflictWith);
+          msg.textContent = binding + ' 已被「' + (other ? other.label : res.conflictWith) +
+            '」占用，先给它改绑或清除，再来绑这个。';
+          done();
+          return;
+        }
+        if (!res.ok) {
+          msg.textContent = '这个组合不能用（' + res.reason + '），换一个试试。';
+          done();
+          return;
+        }
+        writeBindings(api, res.bindings);
+        msg.textContent = '「' + action.label + '」已改绑为 ' + binding + '。';
+        done();
+      };
+      const done = () => {
+        window.removeEventListener('keydown', onKey, true);
+        btn.classList.remove('capturing');
+        if (captureState && captureState.btn === btn) captureState = null;
+        render();
+      };
+      captureState = { actionId: action.id, btn, done };
+      window.addEventListener('keydown', onKey, true);
+      void prevText;
+    }
+
+    resetBtn.addEventListener('click', () => {
+      writeBindings(api, V.defaultShortcuts());
+      msg.textContent = '快捷键已恢复默认。';
+      render();
+    });
+    render();
+  }
+
+  // ------------------------------------------------------- backup/restore
+  const PARSE_ERRORS = {
+    empty: '文件是空的，选一个之前导出的备份文件试试。',
+    'too-large': '文件太大了（超过 16MB），不像团子的存档备份。',
+    'not-json': '这个文件不是 JSON，存档备份应该是导出的 .json 文件。',
+    'bad-format': '这不是团子桌宠的存档备份文件。',
+    'bad-version': '备份格式版本对不上，可能是更新版本导出的，先升级桌宠再恢复。',
+    checksum: '校验没通过：文件可能下载不完整或被改过。为了不弄坏现有存档，已拒绝恢复。',
+    'no-data': '备份里没有存档数据。'
+  };
+
+  function mountBackup(box, api) {
+    const V = vault();
+    const head = el('div', 'section-label');
+    head.appendChild(el('span', null, '存档备份与恢复'));
+    box.appendChild(head);
+    box.appendChild(el('p', 'care-note',
+      '一键导出全存档（伙伴、小镇、工具记录、自定义角色、宠物包与偏好），文件带校验，恢复前会先预览。Pro 激活与试用不随备份迁移，换机后重新激活即可——备份文件里不放任何凭证。'));
+    const row = el('div', 'care-row');
+    const exportBtn = el('button', 'px-btn primary', '导出全存档备份');
+    exportBtn.type = 'button';
+    const importBtn = el('button', 'px-btn', '从备份恢复…');
+    importBtn.type = 'button';
+    const fileInput = el('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.className = 'hidden';
+    fileInput.setAttribute('aria-label', '选择存档备份文件');
+    row.appendChild(exportBtn);
+    row.appendChild(importBtn);
+    row.appendChild(fileInput);
+    box.appendChild(row);
+    const msg = el('div', 'imp-status');
+    msg.setAttribute('role', 'status');
+    msg.setAttribute('aria-live', 'polite');
+    box.appendChild(msg);
+    const previewBox = el('div', 'backup-preview hidden');
+    box.appendChild(previewBox);
+
+    function exportBackup() {
+      if (!api.storage || typeof api.storage.snapshot !== 'function') {
+        msg.textContent = '当前版本还不支持导出备份，更新后再试。';
+        return null;
+      }
+      const backup = V.buildBackup(api.storage.snapshot(), { appVersion: '1.2.0' });
+      const text = V.serializeBackup(backup);
+      downloadText(V.backupFileName(new Date()), text);
+      const preview = V.previewBackup(backup);
+      msg.textContent = '已导出 ' + preview.keyCount + ' 项存档（约 ' +
+        Math.max(1, Math.round(text.length / 1024)) + ' KB），校验码 ' +
+        backup.checksum + '。收好这个文件，换机或重装后从这里恢复。' +
+        (text.length > V.MAX_BACKUP_BYTES
+          ? '注意：存档超过 16MB（多半是自定义角色图太多），恢复时会被上限拒绝，先删几个大角色再导出。' : '');
+      return backup;
+    }
+    exportBtn.addEventListener('click', exportBackup);
+    importBtn.addEventListener('click', () => fileInput.click());
+
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = '';
+      if (!file) return;
+      if (file.size > V.MAX_BACKUP_BYTES) {
+        msg.textContent = PARSE_ERRORS['too-large'];
+        return;
+      }
+      file.text().then((text) => {
+        const parsed = V.parseBackup(text);
+        if (!parsed.ok) {
+          previewBox.classList.add('hidden');
+          previewBox.innerHTML = '';
+          msg.textContent = PARSE_ERRORS[parsed.error] || '备份文件读不了。';
+          return;
+        }
+        showPreview(parsed);
+      }).catch(() => {
+        msg.textContent = '文件读取失败，换个位置再试试。';
+      });
+    });
+
+    function showPreview(parsed) {
+      const preview = V.previewBackup(parsed.backup);
+      const plan = V.planRestore(parsed.backup,
+        api.storage && typeof api.storage.snapshot === 'function'
+          ? api.storage.snapshot() : {});
+      previewBox.innerHTML = '';
+      previewBox.classList.remove('hidden');
+      previewBox.appendChild(el('div', 'backup-preview-title',
+        '备份预览（校验通过）'));
+      const lines = [];
+      lines.push('导出时间：' + ((preview.createdAt || '未知').replace('T', ' ').slice(0, 16)) +
+        ' · 版本 v' + (preview.appVersion || '未知') + ' · 共 ' + preview.keyCount + ' 项');
+      const who = [];
+      if (preview.petDisplayName) who.push('伙伴名「' + preview.petDisplayName + '」');
+      if (preview.openDays != null) who.push('陪伴 ' + preview.openDays + ' 天');
+      if (preview.stars != null) who.push('星星 ' + preview.stars);
+      if (preview.customCharacters) who.push('自定义角色 ' + preview.customCharacters + ' 个');
+      if (preview.petPacks) who.push('宠物包 ' + preview.petPacks + ' 个');
+      if (preview.todos) who.push('待办 ' + preview.todos + ' 条');
+      if (who.length) lines.push(who.join(' · '));
+      lines.push(preview.groups.map((g) => g.label + ' ' + g.present + '/' + g.total).join(' · '));
+      if (preview.otherKeys.length) {
+        lines.push('含 ' + preview.otherKeys.length + ' 项其他记录（原样恢复）。');
+      }
+      if (parsed.droppedKeys.length) {
+        lines.push('已忽略 ' + parsed.droppedKeys.length + ' 项不该进备份的记录（如授权凭证）。');
+      }
+      lines.push('恢复将写入 ' + plan.setCount + ' 项' +
+        (plan.removeCount ? '，并清掉当前多出的 ' + plan.removeCount + ' 项旧记录' : '') +
+        '，然后自动重启桌宠。当前存档会被覆盖——建议先导出一份当前备份留底。');
+      lines.forEach((line) => previewBox.appendChild(el('p', 'care-note', line)));
+
+      const actions = el('div', 'care-row');
+      const safetyBtn = el('button', 'px-btn', '先导出当前存档留底');
+      safetyBtn.type = 'button';
+      safetyBtn.addEventListener('click', exportBackup);
+      const confirmBtn = el('button', 'px-btn primary', '确认恢复并重启');
+      confirmBtn.type = 'button';
+      let armed = false;
+      let armTimer = null;
+      confirmBtn.addEventListener('click', () => {
+        if (!armed) {
+          armed = true;
+          confirmBtn.textContent = '再点一次，真的恢复';
+          armTimer = setTimeout(() => {
+            armed = false;
+            confirmBtn.textContent = '确认恢复并重启';
+          }, 5000);
+          return;
+        }
+        clearTimeout(armTimer);
+        // Recompute against the live store: the preview may be minutes
+        // old and the pet kept living in between.
+        const freshPlan = V.planRestore(parsed.backup,
+          api.storage && typeof api.storage.snapshot === 'function'
+            ? api.storage.snapshot() : {});
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '恢复中…';
+        const apply = api.storage && typeof api.storage.applyRestore === 'function'
+          ? api.storage.applyRestore(freshPlan)
+          : Promise.resolve(false);
+        apply.then((ok) => {
+          if (!ok) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = '确认恢复并重启';
+            armed = false;
+            msg.textContent = '恢复写入失败（磁盘不可写或超出存档上限），当前存档未改动。';
+            return;
+          }
+          msg.textContent = '恢复完成，正在重启桌宠…';
+          setTimeout(() => {
+            if (window.desktopPet && typeof window.desktopPet.reloadApp === 'function') {
+              window.desktopPet.reloadApp();
+            } else {
+              window.location.reload();
+            }
+          }, 600);
+        });
+      });
+      const cancelBtn = el('button', 'icon-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        previewBox.classList.add('hidden');
+        previewBox.innerHTML = '';
+        msg.textContent = '已取消恢复，当前存档没动。';
+      });
+      actions.appendChild(safetyBtn);
+      actions.appendChild(confirmBtn);
+      actions.appendChild(cancelBtn);
+      previewBox.appendChild(actions);
+      msg.textContent = '备份校验通过，确认预览无误后再恢复。';
+    }
+  }
+
+  function mountCare(container, api) {
+    const V = vault();
+    if (!V || !container) return;
+    installDispatch(api);
+    container.innerHTML = '';
+    const backupBox = el('div', 'care-box');
+    backupBox.id = 'save-vault-box';
+    mountBackup(backupBox, api);
+    container.appendChild(backupBox);
+    const shortcutBox = el('div', 'care-box');
+    shortcutBox.id = 'shortcut-box';
+    mountShortcuts(shortcutBox, api);
+    container.appendChild(shortcutBox);
+  }
+
+  window.PetApp.settingsCare = {
+    mountSearch,
+    mountCare,
+    // Exposed for tests / future hosts; dispatch stays single-install.
+    _runAction: runAction,
+    _readBindings: readBindings
+  };
+})();

@@ -482,6 +482,9 @@
     d.patDir = 0;
     d.suppressMicro = false;
     d.isLifted = false;
+    // R20 expression spectrum read-through for sprite/imported pets:
+    // authored pixels stay, overlay intensity follows the face vector.
+    d.exprCheek = 0; d.exprValence = 0; d.exprEyeOpen = 1; d.exprBrowAngle = 0;
 
     if (!pose || typeof pose !== 'object') return d;
 
@@ -517,6 +520,13 @@
     const dodgeArc = Number.isFinite(pose.dodgeArc) ? clamp(pose.dodgeArc, 0, 1) : 0;
     const starePhase = typeof pose.starePhase === 'string' ? pose.starePhase : 'none';
     const patDir = pose.patDir === -1 ? -1 : (pose.patDir === 1 ? 1 : 0);
+    const expr = (pose.expression && typeof pose.expression === 'object') ? pose.expression : null;
+    if (expr) {
+      d.exprCheek = Number.isFinite(expr.cheek) ? clamp(expr.cheek, 0, 1) : 0;
+      d.exprValence = Number.isFinite(expr.valence) ? clamp(expr.valence, -1, 1) : 0;
+      d.exprEyeOpen = Number.isFinite(expr.eyeOpen) ? clamp(expr.eyeOpen, 0, 1) : 1;
+      d.exprBrowAngle = Number.isFinite(expr.browAngle) ? clamp(expr.browAngle, -1, 1) : 0;
+    }
 
     // 1. Gaze + headTilt (screen-space micro-lean & gentle vertical nod; skipped during drag/lifted/nap)
     if (lifted === 0 && stateKey !== 'drag' && stateKey !== 'nap' && napPhase === 'awake') {
@@ -552,9 +562,7 @@
         d.topLeanX += 4 * userScale * amp;
         d.hopY -= 2 * userScale * amp;
       }
-      if (earPerk > 0 && reaction === '') {
-        d.starePerk = 1;
-      }
+      if (earPerk > 0 && reaction === '') d.starePerk = earPerk; // R20 continuous, was snap to 1
     }
 
     // 3. Lifted (long-press scruff-hold)
@@ -577,19 +585,19 @@
       d.scaleX *= 1 + 0.075 * press;
       d.headSquish += 0.14 * press;
       d.bellyBulge += 0.06 * press;
-      d.hopY += Math.round(2.5 * userScale * press);
+      d.hopY += 2.5 * userScale * press;
       d.screenLeanX += d.pawSide * 4.5 * userScale * press;
     }
 
     // 5. Annoyed escalation (sweat drop + slight shrink + tight shake)
-    if (annoyed >= 0.5) {
+    if (annoyed > 0.05) {
       d.suppressMicro = true;
       d.showSweat = annoyed;
-      const shrink = (annoyed >= 1 ? 0.045 : 0.025) * (reduced ? 0.5 : 1);
+      const shrink = (0.01 + 0.035 * annoyed) * (reduced ? 0.5 : 1);
       d.scaleX *= 1 - shrink;
       d.scaleY *= 1 - shrink;
       if (!reduced) {
-        const shakeAmp = (annoyed >= 1 ? 3.2 : 1.8) * userScale * lazyScale;
+        const shakeAmp = (0.8 + 2.4 * annoyed) * userScale * lazyScale;
         d.wobbleX += Math.sin(t * 36) * shakeAmp;
       }
     }
@@ -726,11 +734,8 @@
       }
     }
 
-    // Quantize linear pixel offsets and clamp rotation for crispness
-    d.hopY = Math.round(d.hopY);
-    d.screenLeanX = Math.round(d.screenLeanX);
-    d.topLeanX = Math.round(d.topLeanX);
-    d.wobbleX = Math.round(d.wobbleX);
+    // R2: linear offsets stay fractional (screen-space subpixel translate);
+    // only rotation is clamped. Integer rounding here was a 1px-step jump.
     d.rot = clamp(d.rot, -mfRotCap, mfRotCap);
     d.scaleY = clampCombinedStretchY(1, d.scaleY, reduced);
     d.scaleX = clampCombinedScaleX(1, d.scaleX);

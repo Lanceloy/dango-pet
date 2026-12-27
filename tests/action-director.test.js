@@ -290,7 +290,7 @@ test('longpress lifted gesture: stationary 450ms triggers lift, early move trigg
   assert.equal(dir4.pose.lifted, 0);
 });
 
-test('cursor gaze: 4 quadrants, outside radius returns 0, quantization, smooth slew & full-frame drop', () => {
+test('cursor gaze: 4 quadrants, outside radius returns 0, continuous values, smooth slew & full-frame drop', () => {
   // 4 quadrants
   const q1 = AD.computeGazeTarget(100, -100, 280, false); // top-right
   assert.equal(q1.inRange, true);
@@ -319,14 +319,17 @@ test('cursor gaze: 4 quadrants, outside radius returns 0, quantization, smooth s
   assert.equal(far.x, 0);
   assert.equal(far.y, 0);
 
-  // Quantized values strictly in {-1, -0.5, 0, 0.5, 1}
-  const allowed = new Set([-1, -0.5, 0, 0.5, 1]);
+  // R2: gaze is continuous (no 0.5-step quantization); intermediate
+  // angles must produce intermediate values inside [-1, 1].
+  let sawIntermediate = false;
   for (let deg = 0; deg < 360; deg += 15) {
     const rad = (deg * Math.PI) / 180;
     const g = AD.computeGazeTarget(Math.cos(rad) * 150, Math.sin(rad) * 150, 280, false);
-    assert.ok(allowed.has(g.x), `unexpected gazeX ${g.x}`);
-    assert.ok(allowed.has(g.y), `unexpected gazeY ${g.y}`);
+    assert.ok(g.x >= -1 && g.x <= 1, `gazeX out of range ${g.x}`);
+    assert.ok(g.y >= -1 && g.y <= 1, `gazeY out of range ${g.y}`);
+    if (![-1, -0.5, 0, 0.5, 1].includes(g.x)) sawIntermediate = true;
   }
+  assert.ok(sawIntermediate, 'gaze must take continuous intermediate values');
 
   // Reduced-motion halves gaze amplitude (max 0.5)
   const rm = AD.computeGazeTarget(200, 0, 280, true);
@@ -355,7 +358,7 @@ test('cursor gaze: 4 quadrants, outside radius returns 0, quantization, smooth s
   assert.equal(dir.needsFullFrame(), false);
 });
 
-test('pose reuse, quantization, and hard 1.25x stretch cap (plus reduced-motion cap)', () => {
+test('pose reuse, continuous pose values, and hard 1.25x stretch cap (plus reduced-motion cap)', () => {
   // Even if caller passes a higher liftSquashMaxY, director enforces hard 1.25x cap
   const dir = AD.createActionDirector({ liftSquashMaxY: 1.6 });
   const initialPoseRef = dir.pose;
@@ -395,7 +398,8 @@ test('cowboy-panda defensive draw: works with missing pose and with gaze/tap/ann
   const fakeCtx = {
     fillStyle: '',
     fillRect(x, y, w, h) {
-      assert.ok(Number.isInteger(x) && Number.isInteger(y), `non-integer pixel rect (${x},${y})`);
+      assert.ok(Number.isInteger(x * 4) && Number.isInteger(y * 4), `rect off quarter-grid (${x},${y})`);
+      assert.ok(x >= -4 && y >= -4 && x <= 44 && y <= 44, `rect out of sprite bounds (${x},${y})`);
       drawCalls.push({ x, y, w, h });
     }
   };
