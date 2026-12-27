@@ -7,6 +7,7 @@ const cursorFollow = require('./web/engine/cursor-follow.js');
 const displayLayout = require('./web/engine/display-layout.js');
 const healthLog = require('./web/engine/health-log.js'); // R25 scrub + recovery guard
 const statusHook = require('./status-hook-server.js');
+const shortcutRegistry = require('./shortcut-registry.js');
 
 let mainWindow = null;
 let tray = null;
@@ -121,6 +122,49 @@ function restoreVolumeKeysIfDesired() {
     volumeKeysDesired = false;
     notifyVolumeKeysState(res);
   }
+}
+
+// R44 global shortcuts (Alt+T toolbox / Alt+Q quiet / Alt+M sound by
+// default, the rest opt-in per row in the wardrobe). The renderer owns
+// the desired state (bindings + per-action switches in its storage);
+// this shell validates every sync request against the registry
+// whitelist and owns the actual globalShortcut registrations, so they
+// are released on hide / navigation / hang / quit and restored on
+// show / responsive — a hidden pet never keeps swallowing keys in
+// other apps. Registration conflicts (combo held by another app) are
+// reported back per action, never retried silently. Changing this
+// block or shortcut-registry.js requires repacking the EXE; the web
+// layer degrades to focused-window keydown on shells without it.
+const petShortcuts = shortcutRegistry.createShortcutRegistry({
+  globalShortcut,
+  warn: (what, accel, err) => console.warn('[Shortcuts]', what, accel, err && err.message),
+  onAction: (actionId) => {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    try { mainWindow.webContents.send('shortcut-action', actionId); } catch (_) {}
+  }
+});
+// True while a rebind capture in the renderer owns the keyboard: the
+// combo being captured must reach the page, not fire the old action.
+let shortcutCaptureSuspended = false;
+
+function notifyShortcutsState(status) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send('shortcuts-state', status || petShortcuts.getStatus());
+    } catch (_) {}
+  }
+}
+
+// Suspend = release every pet accelerator but remember the desired
+// state; resume re-registers and tells the renderer the fresh
+// per-action result (a combo may have been taken while hidden).
+function suspendPetShortcuts(reason) {
+  petShortcuts.suspend(reason);
+}
+function resumePetShortcuts() {
+  if (shortcutCaptureSuspended) return;
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+  notifyShortcutsState(petShortcuts.resume());
 }
 
 function isPlainObject(v) {
@@ -555,28 +599,54 @@ function backupCorruptDataFile() {
 }
 
 // Persistent local JSON storage helpers (shared across online/offline modes)
+// R48: last-good backup. A corrupt pet-data.json used to reset ALL
+// progress to {} (only a .corrupt copy was kept for forensics). Every
+// successful write now rotates the previous good file to .bak first;
+// a corrupt/missing primary recovers from .bak instead of empty.
+const DATA_BAK_FILE = DATA_FILE + '.bak';
+const DATA_BAK_MAX_BYTES = 8 * 1024 * 1024;
+function tryReadPetDataFile(file) {
+  const stat = fs.statSync(file);
+  if (stat.size > MAX_STORAGE_BYTES) throw new Error('exceeds size limit: ' + stat.size);
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  if (!isPlainObject(parsed)) throw new Error('root is not an object');
+  return parsed;
+}
 function readPetData() {
+  if (!fs.existsSync(DATA_FILE)) {
+    try {
+      const recovered = tryReadPetDataFile(DATA_BAK_FILE);
+      writeHealthLog('warn', 'storage', 'pet-data.json missing; recovered from .bak');
+      return recovered;
+    } catch (_) {
+      return {};
+    }
+  }
   try {
-    if (!fs.existsSync(DATA_FILE)) return {};
-    const stat = fs.statSync(DATA_FILE);
-    if (stat.size > MAX_STORAGE_BYTES) {
-      console.error('[Storage] pet-data.json exceeds size limit:', stat.size);
-      backupCorruptDataFile();
-      return {};
-    }
-    const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (!isPlainObject(parsed)) {
-      console.error('[Storage] pet-data.json root is not an object');
-      backupCorruptDataFile();
-      return {};
-    }
-    return parsed;
+    return tryReadPetDataFile(DATA_FILE);
   } catch (err) {
     console.error('[Storage] Failed to read pet-data.json:', err);
     backupCorruptDataFile();
-    return {};
+    try {
+      const recovered = tryReadPetDataFile(DATA_BAK_FILE);
+      writeHealthLog('warn', 'storage', 'pet-data.json corrupt; recovered from .bak');
+      return recovered;
+    } catch (_) {
+      return {};
+    }
   }
+}
+function rotatePetDataBackup() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return;
+    if (fs.statSync(DATA_FILE).size > DATA_BAK_MAX_BYTES) return;
+    // Never rotate a corrupt primary over a good backup (first save
+    // after a corrupt boot would poison .bak with the bad bytes).
+    tryReadPetDataFile(DATA_FILE);
+    const bakTmp = DATA_BAK_FILE + '.tmp';
+    fs.copyFileSync(DATA_FILE, bakTmp);
+    fs.renameSync(bakTmp, DATA_BAK_FILE);
+  } catch (_) { /* backup is best-effort; primary write still proceeds */ }
 }
 
 function writePetData(data) {
@@ -619,6 +689,7 @@ function writePetData(data) {
     } finally {
       fs.closeSync(fd);
     }
+    rotatePetDataBackup();
     fs.renameSync(tmp, DATA_FILE);
     return true;
   } catch (err) {
@@ -1199,16 +1270,23 @@ function createWindow() {
     statusRendererReady = false;
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
+    // Reload: release pet shortcuts until the new renderer syncs its
+    // desired state (an old web build that never syncs stays clean).
+    shortcutCaptureSuspended = false;
+    suspendPetShortcuts('navigation');
   });
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
+    shortcutCaptureSuspended = false;
+    suspendPetShortcuts('renderer-gone');
     const reason = (details && details.reason) || 'unknown';
     if (reason !== 'clean-exit') scheduleRecovery('render-process-gone:' + reason);
   });
   mainWindow.on('unresponsive', () => {
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
+    suspendPetShortcuts('unresponsive');
     writeHealthLog('warn', 'recovery', 'renderer unresponsive; watching 15s');
     // A GC pause or a heavy GIF encode can trip 'unresponsive' briefly;
     // only a sustained hang earns a reload.
@@ -1221,18 +1299,23 @@ function createWindow() {
   mainWindow.on('responsive', () => {
     if (unresponsiveTimer) { clearTimeout(unresponsiveTimer); unresponsiveTimer = null; }
     restoreVolumeKeysIfDesired();
+    resumePetShortcuts();
   });
   mainWindow.on('hide', () => {
     setWindowIgnoreMouse(mainWindow, true);
     unregisterVolumeKeys();
+    // Hidden pet = no global keys held hostage; tray/second-instance
+    // brings it back and 'show' re-registers the desired set.
+    suspendPetShortcuts('hidden');
   });
-  mainWindow.on('show', () => { restoreVolumeKeysIfDesired(); cursorLastMoveAt = Date.now(); scheduleCursorPoll(cursorFollow.CONFIG.pollActiveMs); });
+  mainWindow.on('show', () => { restoreVolumeKeysIfDesired(); resumePetShortcuts(); cursorLastMoveAt = Date.now(); scheduleCursorPoll(cursorFollow.CONFIG.pollActiveMs); });
   mainWindow.on('closed', () => {
     if (mouseBlockTimer) {
       clearTimeout(mouseBlockTimer);
       mouseBlockTimer = null;
     }
     unregisterVolumeKeys();
+    petShortcuts.dispose();
     stopCursorPolling();
   });
 
@@ -1523,7 +1606,11 @@ function shellInfoFor(event) {
   return {
     shellVersion: String(SHELL_CONFIG.shellVersion || '1.0.0'),
     mode,
-    hasRemote: Boolean(ALLOWED_REMOTE_ORIGIN)
+    hasRemote: Boolean(ALLOWED_REMOTE_ORIGIN),
+    // R44: this shell registers global shortcuts; older shells omit
+    // the flag (and the preload bridge), so the web layer falls back
+    // to focused-window keydown and says so in the settings rows.
+    globalShortcuts: true
   };
 }
 
@@ -1597,6 +1684,27 @@ ipcMain.handle('set-volume-keys-enabled', (event, enabled) => {
   return Object.assign({ enabled: res.ok }, res);
 });
 
+
+// R44: renderer syncs its desired shortcut state (boot, rebind, clear,
+// toggle, reset, capture suspend/resume). Trusted main-frame sender
+// only; the registry re-validates action whitelist + binding format
+// and rejects a malformed request whole, leaving the previous
+// registration set untouched. Returns per-action state so conflicts
+// are shown in the settings rows, never silent.
+ipcMain.handle('sync-shortcuts', (event, payload) => {
+  if (!isTrustedIpcSender(event)) return { ok: false, error: 'untrusted-sender' };
+  const clean = shortcutRegistry.sanitizeShortcutRequest(payload);
+  if (!clean.ok) {
+    return Object.assign({ ok: false, error: 'invalid-request' }, petShortcuts.getStatus());
+  }
+  shortcutCaptureSuspended = clean.captureSuspended;
+  const visible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+  const status = petShortcuts.sync(clean.entries, {
+    active: visible && !shortcutCaptureSuspended,
+    reason: shortcutCaptureSuspended ? 'capture' : 'hidden'
+  });
+  return Object.assign({ ok: true }, status);
+});
 
 // R5 status hook IPC (all trusted-sender gated; token never crosses to the
 // renderer — copy actions write the clipboard here in the main process).
@@ -1745,6 +1853,28 @@ ipcMain.on('reload-app', (event) => {
   loadPetUI();
 });
 
+// R48: remote bundle loaded its HTML but a sub-resource failed (partial
+// deploy / CDN propagation), leaving only a startup-error banner whose
+// retry reloads the same broken remote. Renderer bootstrap failure in
+// remote mode asks the shell to load the bundled local UI instead —
+// zero-disturbance recovery, pet keeps working on the last shipped web.
+let localFallbackUsedAt = 0;
+ipcMain.on('load-local-fallback', (event) => {
+  if (!isTrustedIpcSender(event)) return;
+  if (currentMode !== 'remote') return;
+  const nowMs = Date.now();
+  if (nowMs - localFallbackUsedAt < 60000) return;
+  localFallbackUsedAt = nowMs;
+  writeHealthLog('warn', 'hot-update', 'remote bootstrap failed; loading local bundle');
+  currentMode = 'local';
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    setWindowIgnoreMouse(mainWindow, true);
+    mainWindow.loadFile(LOCAL_ENTRY).catch((err) => {
+      writeHealthLog('error', 'hot-update', 'local fallback load failed: ' + (err && err.message));
+    });
+  }
+});
+
 ipcMain.on('quit-app', (event) => {
   if (!isTrustedIpcSender(event)) return;
   app.quit();
@@ -1789,10 +1919,11 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  try { petShortcuts.dispose(); } catch (_) {}
   try {
     globalShortcut.unregisterAll();
   } catch (err) {
-    console.warn('[VolumeKeys] unregisterAll failed on will-quit:', err && err.message);
+    console.warn('[Shortcuts] unregisterAll failed on will-quit:', err && err.message);
   }
   registeredVolumeAccels.clear();
   statusShuttingDown = true;

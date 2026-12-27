@@ -83,7 +83,11 @@
           host.sessionStorage.setItem('dango_last_auto_reload_ver', String(updateState.remoteVersion));
         }
       } catch (_) {}
-      if (typeof host.storage.flush === 'function') {
+      // R48: flush() is async IPC; reloading 250ms later could beat
+      // the write and drop the newest state. Prefer the sync flush.
+      if (typeof host.storage.flushSync === 'function') {
+        try { host.storage.flushSync(); } catch (_) {}
+      } else if (typeof host.storage.flush === 'function') {
         try { host.storage.flush(); } catch (_) {}
       }
       updateBanner.classList.add('hidden');

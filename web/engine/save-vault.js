@@ -19,11 +19,16 @@
  *     with the tab it lives on and (for wardrobe prefs) the element id
  *     to flash. Ranked like the R15 tab search: label > keywords > blurb.
  *
- *  3. In-app shortcut customization. Bindings are app-window keydown
- *     only — NO global hotkeys are ever registered (the volume-key
- *     opt-in in main.js is the single, separate exception). Defaults
- *     use Alt+letter so they cannot collide with typing; the matcher
- *     ignores repeats, IME composition and editable targets.
+ *  3. Shortcut customization (R44). In the desktop shell, enabled
+ *     bindings are registered as OS-global hotkeys by main.js (the
+ *     renderer syncs desired state over IPC; the shell validates and
+ *     reports registered / conflict / failed per action). Zero-disturb
+ *     default: only the three core actions (toolbox / quiet / sound)
+ *     start enabled; the rest are opt-in per row. On the web (or an
+ *     old shell without the IPC) the same bindings degrade to
+ *     focused-window keydown only. Defaults use Alt+letter so they
+ *     cannot collide with typing; the keydown matcher ignores
+ *     repeats, IME composition and editable targets.
  */
 (function (root, factory) {
   var api = factory();
@@ -138,7 +143,7 @@
     Object.freeze({ id: 'prefs', label: '偏好与陪伴记录', keys: Object.freeze([
       'quietMode', 'followCursorEnabled', 'dayNightEnabled', 'seasonEnv.v1',
       'seasonEnv.lastHolidayGreet', 'hourlyChimeEnabled', 'volumeReactEnabled',
-      'autoHotUpdate', 'sfx.v1', 'muted', 'shortcuts.v1',
+      'autoHotUpdate', 'sfx.v1', 'muted', 'shortcuts.v1', 'shortcutsEnabled.v1',
       'firstRun.v1', 'onboardingDoneSteps', 'hasSeenOnboarding',
       'dailyGreetingFirstDate', 'dailyGreetingLastOpenDate',
       'dailyGreetingOpenDays', 'dailyGreetingLastShownDate',
@@ -328,7 +333,7 @@
     { id: 'sfxvol', label: '音效音量', tabId: 'wardrobe', focusId: 'btn-pref-sfxvol', blurb: '像素音效音量档位', keywords: '音量 大小声 volume' },
     { id: 'autoupd', label: '空闲自动热更', tabId: 'wardrobe', focusId: 'btn-pref-autoupd', blurb: '空闲时自动无感升级（关则只提醒）', keywords: '更新 热更新 升级 自动 update' },
     { id: 'backup', label: '存档备份与恢复', tabId: 'wardrobe', focusId: 'save-vault-box', blurb: '全存档一键导出 / 导入，带校验', keywords: '备份 恢复 存档 导出 导入 迁移 换机 backup restore export' },
-    { id: 'shortcuts', label: '快捷键自定义', tabId: 'wardrobe', focusId: 'shortcut-box', blurb: '应用内快捷键改绑（不注册全局热键）', keywords: '快捷键 热键 键盘 改绑 shortcut hotkey' },
+    { id: 'shortcuts', label: '快捷键自定义', tabId: 'wardrobe', focusId: 'shortcut-box', blurb: '全局快捷键改绑与逐个开关（默认只开工具箱/安静/音效）', keywords: '快捷键 热键 键盘 改绑 shortcut hotkey' },
     { id: 'pro', label: 'Pro 与试用', tabId: 'wardrobe', focusId: 'license-box', blurb: '价值页、7 天试用、激活与解绑', keywords: 'pro 试用 激活 价格 买断 license trial' },
     { id: 'mischief', label: '通缉模式强度', tabId: 'mischief', blurb: '恶作剧三档：关 / 轻 / 闹（默认关）', keywords: '通缉 恶作剧 强度 关闭 mischief' },
     { id: 'duo', label: '双宠搭档模式', tabId: 'duo-station', blurb: '常驻 / 串门、交换主副位、双人戏点播', keywords: '双宠 搭档 副宠 召唤 duo' },
@@ -359,14 +364,14 @@
 
   // ---------------------------------------------------------- shortcuts
   var SHORTCUT_ACTIONS = Object.freeze([
-    { id: 'toggle-toolbox', label: '开关工具箱', defaultBinding: 'Alt+T', blurb: '打开 / 收起工具箱面板' },
-    { id: 'quiet', label: '安静勿扰开关', defaultBinding: 'Alt+Q', blurb: '原地安静陪伴与恢复活泼之间切换' },
-    { id: 'mute', label: '音效开关', defaultBinding: 'Alt+M', blurb: '像素音效开 / 关' },
-    { id: 'duo', label: '召唤 / 收回搭档', defaultBinding: 'Alt+D', blurb: '第二只同屏或回驿站休息' },
-    { id: 'reset-position', label: '宠物回桌面中央', defaultBinding: 'Alt+R', blurb: '找不到它时一键召回' },
-    { id: 'help', label: '打开帮助中心', defaultBinding: 'Alt+H', blurb: '玩法指南与设置入口' },
-    { id: 'settings-search', label: '搜索设置', defaultBinding: 'Alt+F', blurb: '跳到换装页的设置搜索框' },
-    { id: 'salute', label: '敬礼互动', defaultBinding: 'Alt+S', blurb: '让它敬个礼打招呼' }
+    { id: 'toggle-toolbox', label: '开关工具箱', defaultBinding: 'Alt+T', defaultEnabled: true, blurb: '打开 / 收起工具箱面板' },
+    { id: 'quiet', label: '安静勿扰开关', defaultBinding: 'Alt+Q', defaultEnabled: true, blurb: '原地安静陪伴与恢复活泼之间切换' },
+    { id: 'mute', label: '音效开关', defaultBinding: 'Alt+M', defaultEnabled: true, blurb: '像素音效开 / 关' },
+    { id: 'duo', label: '召唤 / 收回搭档', defaultBinding: 'Alt+D', defaultEnabled: false, blurb: '第二只同屏或回驿站休息' },
+    { id: 'reset-position', label: '宠物回桌面中央', defaultBinding: 'Alt+R', defaultEnabled: false, blurb: '找不到它时一键召回' },
+    { id: 'help', label: '打开帮助中心', defaultBinding: 'Alt+H', defaultEnabled: false, blurb: '玩法指南与设置入口' },
+    { id: 'settings-search', label: '搜索设置', defaultBinding: 'Alt+F', defaultEnabled: false, blurb: '跳到换装页的设置搜索框' },
+    { id: 'salute', label: '敬礼互动', defaultBinding: 'Alt+S', defaultEnabled: false, blurb: '让它敬个礼打招呼' }
   ].map(function (a) { return Object.freeze(a); }));
   var ACTION_IDS = {};
   SHORTCUT_ACTIONS.forEach(function (a) { ACTION_IDS[a.id] = a; });
@@ -474,6 +479,65 @@
     return out;
   }
 
+  // R44 per-action enable switches, stored separately
+  // (shortcutsEnabled.v1) so the bindings map keeps its old flat shape
+  // and an older web build still reads it. Zero-disturb default: only
+  // the core three start enabled.
+  function defaultShortcutEnabled() {
+    var out = {};
+    SHORTCUT_ACTIONS.forEach(function (a) { out[a.id] = a.defaultEnabled === true; });
+    return out;
+  }
+
+  // rawEnabled absent (pre-R44 storage) derives intent from the
+  // bindings themselves: core actions on, and a non-core action the
+  // user explicitly rebound away from its default stays on — anything
+  // untouched stays off, so upgrading never suddenly swallows five
+  // extra combos in other apps. A present map is authoritative
+  // (missing keys fall back to the per-action default). An unbound
+  // action is always disabled.
+  function sanitizeShortcutEnabled(rawEnabled, bindings) {
+    var map = sanitizeShortcuts(bindings);
+    var out = {};
+    if (!isPlainObject(rawEnabled)) {
+      SHORTCUT_ACTIONS.forEach(function (a) {
+        out[a.id] = Boolean(map[a.id]) &&
+          (a.defaultEnabled === true || map[a.id] !== a.defaultBinding);
+      });
+      return out;
+    }
+    SHORTCUT_ACTIONS.forEach(function (a) {
+      var v = hasOwn(rawEnabled, a.id) ? rawEnabled[a.id] : a.defaultEnabled;
+      out[a.id] = v === true && Boolean(map[a.id]);
+    });
+    return out;
+  }
+
+  function setShortcutEnabled(enabled, bindings, actionId, on) {
+    var map = sanitizeShortcuts(bindings);
+    var current = sanitizeShortcutEnabled(
+      isPlainObject(enabled) ? enabled : null, map);
+    if (!ACTION_IDS[actionId]) {
+      return { ok: false, reason: 'unknown-action', enabled: current };
+    }
+    if (on && !map[actionId]) {
+      return { ok: false, reason: 'unbound', enabled: current };
+    }
+    current[actionId] = Boolean(on);
+    return { ok: true, enabled: current };
+  }
+
+  // Desired-state list for the shell IPC (main.js re-validates it
+  // against its own whitelist; this is shaping, not trust).
+  function shortcutSyncEntries(bindings, enabled) {
+    var map = sanitizeShortcuts(bindings);
+    var on = sanitizeShortcutEnabled(
+      isPlainObject(enabled) ? enabled : null, map);
+    return SHORTCUT_ACTIONS.map(function (a) {
+      return { actionId: a.id, binding: map[a.id], enabled: on[a.id] };
+    });
+  }
+
   function assignShortcut(bindings, actionId, binding) {
     var current = sanitizeShortcuts(bindings);
     if (!ACTION_IDS[actionId]) return { ok: false, reason: 'unknown-action', bindings: current };
@@ -503,15 +567,20 @@
 
   // eventLike: { key, ctrlKey, altKey, shiftKey, metaKey, repeat,
   // isComposing, target } — a real KeyboardEvent satisfies this.
-  function matchShortcut(bindings, eventLike) {
+  // enabled (optional): when given, disabled actions never match —
+  // the focused-window fallback must respect the same switches as
+  // the global registration.
+  function matchShortcut(bindings, eventLike, enabled) {
     if (!eventLike || eventLike.repeat || eventLike.isComposing) return null;
     if (isEditableTarget(eventLike.target)) return null;
     var binding = bindingFromEvent(eventLike);
     if (!binding) return null;
     var map = sanitizeShortcuts(bindings);
+    var on = isPlainObject(enabled)
+      ? sanitizeShortcutEnabled(enabled, map) : null;
     for (var i = 0; i < SHORTCUT_ACTIONS.length; i++) {
       var a = SHORTCUT_ACTIONS[i];
-      if (map[a.id] === binding) return a.id;
+      if (map[a.id] === binding && (!on || on[a.id])) return a.id;
     }
     return null;
   }
@@ -540,6 +609,10 @@
     bindingFromEvent: bindingFromEvent,
     defaultShortcuts: defaultShortcuts,
     sanitizeShortcuts: sanitizeShortcuts,
+    defaultShortcutEnabled: defaultShortcutEnabled,
+    sanitizeShortcutEnabled: sanitizeShortcutEnabled,
+    setShortcutEnabled: setShortcutEnabled,
+    shortcutSyncEntries: shortcutSyncEntries,
     assignShortcut: assignShortcut,
     isEditableTarget: isEditableTarget,
     matchShortcut: matchShortcut

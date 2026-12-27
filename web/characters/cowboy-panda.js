@@ -21,10 +21,27 @@ window.PetApp = window.PetApp || {};
     santaRed: '#d9383a',
     santaHi: '#f56262',
     water: '#53b7ff',
-    waterHi: '#a6e1ff'
+    waterHi: '#a6e1ff',
+    // R45 detail shades: cel clusters at quarter-grid (1 display px)
+    furMid: '#e56c31',
+    creamSh: '#f3ddba',
+    pink: '#e88a7d',
+    pinkDk: '#c96a5e',
+    iris: '#5a3220',
+    vest: '#4a3428',
+    vestHi: '#63463a',
+    vestDk: '#2e1f18',
+    shirt: '#f7e8c8',
+    boot: '#6b3d1e',
+    bootHi: '#96602f',
+    bootDk: '#3d2210',
+    pawHi: '#5d4030',
+    claw: '#f7ead2',
+    tailStripeDk: '#d99a52',
+    stitch: '#e8c98f'
   };
-  const PAL_RED_SCARF = Object.assign({ scarf: '#d9383a', scarfHi: '#f25e56', scarfDk: '#981f24' }, BASE_COLORS);
-  const PAL_BLUE_SCARF = Object.assign({ scarf: '#3973b5', scarfHi: '#639ee0', scarfDk: '#224a7a' }, BASE_COLORS);
+  const PAL_RED_SCARF = Object.assign({ scarf: '#d9383a', scarfHi: '#f25e56', scarfDk: '#981f24', scarfPat: '#ffe3c2', scarfPatDk: '#e89a8a' }, BASE_COLORS);
+  const PAL_BLUE_SCARF = Object.assign({ scarf: '#3973b5', scarfHi: '#639ee0', scarfDk: '#224a7a', scarfPat: '#dceeff', scarfPatDk: '#9db9d9' }, BASE_COLORS);
 
   window.PetApp.characters.register({
     id: 'cowboy-panda',
@@ -36,10 +53,21 @@ window.PetApp = window.PetApp || {};
     baseScale: 4,
     groundOffset: 8,
 
+    // R47: universal pixel accessories (halo/sprout/crown/shades) were
+    // only defined on the self-use character, so shipped characters
+    // could never equip them despite renderer + wardrobe support.
+    accessoryAnchors: {
+      headTop: { x: 0.5375, y: 0.125 },
+      eyes: { x: 0.5375, y: 0.425, width: 0.325 }
+    },
     accessories: [
       { id: 'sunglasses', label: '西部墨镜', default: false },
       { id: 'blueScarf', label: '丹宁蓝围巾', default: false },
-      { id: 'santaHat', label: '节日红白帽', default: false }
+      { id: 'santaHat', label: '节日红白帽', default: false },
+      { id: 'crown', label: '小皇冠', default: false },
+      { id: 'halo', label: '天使环', default: false },
+      { id: 'shades', label: '像素墨镜', default: false },
+      { id: 'sprout', label: '小嫩芽', default: false }
     ],
 
     customActions: [
@@ -138,6 +166,75 @@ window.PetApp = window.PetApp || {};
         pctx.fillRect(Math.round(x * 4) / 4, Math.round(y * 4) / 4, w, h);
       };
       const px = rect;
+      // R45 detail layer: authored shapes stay on the 40-grid (anchors /
+      // pose math untouched); texture is drawn at quarter-grid = 1 display
+      // px (effective detail density 160, 4x the shape grid). Cel clusters
+      // only — no 1px checker dither (shimmers at desktop size).
+      const d = rect;
+      // dashed stitch line, horizontal or vertical, 0.5-grid dashes
+      const stitchH = (x, y, len, color) => {
+        for (let i = 0; i < len; i += 1) d(x + i, y, color, 0.5, 0.25);
+      };
+      const stitchV = (x, y, len, color) => {
+        for (let i = 0; i < len; i += 1) d(x, y + i, color, 0.25, 0.5);
+      };
+      // Western arm+paw inside the authored bbox: fur upper arm, dark paw
+      // with 3 toe separations + pale claw ticks. pawAt: 'bottom' (hanging /
+      // planted), 'top' (raised / gripping), 'right' (reaching forward).
+      const drawArm = (x, y, w, h, pawAt) => {
+        px(x, y, C.out, w, h);
+        const ix = x + 0.5, iw = Math.max(1, w - 1);
+        if (pawAt === 'right') {
+          px(ix, y + 0.5, C.fur, iw - 1.5, h - 1);
+          px(x + w - 2, y + 0.5, C.dark, 1.5, h - 1);
+          d(x + w - 2, y + 0.5, C.pawHi, 1.5, 0.5);
+          const rows = Math.max(2, Math.round(h - 1));
+          for (let i = 1; i < rows; i++) d(x + w - 2, y + 0.5 + i, C.out, 1.5, 0.25);
+          for (let i = 0; i < rows; i++) d(x + w - 0.5, y + 0.75 + i, C.claw, 0.5, 0.25);
+          return;
+        }
+        const pawH = Math.min(2.25, h * 0.45);
+        const furH = Math.max(0.5, h - 1 - pawH);
+        if (pawAt === 'top') {
+          px(ix, y + 0.5, C.dark, iw, pawH);
+          px(ix, y + 0.5 + pawH, C.fur, iw, furH);
+          d(ix, y + 0.5 + pawH, C.furHi, iw, 0.5);
+          // toe separations + claws pointing up
+          d(ix + iw / 3, y + 0.5, C.out, 0.25, pawH - 0.5);
+          d(ix + (iw * 2) / 3, y + 0.5, C.out, 0.25, pawH - 0.5);
+          d(ix + 0.25, y, C.claw, 0.5, 0.5);
+          d(ix + iw / 2 - 0.25, y, C.claw, 0.5, 0.5);
+          d(ix + iw - 0.75, y, C.claw, 0.5, 0.5);
+          d(ix, y + 0.5 + pawH - 0.5, C.pawHi, iw, 0.25);
+        } else {
+          px(ix, y + 0.5, C.fur, iw, furH);
+          d(ix, y + 0.5, C.furHi, iw, 0.5);
+          d(ix + iw - 0.5, y + 0.5, C.furDk, 0.5, furH);
+          const py = y + h - 0.5 - pawH;
+          px(ix, py, C.dark, iw, pawH);
+          d(ix, py, C.pawHi, iw, 0.5);
+          d(ix + iw / 3, py + 0.5, C.out, 0.25, pawH - 0.5);
+          d(ix + (iw * 2) / 3, py + 0.5, C.out, 0.25, pawH - 0.5);
+          // claw ticks at the toe tips
+          d(ix + 0.25, y + h - 0.25, C.claw, 0.5, 0.25);
+          d(ix + iw / 2 - 0.25, y + h - 0.25, C.claw, 0.5, 0.25);
+          d(ix + iw - 0.75, y + h - 0.25, C.claw, 0.5, 0.25);
+        }
+      };
+      // Cowboy boot inside the authored leg bbox (5x5): shaft, toe cap
+      // shine, sole + heel notch, spur glint on the outer side.
+      const drawBoot = (x, y, outer) => {
+        px(x, y, C.out, 5, 5);
+        px(x + 0.5, y, C.dark, 4, 2); // dark leg above boot
+        d(x + 0.5, y + 1.75, C.bootDk, 4, 0.5); // shaft collar V shadow
+        px(x + 0.5, y + 2, C.boot, 4, 2.25);
+        d(x + 0.5, y + 2, C.bootHi, 4, 0.5);
+        d(x + (outer < 0 ? 0.75 : 2.75), y + 3.25, C.bootHi, 1.5, 0.5); // toe shine
+        stitchH(x + 0.75, y + 2.75, 3.5, C.stitch);
+        px(x, y + 4.25, C.bootDk, 5, 0.75); // sole
+        d(x + (outer < 0 ? 3.5 : 0.5), y + 4.25, C.out, 1, 0.75); // heel notch
+        d(x + (outer < 0 ? 0 : 4.5), y + 3.5, C.gold, 0.5, 0.5); // spur
+      };
 
       const t = pet.animTime;
       const pose = (pet && pet.pose && typeof pet.pose === 'object') ? pet.pose : null;
@@ -310,6 +407,13 @@ window.PetApp = window.PetApp || {};
           px(hatX + 25, hatY + 3, C.santaRed, 3, 1);
           px(hatX + 28, hatY + 3, C.out, 4, 4);
           px(hatX + 29, hatY + 4, C.white, 2, 2);
+          // R45 santa detail: trim texture, fold shading, pompom shade
+          d(hatX + 16, hatY + 7.5, C.creamSh, 10, 0.5);
+          stitchH(hatX + 15.5, hatY + 6.25, 11, C.creamSh);
+          d(hatX + 17, hatY + 5, C.santaHi, 8, 0.5);
+          d(hatX + 24, hatY + 3, C.santaRed, 1, 2);
+          d(hatX + 29, hatY + 5.5, C.creamSh, 2, 0.5);
+          d(hatX + 30.5, hatY + 4, C.creamSh, 0.5, 1.5);
         } else {
           px(hatX + 15, hatY + 1, C.out, 5, 5);
           px(hatX + 22, hatY + 1, C.out, 5, 5);
@@ -327,6 +431,20 @@ window.PetApp = window.PetApp || {};
           px(hatX + 10, hatY + 6, C.hatHi, 2, 1);
           px(hatX + 30, hatY + 6, C.hatHi, 2, 1);
           px(hatX + 14, hatY + 7, C.hatDk, 14, 1);
+          // R45 cowboy-hat detail: crown crease shading, felt highlight,
+          // hatband studs, brim top stitch + underside shadow line
+          d(hatX + 19, hatY + 2, C.hatDk, 4, 0.5);
+          d(hatX + 16.5, hatY + 2, C.hatHi, 2.5, 0.5);
+          d(hatX + 23, hatY + 2, C.hatHi, 2.5, 0.5);
+          d(hatX + 16, hatY + 4.5, C.hatDk, 10, 0.5);
+          d(hatX + 17, hatY + 5.75, C.gold, 0.5, 0.5);
+          d(hatX + 19, hatY + 5.75, C.gold, 0.5, 0.5);
+          d(hatX + 24.5, hatY + 5.75, C.gold, 0.5, 0.5);
+          d(hatX + 21.25, hatY + 5.25, C.white, 0.5, 0.5); // buckle glint
+          stitchH(hatX + 11.5, hatY + 6.25, 19, C.stitch);
+          d(hatX + 11, hatY + 7.75, C.hatDk, 20, 0.25);
+          d(hatX + 9.5, hatY + 5.5, C.hatHi, 1, 0.5); // upturned brim tips
+          d(hatX + 31.5, hatY + 5.5, C.hatHi, 1, 0.5);
         }
       }
 
@@ -344,6 +462,21 @@ window.PetApp = window.PetApp || {};
         px(6, ty + 1, C.tailStripe, 2, 5);
         px(10, ty + 1, C.tailStripe, 2, 5);
         px(4, ty + 2, C.dark, 2, 4);
+        // R45 tail detail: rings arc with the cylinder (mid rows bow
+        // toward the body), top light / belly shade run across all rings,
+        // fur ticks break the top silhouette
+        d(5.5, ty + 3, C.tailStripe, 0.5, 2);
+        d(9.5, ty + 3, C.tailStripe, 0.5, 2);
+        d(6, ty + 1, C.tailStripeDk, 2, 0.5);
+        d(10, ty + 1, C.tailStripeDk, 2, 0.5);
+        d(5, ty + 5.5, C.furDk, 9, 0.5);
+        d(6, ty + 5.5, C.tailStripeDk, 2, 0.5);
+        d(10, ty + 5.5, C.tailStripeDk, 2, 0.5);
+        d(4, ty + 2, C.pawHi, 1, 0.5); // dark tip highlight
+        d(8, ty + 0.5, C.furHi, 1, 0.5);
+        d(12, ty + 0.5, C.furHi, 1, 0.5);
+        d(8.5, ty + 2.5, C.furDk, 0.5, 1);
+        d(12.5, ty + 2.5, C.furDk, 0.5, 1);
       } else {
         const tuck = Math.max(0, Math.min(3, Number(pose.tailTuck) || 0));
         const tipHook = Math.max(-2, Math.min(2, Number(pose.tailTipHook) || 0));
@@ -361,6 +494,9 @@ window.PetApp = window.PetApp || {};
         px(rx, y0 + 2, C.fur, 4, 3);
         px(rx, y0 + 5, C.furDk, 4, 2);
         px(rx - 1, y0 + 1, C.tailStripe, 2, 5);
+        d(rx - 1, y0 + 1, C.tailStripeDk, 2, 0.5);
+        d(rx - 1, y0 + 5.5, C.tailStripeDk, 2, 0.5);
+        d(rx + 2.5, y0 + 2.5, C.furDk, 0.5, 1);
 
         // Mid segment (x = 7..10 + tuck)
         const mx = 7 + tuck + segX[1] * 0.6;
@@ -369,6 +505,10 @@ window.PetApp = window.PetApp || {};
         px(mx, y1 + 2, C.fur, 5, 3);
         px(mx, y1 + 5, C.furDk, 4, 2);
         px(mx + 2, y1 + 1, C.tailStripe, 2, 5);
+        d(mx + 2, y1 + 1, C.tailStripeDk, 2, 0.5);
+        d(mx + 2, y1 + 5.5, C.tailStripeDk, 2, 0.5);
+        d(mx + 1.5, y1 + 3, C.tailStripe, 0.5, 2); // ring arc bow
+        d(mx + 0.5, y1 + 2.5, C.furDk, 0.5, 1);
 
         // Tip segment (x = 3..6 + tuck, hooks upward when curious)
         const tx = 3 + tuck + segX[2] * 0.8;
@@ -378,6 +518,10 @@ window.PetApp = window.PetApp || {};
         px(tx + 1, tipY + 2, C.fur, 4, 3);
         px(tx + 3, tipY + 1, C.tailStripe, 2, 5);
         px(tx + 1, tipY + 2, C.dark, 2, 4);
+        d(tx + 3, tipY + 1, C.tailStripeDk, 2, 0.5);
+        d(tx + 3, tipY + 5.5, C.tailStripeDk, 2, 0.5);
+        d(tx + 1, tipY + 2, C.pawHi, 1.5, 0.5); // tip highlight
+        d(tx + 2.5, tipY + 3, C.tailStripe, 0.5, 2); // ring arc bow
         // Curious hooked tail-tip accent (fades in with hook amount)
         if (tipHook <= -0.5) {
           px(tx, tipY, C.out, 3, 2);
@@ -425,10 +569,8 @@ window.PetApp = window.PetApp || {};
       if (!isNapSleeping) {
         const ly = 33 + reactionHopY + (isNapEntering ? napProgress * 2 : 0) +
           (isSitting ? 2 : 0);
-        px(16 - legSplay, ly + legL, C.out, 5, 5);
-        px(17 - legSplay, ly + legL, C.dark, 3, 4);
-        px(23 + legSplay, ly + legR, C.out, 5, 5);
-        px(24 + legSplay, ly + legR, C.dark, 3, 4);
+        drawBoot(16 - legSplay, ly + legL, -1);
+        drawBoot(23 + legSplay, ly + legR, 1);
         if (spatialKind) {
           // Light shoe soles: leg alternation must read at desktop size
           px(17 - legSplay, ly + legL + 4, C.white, 3, 1);
@@ -436,8 +578,12 @@ window.PetApp = window.PetApp || {};
         }
       } else {
         px(15, 35, C.out, 14, 3);
-        px(16, 36, C.dark, 4, 1);
-        px(24, 36, C.dark, 4, 1);
+        px(16, 36, C.boot, 4, 1);
+        px(24, 36, C.boot, 4, 1);
+        d(16.5, 36, C.bootHi, 1.5, 0.5);
+        d(26, 36, C.bootHi, 1.5, 0.5);
+        stitchH(16.5, 37.25, 3, C.stitch);
+        stitchH(24.5, 37.25, 3, C.stitch);
       }
 
       px(14, by + 1, C.out, 15, 12);
@@ -446,6 +592,53 @@ window.PetApp = window.PetApp || {};
       px(16, by + 2, C.furHi, 10, 4);
       px(17, by + 7, C.dark, 10, 6);
       px(18, by + 6, C.dark, 8, 2);
+      // R45 western vest over the dark belly: open front, cream shirt V,
+      // lapel trim + stitch, brass buttons, belt + buckle, welt pockets,
+      // fringe hem. Drawn before arms/scarf so they overlap naturally.
+      px(15, by + 4, C.vest, 4.5, 8);
+      px(23.5, by + 4, C.vest, 4.5, 8);
+      d(15, by + 4, C.vestHi, 4.5, 0.5);
+      d(23.5, by + 4, C.vestHi, 4.5, 0.5);
+      d(15, by + 11.5, C.vestDk, 4.5, 0.5);
+      d(23.5, by + 11.5, C.vestDk, 4.5, 0.5);
+      // shirt V widening upward under the scarf knot
+      px(20.5, by + 4, C.shirt, 2, 7);
+      px(19.75, by + 4, C.shirt, 3.5, 2.5);
+      d(21.25, by + 6.5, C.creamSh, 0.5, 4.5);
+      d(21.25, by + 5, C.bootDk, 0.5, 0.5); // shirt button
+      d(21.25, by + 7, C.bootDk, 0.5, 0.5);
+      d(21.25, by + 9, C.bootDk, 0.5, 0.5);
+      // lapels: angled trim steps + stitch dashes
+      d(19.25, by + 4, C.vestHi, 0.5, 2.5);
+      d(19.75, by + 6.5, C.vestHi, 0.5, 4.5);
+      d(23.25, by + 4, C.vestHi, 0.5, 2.5);
+      d(22.75, by + 6.5, C.vestHi, 0.5, 4.5);
+      stitchV(18.75, by + 4.5, 6, C.stitch);
+      stitchV(24, by + 4.5, 6, C.stitch);
+      // brass vest buttons (left placket) with shadow
+      d(18, by + 6, C.gold, 0.75, 0.75);
+      d(18, by + 6.75, C.vestDk, 0.75, 0.25);
+      d(18, by + 8.5, C.gold, 0.75, 0.75);
+      d(18, by + 9.25, C.vestDk, 0.75, 0.25);
+      // sheriff star on the right chest
+      d(25.75, by + 5.25, C.gold, 0.5, 1.5);
+      d(25.25, by + 5.75, C.gold, 1.5, 0.5);
+      d(25.75, by + 5.75, C.white, 0.5, 0.5);
+      // welt pockets
+      d(15.75, by + 10, C.vestHi, 2.5, 0.5);
+      d(24.75, by + 10, C.vestHi, 2.5, 0.5);
+      stitchH(15.75, by + 10.75, 2.5, C.stitch);
+      stitchH(24.75, by + 10.75, 2.5, C.stitch);
+      // belt + buckle across the belly bottom
+      px(15, by + 12, C.bootDk, 13, 1.5);
+      d(15, by + 12, C.boot, 13, 0.5);
+      px(20.25, by + 11.75, C.gold, 2.5, 2);
+      px(20.75, by + 12.25, C.bootDk, 1.5, 1);
+      d(20.25, by + 11.75, C.white, 0.5, 0.5);
+      d(17, by + 12.5, C.gold, 0.5, 0.5); // belt studs
+      d(25.5, by + 12.5, C.gold, 0.5, 0.5);
+      // (vest fringe hem cut in R45 QA: belt + pocket stitch already
+      // carry the hem; a third dotted row read as noise at 160px)
 
       // Sleeping hat-as-pillow drawn tucked under chin/cheek before head
       if (hatAsPillow) {
@@ -459,21 +652,17 @@ window.PetApp = window.PetApp || {};
         // wall) grips higher with visible claw pixels on the edge.
         const reachL = spatialBeat * 2;
         const reachR = -spatialBeat * 2;
-        px(10, armY - 8 + reachL, C.out, 4, 9);
-        px(11, armY - 7 + reachL, C.fur, 2, 5);
+        drawArm(10, armY - 8 + reachL, 4, 9, 'top');
         px(10, armY - 9 + reachL, C.white, 4, 1);
-        px(29, armY - 9 + reachR, C.out, 4, 10);
-        px(30, armY - 8 + reachR, C.fur, 2, 5);
+        drawArm(29, armY - 9 + reachR, 4, 10, 'top');
         px(29, armY - 10 + reachR, C.white, 4, 1);
         px(33, armY - 9 + reachR, C.white, 2, 1);
         px(33, armY - 7 + reachR, C.white, 2, 1);
       } else if (isSliding) {
         // Both paws up, claws braking on the wall + friction streaks
-        px(10, armY - 8, C.out, 4, 9);
-        px(11, armY - 7, C.fur, 2, 5);
+        drawArm(10, armY - 8, 4, 9, 'top');
         px(10, armY - 9, C.white, 4, 1);
-        px(29, armY - 8, C.out, 4, 9);
-        px(30, armY - 7, C.fur, 2, 5);
+        drawArm(29, armY - 8, 4, 9, 'top');
         px(29, armY - 9, C.white, 4, 1);
         if (!reducedMotion) {
           px(34, armY - 2, C.white, 1, 4);
@@ -482,137 +671,97 @@ window.PetApp = window.PetApp || {};
       } else if (isHanging) {
         // Both paws grip the top edge; on slip one paw drops away
         const slipDrop = spatialPhase === 'slip' ? 4 : 0;
-        px(11, armY - 11, C.out, 4, 12);
-        px(12, armY - 10, C.fur, 2, 6);
+        drawArm(11, armY - 11, 4, 12, 'top');
         px(11, armY - 12, C.white, 4, 1);
-        px(26, armY - 11 + slipDrop, C.out, 4, 12 - slipDrop);
-        px(27, armY - 10 + slipDrop, C.fur, 2, 6);
+        drawArm(26, armY - 11 + slipDrop, 4, 12 - slipDrop, 'top');
         if (!slipDrop) px(26, armY - 12, C.white, 4, 1);
       } else if (isPerching || isSitting) {
         // Paws planted beside the body, supporting the sit
-        px(10, armY + 2, C.out, 4, 7);
-        px(11, armY + 3, C.fur, 2, 4);
+        drawArm(10, armY + 2, 4, 7, 'bottom');
         px(10, armY + 8, C.white, 4, 1);
-        px(29, armY + 2, C.out, 4, 7);
-        px(30, armY + 3, C.fur, 2, 4);
+        drawArm(29, armY + 2, 4, 7, 'bottom');
         px(29, armY + 8, C.white, 4, 1);
       } else if (spatialPhase === 'pounce' || spatialPhase === 'hug') {
         // Both paws forward, grabbing the tumbleweed
-        px(26, armY - 1, C.out, 6, 4);
-        px(27, armY, C.dark, 4, 2);
-        px(13, armY + 1, C.out, 4, 5);
-        px(14, armY + 2, C.dark, 2, 3);
+        drawArm(26, armY - 1, 6, 4, 'right');
+        drawArm(13, armY + 1, 4, 5, 'bottom');
       } else if (spatialPhase === 'brake') {
-        px(11, armY - 2, C.out, 4, 5);
-        px(12, armY - 1, C.dark, 2, 3);
-        px(28, armY + 2, C.out, 4, 5);
-        px(29, armY + 3, C.dark, 2, 3);
+        drawArm(11, armY - 2, 4, 5, 'bottom');
+        drawArm(28, armY + 2, 4, 5, 'bottom');
       } else if (isLifted) {
         const armSplay = 2 + lifted;
-        px(13 - armSplay, armY, C.out, 5, 4);
-        px(14 - armSplay, armY + 1, C.dark, 3, 2);
-        px(25 + armSplay, armY, C.out, 5, 4);
-        px(26 + armSplay, armY + 1, C.dark, 3, 2);
+        drawArm(13 - armSplay, armY, 5, 4, 'bottom');
+        drawArm(25 + armSplay, armY, 5, 4, 'bottom');
       } else if (isNapWaking) {
         // Wake-up stretch: both paws reach upward!
-        px(12, armY - 5, C.out, 4, 6);
-        px(13, armY - 4, C.dark, 2, 4);
-        px(27, armY - 5, C.out, 4, 6);
-        px(28, armY - 4, C.dark, 2, 4);
+        drawArm(12, armY - 5, 4, 6, 'top');
+        drawArm(27, armY - 5, 4, 6, 'top');
       } else if (reaction === 'pomodoro-done') {
         // Stretch up in start, alternating high cheer in loop
         const waveL = reactionPhase === 'loop' ? -4 - reactionBeat * 2 : -4 - reactionBeat;
         const waveR = reactionPhase === 'loop' ? -6 + reactionBeat * 2 : -4 - reactionBeat;
-        px(12, armY + waveL, C.out, 4, 6);
-        px(13, armY + waveL + 1, C.dark, 2, 4);
-        px(27, armY + waveR, C.out, 4, 6);
-        px(28, armY + waveR + 1, C.dark, 2, 4);
+        drawArm(12, armY + waveL, 4, 6, 'top');
+        drawArm(27, armY + waveR, 4, 6, 'top');
       } else if (reaction === 'todo-done') {
         // One triumphant raised paw during hop
         const liftR = -2 - reactionBeat * 4;
-        px(13, armY + 1, C.out, 4, 5);
-        px(14, armY + 2, C.dark, 2, 3);
-        px(27, armY + liftR, C.out, 4, 6);
-        px(28, armY + liftR + 1, C.dark, 2, 4);
+        drawArm(13, armY + 1, 4, 5, 'bottom');
+        drawArm(27, armY + liftR, 4, 6, 'top');
       } else if (reaction === 'dodge') {
         // Quick alert side-hop: paws tucked up
-        px(12, armY - 1, C.out, 4, 4);
-        px(13, armY, C.dark, 2, 2);
-        px(27, armY - 1, C.out, 4, 4);
-        px(28, armY, C.dark, 2, 2);
+        drawArm(12, armY - 1, 4, 4, 'bottom');
+        drawArm(27, armY - 1, 4, 4, 'bottom');
       } else if (reaction === 'hourly-chime') {
         // Right paw raised ringing golden pixel bell
         const bellLift = -4 - reactionBeat;
-        px(13, armY + 1, C.out, 4, 5);
-        px(14, armY + 2, C.dark, 2, 3);
-        px(27, armY + bellLift, C.out, 4, 6);
-        px(28, armY + bellLift + 1, C.dark, 2, 4);
+        drawArm(13, armY + 1, 4, 5, 'bottom');
+        drawArm(27, armY + bellLift, 4, 6, 'top');
       } else if (reaction === 'paw-pat') {
         // Playful forward paw pat toward cursor direction
         const patExt = reactionBeat * 2;
         const patDrop = -1 + reactionBeat * 2;
-        px(13, armY + 1, C.out, 4, 5);
-        px(14, armY + 2, C.dark, 2, 3);
-        px(27 + patExt, armY + patDrop, C.out, 5, 4);
-        px(28 + patExt, armY + patDrop + 1, C.dark, 3, 2);
+        drawArm(13, armY + 1, 4, 5, 'bottom');
+        drawArm(27 + patExt, armY + patDrop, 5, 4, 'right');
       } else if (reaction === 'water-remind') {
         // Left paw resting, right paw holding pixel water cup (cup drawn after head so it sits cleanly in front)
         const cupLift = -2 - reactionBeat;
-        px(13, armY + 1, C.out, 4, 5);
-        px(14, armY + 2, C.dark, 2, 3);
-        px(27, armY + cupLift, C.out, 4, 5);
-        px(28, armY + cupLift + 1, C.dark, 2, 3);
+        drawArm(13, armY + 1, 4, 5, 'bottom');
+        drawArm(27, armY + cupLift, 4, 5, 'top');
       } else if (isSalute) {
-        px(27, armY - 5, C.out, 3, 6);
-        px(28, armY - 4, C.dark, 1, 4);
-        px(13, armY + 1, C.out, 4, 5);
-        px(14, armY + 2, C.dark, 2, 3);
+        drawArm(27, armY - 5, 3, 6, 'top');
+        drawArm(13, armY + 1, 4, 5, 'bottom');
       } else if (isDrag || isDance) {
         const f = 0.5 - 0.5 * Math.cos(t * (isDrag ? 14 : 7) * Math.PI * 0.5);
-        px(11, armY - 2 + f * 2, C.out, 4, 4);
-        px(12, armY - 1 + f * 2, C.dark, 2, 2);
-        px(28, armY - f * 2, C.out, 4, 4);
-        px(29, armY + 1 - f * 2, C.dark, 2, 2);
+        drawArm(11, armY - 2 + f * 2, 4, 4, 'bottom');
+        drawArm(28, armY - f * 2, 4, 4, 'bottom');
       } else if (pawTap > 0) {
         const liftPx = pawTap * 4;
         if (pawSide >= 0) {
-          px(13, armY + 1, C.out, 4, 5);
-          px(14, armY + 2, C.dark, 2, 3);
-          px(27, armY - liftPx, C.out, 4, 5);
-          px(28, armY - liftPx + 1, C.dark, 2, 3);
+          drawArm(13, armY + 1, 4, 5, 'bottom');
+          drawArm(27, armY - liftPx, 4, 5, 'top');
         } else {
-          px(12, armY - liftPx, C.out, 4, 5);
-          px(13, armY - liftPx + 1, C.dark, 2, 3);
-          px(26, armY + 1, C.out, 4, 5);
-          px(27, armY + 2, C.dark, 2, 3);
+          drawArm(12, armY - liftPx, 4, 5, 'top');
+          drawArm(26, armY + 1, 4, 5, 'bottom');
         }
       } else if (idleVariant === 'scratch') {
         const scrOsc = idleBeat;
-        px(12, armY - 4 + scrOsc, C.out, 4, 5);
-        px(13, armY - 3 + scrOsc, C.dark, 2, 3);
-        px(26, armY + 1, C.out, 4, 5);
-        px(27, armY + 2, C.dark, 2, 3);
+        drawArm(12, armY - 4 + scrOsc, 4, 5, 'top');
+        drawArm(26, armY + 1, 4, 5, 'bottom');
       } else if (idleVariant === 'tailPlay') {
         const reach = 1 + idleBeat;
-        px(12 - reach, armY + 1, C.out, 4, 4);
-        px(13 - reach, armY + 2, C.dark, 2, 2);
-        px(26, armY + 1, C.out, 4, 5);
-        px(27, armY + 2, C.dark, 2, 3);
+        drawArm(12 - reach, armY + 1, 4, 4, 'bottom');
+        drawArm(26, armY + 1, 4, 5, 'bottom');
       } else if (idleVariant === 'countStars') {
         const ptY = -3 - idleBeat * 2;
-        px(13, armY + 1, C.out, 4, 5);
-        px(14, armY + 2, C.dark, 2, 3);
-        px(27, armY + ptY, C.out, 4, 6);
-        px(28, armY + ptY + 1, C.dark, 2, 4);
+        drawArm(13, armY + 1, 4, 5, 'bottom');
+        drawArm(27, armY + ptY, 4, 6, 'top');
       } else {
         const armSwing = isWalk
           ? (hasGait ? Math.sin(gaitAngle) * 1.5 * gaitAmpF
             : Math.sin(walkPhase * Math.PI * 0.5) * 1.5)
           : 0;
-        px(13, armY + 1 + armSwing, C.out, 4, 5);
-        px(14, armY + 2 + armSwing, C.dark, 2, 3);
-        px(26, armY + 1 - armSwing, C.out, 4, 5);
-        px(27, armY + 2 - armSwing, C.dark, 2, 3);
+        drawArm(13, armY + 1 + armSwing, 4, 5, 'bottom');
+        drawArm(26, armY + 1 - armSwing, 4, 5, 'bottom');
       }
 
       // 3. Bandana / Scarf + trailing spring-chain tail (R2 follow-through)
@@ -625,14 +774,47 @@ window.PetApp = window.PetApp || {};
         px(segX, segY, C.out, 5, 3.5);
         px(segX + 0.5, segY + 0.5, i === 2 ? C.scarfDk : C.scarf, 4, 2);
         if (i === 0) px(segX + 0.5, segY + 0.5, C.scarfHi, 2.5, 1);
+        // R45 trailing-tail detail: paisley dot, fold shade, tip fringe
+        d(segX + 1.75, segY + 1, i === 2 ? C.scarfPatDk : C.scarfPat, 0.75, 0.75);
+        d(segX + 0.5, segY + 2, C.scarfDk, 4, 0.5);
+        if (i === 2) {
+          for (let f = 0; f < 4; f++) d(segX + 0.5 + f, segY + 3.5, C.scarfDk, 0.5, 0.75);
+        }
       }
       px(14, sy, C.out, 15, 4);
       px(15, sy + 1, C.scarf, 13, 2);
       px(16, sy + 1, C.scarfHi, 9, 1);
+      // R45 bandana wrap: fold creases radiating from the knot, paisley
+      // diamond dots (dimmed in shadow), hem stitch line
+      d(15, sy + 2.5, C.scarfDk, 13, 0.5);
+      d(17.5, sy + 1, C.scarfDk, 0.5, 2);
+      d(25, sy + 1, C.scarfDk, 0.5, 2);
+      d(16.25, sy + 1.75, C.scarfPat, 0.75, 0.75);
+      d(19.25, sy + 1.25, C.scarfPat, 0.75, 0.75);
+      d(23.5, sy + 1.75, C.scarfPatDk, 0.75, 0.75);
+      d(26.25, sy + 1.25, C.scarfPatDk, 0.75, 0.75);
+      stitchH(15.5, sy + 3.25, 12, C.scarfPatDk);
+      // knot: sculpted pillow with crease + highlight
       px(20, sy + 3, C.out, 6, 3);
       px(21, sy + 3, C.scarf, 4, 2);
       px(22, sy + 5, C.out, 2, 1);
       px(21, sy + 4, C.scarfDk, 3, 1);
+      d(21.25, sy + 3.25, C.scarfHi, 1.5, 0.75);
+      d(23.5, sy + 3.25, C.scarfDk, 0.5, 1.5);
+      d(22.25, sy + 3.75, C.scarfPat, 0.5, 0.5);
+      // two hanging bandana tails over the vest, fringed tips
+      px(19.5, sy + 5.5, C.out, 3, 4);
+      px(20, sy + 5.5, C.scarf, 2, 3.5);
+      d(20, sy + 5.5, C.scarfHi, 2, 0.5);
+      d(20.75, sy + 7, C.scarfPat, 0.5, 0.5);
+      d(20, sy + 9, C.scarfDk, 0.5, 0.75);
+      d(21, sy + 9, C.scarfDk, 0.5, 0.75);
+      px(23, sy + 5.5, C.out, 2.5, 3);
+      px(23.5, sy + 5.5, C.scarfDk, 1.5, 2.5);
+      d(23.5, sy + 5.5, C.scarf, 1.5, 0.5);
+      d(24, sy + 6.75, C.scarfPatDk, 0.5, 0.5);
+      d(23.5, sy + 8, C.scarfDk, 0.5, 0.75);
+      d(24.5, sy + 8, C.scarfDk, 0.5, 0.75);
 
       // 4. Head & Ears (1px pixel-aligned horizontal headTilt via hx; never rotates sprite)
       const headShakeX = (isNapWaking && !reducedMotion) ? hatOffsetX : 0;
@@ -656,6 +838,13 @@ window.PetApp = window.PetApp || {};
       px(headX + 25 + earLagX * 0.5, earYR, C.out, 5, 5);
       px(headX + 26 + earLagX * 0.5, earYR + 1, C.white, 3, 3);
       px(headX + 26 + earLagX * 0.5, earYR + 2, C.furDk, 2, 2);
+      // R45 ear detail: pink inner ear, cream tuft ticks, rim light
+      d(headX + 15.25 + earLagX * 0.5, earYL + 2.25, C.pink, 1.25, 1.25);
+      d(headX + 26.5 + earLagX * 0.5, earYR + 2.25, C.pink, 1.25, 1.25);
+      d(headX + 14.25 + earLagX * 0.5, earYL + 1.25, C.creamSh, 0.5, 1.5);
+      d(headX + 28.25 + earLagX * 0.5, earYR + 1.25, C.creamSh, 0.5, 1.5);
+      d(headX + 13.5 + earLagX * 0.5, earYL + 0.5, C.furHi, 1, 0.5);
+      d(headX + 28.5 + earLagX * 0.5, earYR + 0.5, C.furHi, 1, 0.5);
 
       px(headX + 14, hy + 1, C.out, 15, 11);
       px(headX + 13, hy + 3, C.out, 17, 7);
@@ -667,6 +856,17 @@ window.PetApp = window.PetApp || {};
       px(headX + 14, hy + 9, C.white, 3, 1);
       px(headX + 26, hy + 6, C.white, 4, 3);
       px(headX + 26, hy + 9, C.white, 3, 1);
+      // R45 face detail: forehead fur ticks, cheek zigzag edge, cheek
+      // shade, temple marking taper
+      d(headX + 18, hy + 2.5, C.furDk, 0.5, 1);
+      d(headX + 21.75, hy + 2.5, C.furDk, 0.5, 1);
+      d(headX + 25, hy + 2.5, C.furDk, 0.5, 1);
+      d(headX + 13, hy + 8.5, C.creamSh, 4, 0.5);
+      d(headX + 26, hy + 8.5, C.creamSh, 4, 0.5);
+      d(headX + 16.5, hy + 6.5, C.creamSh, 0.5, 1);
+      d(headX + 26, hy + 6.5, C.creamSh, 0.5, 1);
+      d(headX + 15, hy + 3.5, C.furMid, 1, 2.5);
+      d(headX + 27, hy + 3.5, C.furMid, 1, 2.5);
 
       const isHappyReaction = reaction === 'pomodoro-done' || reaction === 'water-done' || reaction === 'todo-done' || reaction === 'hourly-chime';
       const isAlertReaction = reaction === 'volume-change' || reaction === 'dodge';
@@ -740,7 +940,12 @@ window.PetApp = window.PetApp || {};
 
       px(headX + 19, hy + 7, C.white, 6, 4);
       px(headX + 20, hy + 6, C.white, 4, 1);
+      d(headX + 19, hy + 10.5, C.creamSh, 6, 0.5); // muzzle shade
+      d(headX + 19.25, hy + 8, C.creamSh, 0.5, 0.5); // whisker dots
+      d(headX + 23.25, hy + 8, C.creamSh, 0.5, 0.5);
       px(headX + 21, hy + 7, C.eye, 2, 1);
+      d(headX + 21.25, hy + 7, C.white, 0.5, 0.5); // nose shine
+      d(headX + 21.75, hy + 8, C.creamSh, 0.5, 0.75); // philtrum
       if (isGulping) {
         // Cheek puff & throat gulp rhythm (authored prop beat)
         px(headX + 16, hy + 8, C.blush, 2, 1);
@@ -789,8 +994,16 @@ window.PetApp = window.PetApp || {};
         if (blink01 < 0.6 && fEyeOpen > 0.35) {
           const cx = Math.max(0, eyeGX) * 0.75;
           const cy = Math.max(0, eyeGY) * 0.75;
+          // R45 eye detail: brown iris ring around the pupil, main +
+          // secondary catchlight, upper lid line
+          d(headX + 17 + eyeGX, ey + eyeH - 0.5, C.iris, 2, 0.5);
+          d(headX + 24 + eyeGX, ey + eyeH - 0.5, C.iris, 2, 0.5);
           px(headX + 17 + eyeGX + cx, ey + cy, C.white, 1, 1);
           px(headX + 24 + eyeGX + cx, ey + cy, C.white, 1, 1);
+          d(headX + 18.25 + eyeGX + cx, ey + cy + 1.25, C.white, 0.5, 0.5);
+          d(headX + 25.25 + eyeGX + cx, ey + cy + 1.25, C.white, 0.5, 0.5);
+          d(headX + 17 + eyeGX - (eyeW - 2) / 2, ey - 0.25, C.out, eyeW, 0.25);
+          d(headX + 24 + eyeGX - (eyeW - 2) / 2, ey - 0.25, C.out, eyeW, 0.25);
         }
         pctx.globalAlpha = 1;
       }
@@ -823,6 +1036,13 @@ window.PetApp = window.PetApp || {};
         px(headX + 17, hy + 6, '#90a4ae', 1, 1);
         px(headX + 24, hy + 5, '#ffffff', 1, 1);
         px(headX + 25, hy + 6, '#90a4ae', 1, 1);
+        // R45 shades detail: diagonal lens shine, gold temple rivets
+        d(headX + 18, hy + 5.5, '#90a4ae', 0.5, 0.5);
+        d(headX + 26, hy + 5.5, '#90a4ae', 0.5, 0.5);
+        d(headX + 15.25, hy + 5.25, C.gold, 0.5, 0.5);
+        d(headX + 27.25, hy + 5.25, C.gold, 0.5, 0.5);
+        d(headX + 15, hy + 7.5, '#374c63', 5, 0.5);
+        d(headX + 23, hy + 7.5, '#374c63', 5, 0.5);
       } else if (isFocus && !isNap) {
         px(headX + 16, hy + 4, C.glass, 4, 1);
         px(headX + 16, hy + 7, C.glass, 4, 1);
@@ -845,6 +1065,13 @@ window.PetApp = window.PetApp || {};
         if (isNap) hatOffsetY += napSink;
         const hatY = Math.max(0, hy - 7 + hatOffsetY + spatialHatRisk * 2);
         drawHat(hx + hatOffsetX + hatLagX + spatialHatRisk * 2, hatY);
+      }
+
+      // R45 salute: the raised paw is redrawn over the cheek touching
+      // the lifted brim (the arm-section paw sits under head/hat layers
+      // and read as a sliver). Same anchor side as the authored arm.
+      if (isSalute && !isLifted) {
+        drawArm(headX + 29.5, hy - 1.5, 3.5, 4.5, 'top');
       }
 
       // 7. Reaction Pixel Props (Water Cup / Loading Forehead Spinner / Hourly Chime Bell / Volume Sound Mark)

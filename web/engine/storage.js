@@ -12,6 +12,10 @@ window.PetApp = window.PetApp || {};
   let pendingWrites = Object.create(null);
   let hasPendingWrites = false;
   let dirty = false;
+  // R48: write generation. An async flush that resolves after a newer
+  // set() must not clear dirty — flushSync (beforeunload) would then
+  // skip the newer write and lose it on quit.
+  let writeGen = 0;
   let lastError = null;
   const errorListeners = [];
 
@@ -25,6 +29,7 @@ window.PetApp = window.PetApp || {};
 
   function flushToDisk() {
     if (!initialized) return Promise.resolve(false);
+    const gen = writeGen;
     if (isElectron) {
       return Promise.resolve(window.desktopPet.saveStorage(cache))
         .then((ok) => {
@@ -32,7 +37,7 @@ window.PetApp = window.PetApp || {};
             emitError('存档写入失败（可能超出 16MB 限制或磁盘不可写），请清理多余自定义角色');
             return false;
           }
-          dirty = false;
+          if (writeGen === gen) dirty = false;
           lastError = null;
           return true;
         })
@@ -43,7 +48,7 @@ window.PetApp = window.PetApp || {};
     }
     try {
       localStorage.setItem(LS_KEY, JSON.stringify(cache));
-      dirty = false;
+      if (writeGen === gen) dirty = false;
       lastError = null;
       return Promise.resolve(true);
     } catch (err) {
@@ -62,8 +67,9 @@ window.PetApp = window.PetApp || {};
     if (isElectron) {
       try {
         if (typeof window.desktopPet.saveStorageSync === 'function') {
+          const gen = writeGen;
           const ok = window.desktopPet.saveStorageSync(cache);
-          if (ok) dirty = false;
+          if (ok && writeGen === gen) dirty = false;
           return Boolean(ok);
         }
         window.desktopPet.saveStorage(cache).catch(() => {});
@@ -175,6 +181,7 @@ window.PetApp = window.PetApp || {};
       }
       cache[key] = value;
       dirty = true;
+      writeGen += 1;
       if (!initialized) {
         pendingWrites[key] = value;
         hasPendingWrites = true;
@@ -218,6 +225,7 @@ window.PetApp = window.PetApp || {};
         delete cache[key];
       }
       dirty = true;
+      writeGen += 1;
       clearTimeout(saveTimer);
       saveTimer = null;
       return flushToDisk();

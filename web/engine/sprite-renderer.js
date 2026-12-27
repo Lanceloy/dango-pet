@@ -623,7 +623,7 @@ window.PetApp = window.PetApp || {};
       //  Crisp pixel sunglasses centered precisely on (eyeCenterX, eyeCenterY) with smooth continuous scaling
       const map = ACC_SHADES_MAP;
       const pal = ACC_SHADES_PAL;
-      const cols = 14;
+      const cols = map[0].length; // R47: density-independent (28-col map, same footprint)
       const rows = map.length;
       const pxUnit = Math.max(userScale < 0.5 ? 0.65 : 1.15, (anchors.eyeTargetW * adjScale) / cols);
 
@@ -648,56 +648,48 @@ window.PetApp = window.PetApp || {};
     const p = baseP * adjScale;
     const ax = anchors.headAnchorX + adjDx;
     const ay = anchors.headAnchorY + adjDy;
+    // R47: 2x maps; unit shrinks so footprint (legacy p units: sprout
+    // 8, crown 11, halo 12) and anchors stay pre-R47 identical.
+    const drawMap = (map, pal, legacyCols, ox, oy, sway) => {
+      const unit = p * legacyCols / map[0].length;
+      const cell = unit + Math.min(0.3, unit * 0.12);
+      for (let r = 0; r < map.length; r++) {
+        const rowShift = sway ? sway * (1 - r / map.length) : 0;
+        for (let c = 0; c < map[r].length; c++) {
+          const col = pal[map[r][c]];
+          if (col) {
+            ctx.fillStyle = col;
+            ctx.fillRect(ox + c * unit + rowShift, oy + r * unit, cell, cell);
+          }
+        }
+      }
+    };
 
     if (accId === 'sprout') {
       const sway = Math.sin(t * 4.2) * p * 0.7;
-      const ox = ax - 4 * p + sway * 0.4;
-      const oy = ay - 6.2 * p;
-      const map = ACC_SPROUT_MAP;
-      const pal = ACC_SPROUT_PAL;
-      for (let r = 0; r < map.length; r++) {
-        const rowShift = sway * (1 - r / map.length);
-        for (let c = 0; c < map[r].length; c++) {
-          const col = pal[map[r][c]];
-          if (col) {
-            ctx.fillStyle = col;
-            ctx.fillRect(ox + c * p + rowShift, oy + r * p, p + 0.3, p + 0.3);
-          }
-        }
-      }
+      drawMap(ACC_SPROUT_MAP, ACC_SPROUT_PAL, 8,
+        ax - 4 * p + sway * 0.4, ay - 6.2 * p, sway);
     } else if (accId === 'crown') {
-      const ox = ax - 5.5 * p;
-      const oy = ay - 5.8 * p;
-      const map = ACC_CROWN_MAP;
-      const pal = ACC_CROWN_PAL;
-      for (let r = 0; r < map.length; r++) {
-        for (let c = 0; c < map[r].length; c++) {
-          const col = pal[map[r][c]];
-          if (col) {
-            ctx.fillStyle = col;
-            ctx.fillRect(ox + c * p, oy + r * p, p + 0.3, p + 0.3);
-          }
-        }
-      }
+      drawMap(ACC_CROWN_MAP, ACC_CROWN_PAL, 11,
+        ax - 5.5 * p, ay - 5.8 * p, 0);
     } else if (accId === 'halo') {
       const bob = Math.sin(t * 3.8) * 2.5 * userScale;
-      const ox = ax - 6 * p;
-      const oy = ay - 7.5 * p + bob;
-      const map = ACC_HALO_MAP;
-      const pal = ACC_HALO_PAL;
       ctx.globalAlpha = 0.92;
-      for (let r = 0; r < map.length; r++) {
-        for (let c = 0; c < map[r].length; c++) {
-          const col = pal[map[r][c]];
-          if (col) {
-            ctx.fillStyle = col;
-            ctx.fillRect(ox + c * p, oy + r * p, p + 0.3, p + 0.3);
-          }
-        }
-      }
+      drawMap(ACC_HALO_MAP, ACC_HALO_PAL, 12,
+        ax - 6 * p, ay - 7.5 * p + bob, 0);
     }
 
     ctx.restore();
+  }
+
+  // R47: universal accessories for procedural characters + thumbnails.
+  function drawUniversalAccessories(ctx, charDef, accessories, adjust, dx, dy, w, h, scale, t) {
+    if (!accessories || !UNIVERSAL_ACC_IDS.some((id) => accessories[id])) return;
+    const anchors = computeAccessoryAnchors(charDef,
+      { minX: 0.14, maxX: 0.86, minY: 0.12, maxY: 0.94 }, dx, dy, w, h, 0, 0);
+    for (const id of UNIVERSAL_ACC_IDS) {
+      if (accessories[id]) drawPixelAccessory(ctx, id, anchors, scale, t, adjust);
+    }
   }
 
   // =========================================================
@@ -1428,7 +1420,11 @@ window.PetApp = window.PetApp || {};
         const scale = Math.min((W - 2) / grid, (H - 2) / grid);
         const dw = Math.round(grid * scale);
         const dh = Math.round(grid * scale);
-        ctx.drawImage(tmp, Math.round((W - dw) / 2), Math.round((H - dh) / 2), dw, dh);
+        const tdx = Math.round((W - dw) / 2);
+        const tdy = Math.round((H - dh) / 2);
+        ctx.drawImage(tmp, tdx, tdy, dw, dh);
+        drawUniversalAccessories(ctx, charDef, accessories, accessoryAdjust,
+          tdx, tdy, dw, dh, dw / Math.max(1, grid * (charDef.baseScale || 1)), 0);
         return true;
       }
       return false;
@@ -1569,6 +1565,10 @@ window.PetApp = window.PetApp || {};
 
         const yOffset = Math.round((charDef.groundOffset || 8) * userScale);
         (window.PetApp.storybookFinish ? window.PetApp.storybookFinish.drawFinishedCanvas(ctx, offCanvas, -displaySize / 2, -displaySize + yOffset, displaySize, displaySize) : ctx.drawImage(offCanvas, -displaySize / 2, -displaySize + yOffset, displaySize, displaySize));
+        // R47: universal accessories on procedural characters too.
+        drawUniversalAccessories(ctx, charDef, accessories, accessoryAdjust,
+          -displaySize / 2, -displaySize + yOffset, displaySize, displaySize,
+          userScale, pet.animTime || 0);
         ctx.restore();
         return;
       }

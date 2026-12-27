@@ -4,6 +4,15 @@
  *
  * Verbatim move (per-frame allocation avoidance unchanged): sprite-renderer
  * aliases these exact arrays. Rows are rectangular; '.' = transparent.
+ *
+ * R47: universal accessories redrawn at 2x density (shades 14x5 -> 28x10,
+ * sprout 8x6 -> 16x12, crown 11x6 -> 22x12, halo 12x5 -> 24x10) to match
+ * the R45 detail pass on the built-in characters. Physical on-desktop
+ * size is unchanged: sprite-renderer derives the pixel unit from the
+ * map dimensions, so anchors and footprint stay exactly where they were.
+ * Hard pixel edges only (no alpha ramp in the maps); extra palette
+ * shades carry the detail (lens shine diagonal, leaf veins, crown gems
+ * + band shading, halo inner shadow + corner sparkles).
  */
 (function (root, factory) {
   var api = factory();
@@ -18,39 +27,74 @@
   'use strict';
 
   const ACC_SHADES_MAP = [
-    'oooooooooooooo',
-    'owwkko..owwkko',
-    'okwkko..okwkko',
-    'okkkoo..okkkoo',
-    '.oooo....oooo.'
+    '.orrrrrrrro......orrrrrrrro.',
+    'offfffffffforrrroffffffffffo',
+    'ooflbbswlfooffffooflbbswlfoo',
+    '.ofllbswllfo.....ofllbswllfo',
+    '.ofllbswldfo.....ofllbswldfo',
+    '.oflbswlldfo.....oflbswlldfo',
+    '.ofbswllddfo.....ofbswllddfo',
+    '..ofswllddfo......ofswllddfo',
+    '..offfffffo.......offfffffo.',
+    '...oooooo..........oooooo...'
   ];
-  const ACC_SHADES_PAL = { o: '#141118', k: '#282436', w: '#e8f6ff' };
+  const ACC_SHADES_PAL = {
+    o: '#141118', f: '#252a34', r: '#4a5264',
+    d: '#0d1b2a', l: '#1b3a5c', b: '#3874a8',
+    s: '#a8e6ff', w: '#ffffff'
+  };
   const ACC_SPROUT_MAP = [
-    '.gg..gg.',
-    'glggglgg',
-    '.gg..gg.',
-    '...dd...',
-    '...dd...',
-    '...dd...'
+    '.oooo......oooo.',
+    'ohhhlo....olhhho',
+    'ohlvggo..oggvlho',
+    'oglgvggooggvglgo',
+    '.oggdvgoogvdggo.',
+    '..ooddvttvddoo..',
+    '...oooottoooo...',
+    '......otto......',
+    '......otto......',
+    '......otto......',
+    '.....otttto.....',
+    '.....oooooo.....'
   ];
-  const ACC_SPROUT_PAL = { g: '#4ea843', l: '#8ce35d', d: '#2f6e2a' };
+  const ACC_SPROUT_PAL = {
+    o: '#1b431e', d: '#2e7d32', t: '#388e3c',
+    g: '#4caf50', l: '#81c784', h: '#c8f77a', v: '#e8ffb3'
+  };
   const ACC_CROWN_MAP = [
-    'o...ooo...o',
-    'oy..oyo..yo',
-    'oyyooyyooyo',
-    'oyryoybyryo',
-    'oyyyyyyyyyo',
-    '.ooooooooo.'
+    '.........oooo.........',
+    '.ooo....owllwo....ooo.',
+    'owlo....oggggo....olwo',
+    'ogdo.....ollo.....odgo',
+    '.oo.....olgglo.....oo.',
+    '.ogo...olgggglo...ogo.',
+    '.olgo.olgggggglo.oglo.',
+    '..ollllllllllllllllo..',
+    '..oggwbgggwwgggbwggo..',
+    '..odgbbgggrrgggbbgdo..',
+    '..oddddddddddddddddo..',
+    '...oooooooooooooooo...'
   ];
-  const ACC_CROWN_PAL = { o: '#3a2318', y: '#ffd447', r: '#e84359', b: '#4fa3f7' };
+  const ACC_CROWN_PAL = {
+    o: '#4a2b00', d: '#b8760a', g: '#f2b705', l: '#ffe066',
+    w: '#fffdf0', r: '#e5253f', b: '#2196f3'
+  };
   const ACC_HALO_MAP = [
-    '..gggggggg..',
-    '.gllggggllg.',
-    'gg........gg',
-    '.gllggggllg.',
-    '..gggggggg..'
+    '..h..................h..',
+    '.hwh...oooooooooo...hwh.',
+    '..h.ooohhllllllhhooo.h..',
+    '.oohhlsssssssssssslhhoo.',
+    'oohlso............oslhoo',
+    'ooggso............osggoo',
+    '.ooggllssssssssssllggoo.',
+    '..oogghhllllllllhhggoo..',
+    '....oooggggggggggooo....',
+    '.......oooooooooo.......'
   ];
-  const ACC_HALO_PAL = { g: '#ffcf40', l: '#fff4a3' };
+  const ACC_HALO_PAL = {
+    o: '#8a5300', s: '#c87d0a', g: '#f7b917',
+    l: '#ffe566', h: '#fff9c4', w: '#ffffff'
+  };
   const OVERLAY_SWEAT_MAP = [
     '..b..',
     '.bwb.',

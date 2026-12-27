@@ -26,6 +26,7 @@
       "preload.js",
       "shell-config.json",
       "status-hook-server.js",
+      "shortcut-registry.js",
       "package.json",
       "web/**/*",
       "!web/characters/reborn/**",

@@ -48,7 +48,7 @@ test('R40 site.js: de locale, English fallback, German toasts; DE button on all 
 test('R40 changelog states the German landing page honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 4]; // R41 appended after
+  const item = items[items.length - 5]; // R41 appended after
   assert.match(item.zh, /德语落地页/);
   assert.match(item.zh, /更新日志\/隐私\/演示墙.*英文|英文回退/, 'untranslated pages disclosed');
   const page = read('docs/changelog.html');

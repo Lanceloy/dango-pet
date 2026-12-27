@@ -4272,9 +4272,41 @@ select:focus-visible, [tabindex]:focus-visible {
   background: var(--surface-recessed);
 }
 .backup-preview-title { font-size: 12.5px; font-weight: 800; color: var(--ink-primary); margin-bottom: 4px; }
-.shortcut-list { display: flex; flex-direction: column; gap: 4px; }
-.shortcut-row { display: flex; align-items: center; gap: 6px; }
-.shortcut-label { flex: 1 1 auto; font-size: 12px; font-weight: 700; color: var(--ink-primary); }
+.shortcut-list { display: flex; flex-direction: column; gap: 6px; }
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  align-items: center;
+  gap: 2px 6px;
+}
+.shortcut-label { font-size: 12px; font-weight: 700; color: var(--ink-primary); }
+.shortcut-status {
+  grid-column: 1 / -1;
+  font-size: var(--fs-caption, 11px);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+.shortcut-status.is-registered { color: var(--ink-primary); }
+.shortcut-status.is-conflict, .shortcut-status.is-failed { color: var(--ink-danger); }
+.shortcut-toggle {
+  flex: 0 0 auto;
+  min-width: 34px;
+  padding: 4px 8px;
+  border: 2px solid var(--border-control);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface-recessed);
+  color: var(--ink-muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.shortcut-toggle[aria-pressed="true"] {
+  background: var(--surface-raised);
+  color: var(--ink-primary);
+  border-color: var(--ink-primary);
+}
+.shortcut-toggle:disabled { opacity: 0.45; cursor: default; }
 .shortcut-key {
   flex: 0 0 auto;
   min-width: 96px;
@@ -4300,7 +4332,7 @@ select:focus-visible, [tabindex]:focus-visible {
 .settings-flash { animation: settings-flash-ring 0.8s ease-out 2; border-radius: var(--radius-card, 10px); }
 @media (prefers-reduced-motion: reduce) {
   .settings-flash { animation: none; outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-  .settings-search-hit, .shortcut-key, .lang-btn { transition: none; animation: none; }
+  .settings-search-hit, .shortcut-key, .shortcut-toggle, .lang-btn { transition: none; animation: none; }
 }
 
 /* R26: visually-hidden live regions for screen-reader announcements.
@@ -4342,3 +4374,87 @@ select:focus-visible, [tabindex]:focus-visible {
 .tab-more-btn[aria-expanded="true"] { color: var(--ink-primary); }
 .tabs .tab-btn { flex: 1 1 0; padding: 6px 1px; font-size: 12px; white-space: nowrap; }
 #toolbox-tabs .tab-btn { flex: 1 1 0; min-width: 0; }
+
+/* ==========================================================================
+   R46 — Western material, unmistakable but quiet + zero-friction targets.
+   Lance: western style not obvious, UI still has friction, simplify.
+   Material only: wood grain header, parchment fibre, wanted-poster double
+   rule, brass rivets, leather-stitch primary. No new layout, no clutter.
+   ========================================================================== */
+#toolbox-panel {
+  background:
+    repeating-linear-gradient(0deg, rgba(122,84,50,.035) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(90deg, rgba(122,84,50,.028) 0 1px, transparent 1px 7px),
+    radial-gradient(circle at 16% 8%, rgba(224,138,76,.12), transparent 55%),
+    var(--surface-paper);
+  border: 4px solid var(--wood-dark);
+  box-shadow: 0 0 0 1px var(--rim-outer),
+    inset 0 0 0 2px var(--wood-mid),
+    inset 0 0 0 3px var(--brass-lo),
+    inset 0 0 0 5px var(--surface-paper),
+    0 6px 0 var(--wood-dark), 0 16px 32px var(--shadow-warm);
+}
+.panel-header {
+  background:
+    repeating-linear-gradient(93deg, rgba(43,29,21,.16) 0 2px, transparent 2px 9px),
+    repeating-linear-gradient(0deg, rgba(240,199,130,.10) 0 1px, transparent 1px 6px),
+    linear-gradient(180deg, var(--wood-light), var(--wood-mid) 55%, var(--wood-dark));
+  border-bottom: 3px double var(--brass-lo);
+  font-size: 14px;
+  letter-spacing: .08em;
+  text-shadow: 0 1px 0 rgba(43,29,21,.55);
+  padding: 10px 12px;
+}
+.panel-header::before, .panel-header::after { width: 9px; height: 9px; box-shadow: inset 0 0 0 2px rgba(43,29,21,.35); }
+#panel-title::before { content: "★ "; color: var(--brass-hi); }
+.tabs {
+  background:
+    repeating-linear-gradient(90deg, rgba(122,84,50,.05) 0 1px, transparent 1px 8px),
+    var(--surface-recessed);
+  border-bottom: 3px double var(--border-strong);
+}
+.tab-btn { padding: 11px 6px; font-size: 12.5px; min-height: 42px; }
+.tab-btn.active {
+  background:
+    repeating-linear-gradient(0deg, rgba(122,84,50,.04) 0 1px, transparent 1px 5px),
+    var(--surface-paper);
+  box-shadow: inset 0 -4px 0 var(--town-tavern), inset 0 2px 0 var(--brass-lo);
+}
+.section-label {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: .14em;
+  display: flex; align-items: center; gap: 8px;
+}
+.section-label::after { content: ""; flex: 1; border-top: 2px dashed var(--border-subtle); }
+.px-btn, .preset-btn { min-height: 40px; font-size: 13px; padding: 9px 10px; }
+.px-btn.primary {
+  box-shadow: inset 0 0 0 2px rgba(247,238,221,.55), inset 0 1px 0 rgba(253,248,238,.45),
+    0 var(--press-depth) 0 var(--btn-primary-ledge);
+  outline: 1px dashed rgba(247,238,221,.65); outline-offset: -6px;
+}
+.icon-btn { min-width: 34px; min-height: 34px; padding: 5px 8px; font-size: 13px; }
+.todo-input, .px-input, .px-select { min-height: 40px; font-size: 13px; padding: 8px 10px; }
+.ctx-item { min-height: 38px; display: flex; align-items: center; padding: 8px 10px; font-size: 13px; }
+#toolbox-pill {
+  background:
+    repeating-linear-gradient(93deg, rgba(43,29,21,.10) 0 2px, transparent 2px 8px),
+    linear-gradient(180deg, var(--wood-light), var(--wood-mid));
+  color: var(--ink-on-dark);
+  border: 2px solid var(--wood-dark);
+  min-height: 40px; padding: 9px 16px; font-family: var(--font-display); letter-spacing: .06em;
+}
+#toolbox-pill:hover { filter: brightness(1.07); }
+.pill-dot { background: var(--brass-hi); }
+.timer-display {
+  font-family: var(--font-display);
+  border: 3px double var(--border-strong);
+  background:
+    repeating-linear-gradient(0deg, rgba(122,84,50,.04) 0 1px, transparent 1px 5px),
+    var(--surface-recessed);
+}
+.char-card, .todo-item, .town-card {
+  border: 2px solid var(--border-control);
+  box-shadow: inset 0 0 0 1px var(--surface-paper), inset 0 0 0 3px var(--border-subtle), 0 2px 0 var(--border-subtle);
+}
+@media (prefers-reduced-motion: reduce) { #toolbox-pill { transition: none !important; animation: none !important; } .pill-dot { animation: none !important; } }

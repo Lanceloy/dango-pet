@@ -1,7 +1,7 @@
 'use strict';
 /**
  * R21 product care: full-save backup/restore with checksum, settings
- * search, in-app shortcut customization (no global hotkeys).
+ * search, shortcut customization (R44: global in the desktop shell).
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -251,17 +251,20 @@ test('r21 wiring: modules registered, loaded in order, wardrobe mounts both spot
   assert.match(wardrobe, /settingsCare\.mountCare/);
 });
 
-test('r21 wiring: no global hotkeys, restore is two-step with safety export', () => {
+test('r21 wiring: global sync via shell bridge, restore is two-step with safety export', () => {
   const care = read('web/tools/settings-care.js');
-  assert.ok(!care.includes('globalShortcut'), 'in-app only, never global');
-  assert.match(care, /matchShortcut\(readBindings\(currentApi\), e\)/);
+  // R44: registration itself lives in the shell (shortcut-registry.js);
+  // the web layer only syncs desired state and keeps a keydown fallback.
+  assert.ok(!care.includes('globalShortcut'), 'renderer never registers directly');
+  assert.match(care, /syncShortcuts/);
+  assert.match(care, /matchShortcut\(state\.bindings, e, state\.enabled\)/);
   assert.match(care, /先导出当前存档留底/);
   assert.match(care, /再点一次，真的恢复/);
   assert.match(care, /applyRestore\(freshPlan\)/);
   assert.match(care, /reloadApp/);
   // Backup copy states the credential exclusion plainly.
   assert.match(care, /备份文件里不放任何凭证/);
-  assert.match(care, /不注册全局热键/);
+  assert.match(care, /默认只开「工具箱 \/ 安静 \/ 音效」/);
 });
 
 test('r21 storage: snapshot is a clone, applyRestore refuses forbidden keys', () => {

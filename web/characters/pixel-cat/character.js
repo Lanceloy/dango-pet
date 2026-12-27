@@ -9,9 +9,12 @@ window.PetApp.characters.register({
   badge: 'PNG精灵图',
   type: 'spritesheet',
   sheetUrl: 'characters/pixel-cat/sheet.png',
-  frameWidth: 32,
-  frameHeight: 32,
-  baseScale: 4.5,
+  // R45: redrawn at 64x64 native (2x density: tabby stripes, cream
+  // mittens/toes, ringed tail + cream tip); baseScale halved so the
+  // on-desktop size is unchanged (64 * 2.25 = 144px, as 32 * 4.5).
+  frameWidth: 64,
+  frameHeight: 64,
+  baseScale: 2.25,
   groundOffset: 4,
 
   animations: {
@@ -25,7 +28,19 @@ window.PetApp.characters.register({
     nap:    { row: 4, frames: 2, fps: 1.4 }
   },
 
-  accessories: [],
+  // R47: universal pixel accessories. Authored anchors: the alpha
+  // eye estimate lands on the nose for this sheet (verified by
+  // screenshot), so pin head/eyes to the drawn face.
+  accessoryAnchors: {
+    headTop: { x: 0.5, y: 0.17 },
+    eyes: { x: 0.5, y: 0.42, width: 0.42 }
+  },
+  accessories: [
+    { id: 'crown', label: '小皇冠', default: false },
+    { id: 'halo', label: '天使环', default: false },
+    { id: 'shades', label: '像素墨镜', default: false },
+    { id: 'sprout', label: '小嫩芽', default: false }
+  ],
 
   customActions: [
     {

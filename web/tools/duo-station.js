@@ -231,7 +231,7 @@ window.PetApp = window.PetApp || {};
         const footer = el('footer', 'duo-footer');
         footer.append(
           el('div', 'duo-footer-line', '安静模式下双宠静默；专注时只在番茄结束击掌。'),
-          el('div', 'duo-footer-line', '全局快捷键默认不注册（避免与 IDE 冲突），召唤走右键菜单/驿站。')
+          el('div', 'duo-footer-line', '召唤快捷键默认关（避免与 IDE 冲突），可在换装页逐个打开；也可走右键菜单/驿站。')
         );
         return footer;
       };

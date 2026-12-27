@@ -5,11 +5,15 @@ window.PetApp = window.PetApp || {};
  *
  * Mounted by the wardrobe tab in two spots: the settings search box at
  * the top, and the "设置与存档" block (backup/restore + shortcut
- * customization) above the Pro box. Also owns the in-app shortcut
- * dispatcher: one window keydown listener, installed once, matching
- * against the user's bindings from storage. No global hotkeys are
- * registered here or anywhere for these actions — when the app window
- * does not have focus, the keys simply do nothing.
+ * customization) above the Pro box. Also owns the shortcut dispatcher
+ * (R44): enabled bindings are synced to the Electron shell, which
+ * registers them as OS-global hotkeys and reports per-action state
+ * (registered / conflict / failed) back for the settings rows. The
+ * focused-window keydown listener remains as the fallback for the web
+ * build, old shells, and combos another app already holds — and is
+ * suppressed for actions the shell has registered globally, so one
+ * press never fires twice. Zero-disturb default: only toolbox /
+ * quiet / sound start enabled.
  */
 (function () {
   'use strict';
@@ -119,15 +123,139 @@ window.PetApp = window.PetApp || {};
   let searchInputRef = null;
   let dispatchInstalled = false;
   let currentApi = null;
+  let captureState = null; // { actionId, btn, done }
+  // Last per-action state reported by the shell (null = not synced yet
+  // or no shell bridge). Rows render from this, never from optimism.
+  let shellStatus = null;
+  let shellStatusKnown = false;
+  let syncSeq = 0;
+  let syncSignature = '';
+  let activeShortcutRender = null;
 
-  function readBindings(api) {
-    const V = vault();
-    if (!V) return {};
-    const raw = api && api.storage ? api.storage.get('shortcuts.v1', null) : null;
-    return V.sanitizeShortcuts(raw);
+  function shellBridge() {
+    const dp = window.desktopPet;
+    return (dp && dp.isElectron && typeof dp.syncShortcuts === 'function') ? dp : null;
   }
-  function writeBindings(api, bindings) {
-    if (api && api.storage) api.storage.set('shortcuts.v1', bindings);
+  function isElectronShell() {
+    return Boolean(window.desktopPet && window.desktopPet.isElectron);
+  }
+
+  function readState(api) {
+    const V = vault();
+    if (!V) return { bindings: {}, enabled: {} };
+    const rawBindings = api && api.storage ? api.storage.get('shortcuts.v1', null) : null;
+    const rawEnabled = api && api.storage ? api.storage.get('shortcutsEnabled.v1', null) : null;
+    const bindings = V.sanitizeShortcuts(rawBindings);
+    return { bindings, enabled: V.sanitizeShortcutEnabled(rawEnabled, bindings) };
+  }
+  function readBindings(api) { return readState(api).bindings; }
+  function writeState(api, state) {
+    if (!api || !api.storage) return;
+    api.storage.set('shortcuts.v1', state.bindings);
+    api.storage.set('shortcutsEnabled.v1', state.enabled);
+  }
+
+  function notifyShortcutRender() {
+    if (activeShortcutRender) {
+      try { activeShortcutRender(); } catch (_) {}
+    }
+  }
+
+  // Push desired state to the shell and adopt its reported result.
+  // Deduped by signature (boot mounts twice); capture suspend/resume
+  // changes the signature, so it always goes through. A hung IPC must
+  // not mute the keydown fallback forever: after 2.5s the fallback
+  // re-arms until a real status arrives.
+  function syncShortcuts(api, opts) {
+    const V = vault();
+    const bridge = shellBridge();
+    if (!V || !bridge) {
+      shellStatus = null;
+      shellStatusKnown = true;
+      notifyShortcutRender();
+      return Promise.resolve(null);
+    }
+    const state = readState(api);
+    const entries = V.shortcutSyncEntries(state.bindings, state.enabled);
+    const captureSuspended = Boolean(opts && opts.captureSuspended);
+    const signature = JSON.stringify({ entries, captureSuspended });
+    if (signature === syncSignature && shellStatusKnown && !(opts && opts.force)) {
+      return Promise.resolve(shellStatus);
+    }
+    syncSignature = signature;
+    const seq = ++syncSeq;
+    if (!shellStatusKnown) {
+      setTimeout(() => {
+        if (seq === syncSeq && !shellStatusKnown) {
+          shellStatusKnown = true;
+          notifyShortcutRender();
+        }
+      }, 2500);
+    }
+    let invoked;
+    try {
+      invoked = bridge.syncShortcuts({ entries, captureSuspended });
+    } catch (_) {
+      invoked = Promise.reject(new Error('sync-threw'));
+    }
+    return Promise.resolve(invoked).then((status) => {
+      if (seq !== syncSeq) return shellStatus;
+      shellStatus = (status && typeof status === 'object') ? status : null;
+      shellStatusKnown = true;
+      notifyShortcutRender();
+      return shellStatus;
+    }).catch(() => {
+      if (seq !== syncSeq) return shellStatus;
+      shellStatus = { ok: false, error: 'ipc-failed', actions: {} };
+      shellStatusKnown = true;
+      notifyShortcutRender();
+      return shellStatus;
+    });
+  }
+
+  // One row's honest state. Conflict/failed are shown, never hidden;
+  // both still work while the pet window is focused (keydown fallback).
+  function statusFor(action, state) {
+    if (!state.bindings[action.id]) return { kind: 'unbound', text: '未绑定' };
+    if (!state.enabled[action.id]) return { kind: 'disabled', text: '已关' };
+    if (!shellBridge()) {
+      return isElectronShell()
+        ? { kind: 'old-shell', text: '旧版外壳：仅聚焦时可用，更新桌面版后全局生效' }
+        : { kind: 'web', text: '网页版：仅本页聚焦时可用' };
+    }
+    if (!shellStatusKnown) return { kind: 'pending', text: '注册中…' };
+    const reported = shellStatus && shellStatus.actions
+      ? shellStatus.actions[action.id] : null;
+    if (!reported) return { kind: 'error', text: '同步失败：聚焦桌宠时仍可用' };
+    switch (reported.state) {
+      case 'registered': return { kind: 'registered', text: '全局已注册' };
+      case 'conflict':
+        return { kind: 'conflict', text: '冲突被占：其他软件已占用这个组合，换一个试试（聚焦桌宠时仍可用）' };
+      case 'failed':
+        return { kind: 'failed', text: '注册失败：系统拒绝了这个组合，换一个试试（聚焦桌宠时仍可用）' };
+      case 'suspended':
+        return shellStatus.suspendedReason === 'capture'
+          ? { kind: 'suspended', text: '改绑中暂停注册' }
+          : { kind: 'suspended', text: '已暂停：桌宠隐藏时注销，显示后自动恢复' };
+      case 'disabled': return { kind: 'disabled', text: '已关' };
+      case 'unbound': return { kind: 'unbound', text: '未绑定' };
+      default: return { kind: 'error', text: '同步失败：聚焦桌宠时仍可用' };
+    }
+  }
+
+  // After a change + sync, say plainly if the shell could not register
+  // it globally instead of letting the success message imply it did.
+  function reportSyncResult(msg, action, okText) {
+    if (!shellBridge()) { msg.textContent = okText; return; }
+    const reported = shellStatus && shellStatus.actions
+      ? shellStatus.actions[action.id] : null;
+    if (reported && reported.state === 'conflict') {
+      msg.textContent = `「${action.label}」的组合被其他软件占用，全局注册失败；换个组合试试，聚焦桌宠时仍可用。`;
+    } else if (reported && reported.state === 'failed') {
+      msg.textContent = `「${action.label}」全局注册失败，换个组合试试；聚焦桌宠时仍可用。`;
+    } else {
+      msg.textContent = okText;
+    }
   }
 
   function runAction(actionId, api) {
@@ -195,32 +323,63 @@ window.PetApp = window.PetApp || {};
 
   function installDispatch(api) {
     currentApi = api;
-    if (dispatchInstalled) return;
+    if (dispatchInstalled) { syncShortcuts(api); return; }
     dispatchInstalled = true;
     window.addEventListener('keydown', (e) => {
       const V = vault();
       if (!V || !currentApi) return;
       // A rebind capture in progress owns the keyboard.
       if (captureState) return;
-      const actionId = V.matchShortcut(readBindings(currentApi), e);
+      const state = readState(currentApi);
+      const actionId = V.matchShortcut(state.bindings, e, state.enabled);
       if (!actionId) return;
+      // The shell fires globally-registered actions itself; handling
+      // the same press here too would toggle twice and cancel out.
+      // While the first sync is still in flight, stay quiet for the
+      // same reason (the 2.5s guard in syncShortcuts re-arms us).
+      if (shellBridge()) {
+        if (!shellStatusKnown) return;
+        const reported = shellStatus && shellStatus.actions
+          ? shellStatus.actions[actionId] : null;
+        if (reported && (reported.state === 'registered' ||
+            reported.state === 'suspended')) return;
+      }
       e.preventDefault();
       runAction(actionId, currentApi);
     });
+    const bridge = shellBridge();
+    if (bridge && typeof bridge.onShortcutAction === 'function') {
+      bridge.onShortcutAction((actionId) => {
+        const V = vault();
+        if (!V || !currentApi || captureState) return;
+        if (!V.SHORTCUT_ACTIONS.some((a) => a.id === actionId)) return;
+        runAction(actionId, currentApi);
+      });
+    }
+    if (bridge && typeof bridge.onShortcutsState === 'function') {
+      bridge.onShortcutsState((status) => {
+        // Lifecycle pushes (hide/show/responsive) from the shell.
+        shellStatus = (status && typeof status === 'object') ? status : shellStatus;
+        shellStatusKnown = true;
+        notifyShortcutRender();
+      });
+    }
+    syncShortcuts(api);
   }
-
-  let captureState = null; // { actionId, btn, done }
 
   function mountShortcuts(box, api) {
     const V = vault();
     const head = el('div', 'section-label');
-    head.appendChild(el('span', null, '快捷键自定义（应用内）'));
+    head.appendChild(el('span', null, '快捷键自定义（全局）'));
     const resetBtn = el('button', 'icon-btn', '恢复默认');
     resetBtn.type = 'button';
     head.appendChild(resetBtn);
     box.appendChild(head);
-    box.appendChild(el('p', 'care-note',
-      '只在桌宠窗口获得焦点时生效，不注册全局热键，不会抢其他软件的按键。点「改绑」后按下新组合（需带 Ctrl 或 Alt，F 键可单独用）；Esc 取消。'));
+    box.appendChild(el('p', 'care-note', shellBridge()
+      ? '桌面版全局快捷键：默认只开「工具箱 / 安静 / 音效」三个，其余逐个打开，避免抢其他软件按键；开启后在其他软件里按也会触发桌宠。隐藏桌宠或退出时自动注销。点组合改绑（需 Ctrl 或 Alt，F 键可单独用），Esc 取消。'
+      : (isElectronShell()
+        ? '当前桌面外壳较旧，还不支持全局快捷键：组合只在桌宠窗口聚焦时生效。更新桌面版后自动全局生效，绑定与开关会保留。点组合改绑（需 Ctrl 或 Alt，F 键可单独用），Esc 取消。'
+        : '网页版没有全局快捷键：组合只在本页聚焦时生效，输入框里打字不会触发。桌面版可全局生效。点组合改绑（需 Ctrl 或 Alt，F 键可单独用），Esc 取消。')));
     const list = el('div', 'shortcut-list');
     box.appendChild(list);
     const msg = el('div', 'imp-status');
@@ -229,37 +388,68 @@ window.PetApp = window.PetApp || {};
     box.appendChild(msg);
 
     function render() {
-      const bindings = readBindings(api);
+      const state = readState(api);
       list.innerHTML = '';
       V.SHORTCUT_ACTIONS.forEach((action) => {
         const row = el('div', 'shortcut-row');
         const label = el('span', 'shortcut-label', action.label);
         label.title = action.blurb;
         const keyBtn = el('button', 'shortcut-key',
-          bindings[action.id] || '未绑定');
+          state.bindings[action.id] || '未绑定');
         keyBtn.type = 'button';
         keyBtn.dataset.action = action.id;
         keyBtn.title = '点击改绑：' + action.blurb;
         keyBtn.setAttribute('aria-label',
-          action.label + '，当前 ' + (bindings[action.id] || '未绑定') + '，点击改绑');
+          action.label + '，当前 ' + (state.bindings[action.id] || '未绑定') + '，点击改绑');
+        const toggleBtn = el('button', 'shortcut-toggle',
+          state.enabled[action.id] ? '开' : '关');
+        toggleBtn.type = 'button';
+        toggleBtn.setAttribute('aria-pressed', String(Boolean(state.enabled[action.id])));
+        toggleBtn.setAttribute('aria-label',
+          `${action.label}全局快捷键开关，当前${state.enabled[action.id] ? '开' : '关'}`);
+        toggleBtn.disabled = !state.bindings[action.id];
         const clearBtn = el('button', 'icon-btn', '清除');
         clearBtn.type = 'button';
-        clearBtn.disabled = !bindings[action.id];
+        clearBtn.disabled = !state.bindings[action.id];
+        const status = statusFor(action, state);
+        const statusEl = el('span', 'shortcut-status is-' + status.kind, status.text);
         keyBtn.addEventListener('click', () => startCapture(action, keyBtn));
-        clearBtn.addEventListener('click', () => {
-          const res = V.assignShortcut(readBindings(api), action.id, null);
-          if (res.ok) {
-            writeBindings(api, res.bindings);
-            msg.textContent = '已清除「' + action.label + '」的快捷键。';
-            render();
+        toggleBtn.addEventListener('click', () => {
+          const cur = readState(api);
+          const next = !cur.enabled[action.id];
+          const res = V.setShortcutEnabled(cur.enabled, cur.bindings, action.id, next);
+          if (!res.ok) {
+            msg.textContent = `先给「${action.label}」绑一个组合，再打开它。`;
+            return;
           }
+          writeState(api, { bindings: cur.bindings, enabled: res.enabled });
+          render();
+          syncShortcuts(api).then(() => {
+            reportSyncResult(msg, action, next
+              ? `「${action.label}」全局快捷键已开启。`
+              : `「${action.label}」全局快捷键已关闭。`);
+            render();
+          });
+        });
+        clearBtn.addEventListener('click', () => {
+          const cur = readState(api);
+          const res = V.assignShortcut(cur.bindings, action.id, null);
+          if (!res.ok) return;
+          const off = V.setShortcutEnabled(cur.enabled, res.bindings, action.id, false);
+          writeState(api, { bindings: res.bindings, enabled: off.enabled });
+          msg.textContent = '已清除「' + action.label + '」的快捷键。';
+          render();
+          syncShortcuts(api).then(render);
         });
         row.appendChild(label);
         row.appendChild(keyBtn);
+        row.appendChild(toggleBtn);
         row.appendChild(clearBtn);
+        row.appendChild(statusEl);
         list.appendChild(row);
       });
     }
+    activeShortcutRender = render;
 
     function startCapture(action, btn) {
       if (captureState) {
@@ -269,10 +459,13 @@ window.PetApp = window.PetApp || {};
         const fresh = list.querySelector('[data-action="' + action.id + '"]');
         if (fresh && fresh !== btn) { startCapture(action, fresh); return; }
       }
-      const prevText = btn.textContent;
       btn.textContent = '按下新组合…';
       btn.classList.add('capturing');
       msg.textContent = '正在为「' + action.label + '」改绑：按下带 Ctrl / Alt 的组合，Esc 取消。';
+      // Suspend global registration while capturing: the combo being
+      // pressed must reach this page, not fire its old action (and on
+      // Windows a registered hotkey never reaches the focused window).
+      syncShortcuts(api, { captureSuspended: true });
       const onKey = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -289,7 +482,8 @@ window.PetApp = window.PetApp || {};
           }
           return;
         }
-        const res = V.assignShortcut(readBindings(api), action.id, binding);
+        const cur = readState(api);
+        const res = V.assignShortcut(cur.bindings, action.id, binding);
         if (!res.ok && res.reason === 'conflict') {
           const other = V.SHORTCUT_ACTIONS.find((a) => a.id === res.conflictWith);
           msg.textContent = binding + ' 已被「' + (other ? other.label : res.conflictWith) +
@@ -302,27 +496,50 @@ window.PetApp = window.PetApp || {};
           done();
           return;
         }
-        writeBindings(api, res.bindings);
-        msg.textContent = '「' + action.label + '」已改绑为 ' + binding + '。';
-        done();
+        // Rebinding is intent to use it: turn the row on.
+        const on = V.setShortcutEnabled(cur.enabled, res.bindings, action.id, true);
+        writeState(api, { bindings: res.bindings, enabled: on.enabled });
+        done(() => reportSyncResult(msg, action,
+          '「' + action.label + '」已改绑为 ' + binding + '。'));
       };
-      const done = () => {
+      const done = (afterSync) => {
         window.removeEventListener('keydown', onKey, true);
         btn.classList.remove('capturing');
         if (captureState && captureState.btn === btn) captureState = null;
         render();
+        // Resume registration with whatever state capture left behind
+        // (new binding, or the untouched one on cancel/conflict).
+        syncShortcuts(api, { force: true }).then(() => {
+          if (afterSync) afterSync();
+          render();
+        });
       };
       captureState = { actionId: action.id, btn, done };
       window.addEventListener('keydown', onKey, true);
-      void prevText;
     }
 
     resetBtn.addEventListener('click', () => {
-      writeBindings(api, V.defaultShortcuts());
-      msg.textContent = '快捷键已恢复默认。';
+      writeState(api, {
+        bindings: V.defaultShortcuts(),
+        enabled: V.defaultShortcutEnabled()
+      });
       render();
+      syncShortcuts(api).then(() => {
+        const conflicts = V.SHORTCUT_ACTIONS.filter((a) => {
+          const r = shellStatus && shellStatus.actions
+            ? shellStatus.actions[a.id] : null;
+          return r && (r.state === 'conflict' || r.state === 'failed');
+        });
+        msg.textContent = conflicts.length
+          ? `快捷键已恢复默认，但「${conflicts.map((a) => a.label).join('、')}」被其他软件占用，全局未注册，换个组合试试。`
+          : '快捷键已恢复默认。';
+        render();
+      });
     });
     render();
+    // Rows must show real registration state even if this mount is the
+    // first thing that asks the shell.
+    syncShortcuts(api);
   }
 
   // ------------------------------------------------------- backup/restore
@@ -517,8 +734,14 @@ window.PetApp = window.PetApp || {};
   window.PetApp.settingsCare = {
     mountSearch,
     mountCare,
+    // Boot install (app.js): register global shortcuts before the
+    // wardrobe tab is ever opened. Idempotent.
+    install: installDispatch,
     // Exposed for tests / future hosts; dispatch stays single-install.
     _runAction: runAction,
-    _readBindings: readBindings
+    _readBindings: readBindings,
+    _readState: readState,
+    _statusFor: statusFor,
+    _syncShortcuts: syncShortcuts
   };
 })();

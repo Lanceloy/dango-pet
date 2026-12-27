@@ -241,7 +241,7 @@
     '首版暂不支持两只导入 PNG 同时同屏，请先换一只内置角色。': 'Two imported PNGs together are not supported yet; switch one to a builtin character.',
     '首版暂不支持两只导入图同时同屏，请先换一只内置角色。': 'Two imported images together are not supported yet; switch one to a builtin character.',
     '当前主宠为导入 PNG，首版暂不支持双 PNG 同屏。': 'Primary pet is an imported PNG; dual PNGs are not supported yet.',
-    '全局快捷键默认不注册（避免与 IDE 冲突），召唤走右键菜单/驿站。': 'No global hotkey by default (avoids IDE clashes); summon via right-click menu / station.',
+    '召唤快捷键默认关（避免与 IDE 冲突），可在换装页逐个打开；也可走右键菜单/驿站。': 'The summon shortcut is off by default (avoids IDE clashes); enable it per row in Wardrobe, or use the right-click menu / station.',
     '主': 'Main', '副': 'Sub',
     // ---- mischief ----
     '通 缉 模 式': 'W A N T E D   M O D E', '通缉剧目': 'Wanted acts',
@@ -435,10 +435,21 @@
     '文件读取失败，换个位置再试试。': 'File read failed; try another location.',
     '当前版本还不支持导出备份，更新后再试。': 'This version cannot export backups yet; update and retry.',
     '注意：存档超过 16MB（多半是自定义角色图太多），恢复时会被上限拒绝，先删几个大角色再导出。': 'Note: save exceeds 16MB (likely too many custom character images); restore would reject it — delete a few large characters first.',
-    '快捷键自定义（应用内）': 'Custom shortcuts (in-app)',
-    '只在桌宠窗口获得焦点时生效，不注册全局热键，不会抢其他软件的按键。点「改绑」后按下新组合（需带 Ctrl 或 Alt，F 键可单独用）；Esc 取消。': 'Only while the pet window is focused; no global hotkeys, never steals keys from other apps. Click Rebind then press the new combo (Ctrl or Alt required, F-keys may stand alone); Esc cancels.',
+    '快捷键自定义（全局）': 'Custom shortcuts (global)',
+    '桌面版全局快捷键：默认只开「工具箱 / 安静 / 音效」三个，其余逐个打开，避免抢其他软件按键；开启后在其他软件里按也会触发桌宠。隐藏桌宠或退出时自动注销。点组合改绑（需 Ctrl 或 Alt，F 键可单独用），Esc 取消。': 'Desktop global shortcuts: only toolbox / quiet / sound start on; enable the rest one by one so nothing steals keys from other apps. Once on, the combo triggers the pet even inside other apps. Hiding or quitting the pet unregisters them. Click a combo to rebind (Ctrl or Alt required, F-keys may stand alone); Esc cancels.',
     '未绑定': 'Unbound', '清除': 'Clear', '恢复默认': 'Restore defaults',
     '快捷键已恢复默认。': 'Shortcuts restored to defaults.',
+    '当前桌面外壳较旧，还不支持全局快捷键：组合只在桌宠窗口聚焦时生效。更新桌面版后自动全局生效，绑定与开关会保留。点组合改绑（需 Ctrl 或 Alt，F 键可单独用），Esc 取消。': 'This desktop shell is too old for global shortcuts: combos only work while the pet window is focused. Update the desktop app and they turn global automatically; bindings and switches are kept. Click a combo to rebind (Ctrl or Alt required, F-keys may stand alone); Esc cancels.',
+    '网页版没有全局快捷键：组合只在本页聚焦时生效，输入框里打字不会触发。桌面版可全局生效。点组合改绑（需 Ctrl 或 Alt，F 键可单独用），Esc 取消。': 'No global shortcuts on the web: combos only work while this page is focused, and typing in inputs never triggers them. The desktop app makes them global. Click a combo to rebind (Ctrl or Alt required, F-keys may stand alone); Esc cancels.',
+    '全局已注册': 'Registered globally',
+    '冲突被占：其他软件已占用这个组合，换一个试试（聚焦桌宠时仍可用）': 'Conflict: another app already holds this combo — try another (still works while the pet is focused)',
+    '注册失败：系统拒绝了这个组合，换一个试试（聚焦桌宠时仍可用）': 'Registration failed: the system refused this combo — try another (still works while the pet is focused)',
+    '已暂停：桌宠隐藏时注销，显示后自动恢复': 'Paused: unregistered while the pet is hidden, restored when shown',
+    '改绑中暂停注册': 'Paused while rebinding',
+    '注册中…': 'Registering…',
+    '网页版：仅本页聚焦时可用': 'Web: only while this page is focused',
+    '旧版外壳：仅聚焦时可用，更新桌面版后全局生效': 'Old shell: focus-only; update the desktop app for global shortcuts',
+    '同步失败：聚焦桌宠时仍可用': 'Sync failed: still works while the pet is focused',
     '已取消改绑。': 'Rebind cancelled.', '按下新组合…': 'Press the new combo…',
     '这个组合不能用：需带 Ctrl 或 Alt（F 键可单独），且不能是 Esc / 方向键 / 音量键等保留键。再按一次试试。': 'That combo is not allowed: needs Ctrl or Alt (F-keys may stand alone) and cannot be Esc / arrows / volume keys. Try another.',
     '宠物包': 'Pet packs', '自定义角色': 'Custom characters',
@@ -538,7 +549,7 @@
     '：陪伴层永不收费；Pro 只解锁不限量导入与导出宠物包，可在「换装」免费试用 7 天（不用注册绑卡，到期不锁陪伴）': ': companionship is never charged; Pro only unlocks unlimited imports and pack export, with a 7-day free trial in Wardrobe (no account, no card, expiry never locks companionship)',
     '：默认关，工具箱右上角喇叭或换装页开启；开启音量键反应后，系统音量键同步调音效音量': ': off by default; enable via the speaker in the toolbox header or Wardrobe; volume keys then adjust SFX volume too',
     '：「小镇」底部成就图鉴看收集进度，「邮局」可生成绘本风小镇周报分享图（免费，本地合成）；「换装」可切绘本描边/贴纸白边/原像素画风': ': the achievement atlas at the bottom of Town tracks collection; the Post Office makes a storybook weekly gazette (free, local); Wardrobe switches storybook/sticker/raw-pixel finish',
-    '：「换装」顶部可搜设置；底部可一键导出全存档备份（带校验，恢复前预览）与自定义应用内快捷键（默认 Alt+T 开关工具箱，不注册全局热键）': ': search settings at the top of Wardrobe; export a full-save backup (checksum, restore preview) and customize in-app shortcuts at the bottom (Alt+T toggles the toolbox; no global hotkeys)',
+    '：「换装」顶部可搜设置；底部可一键导出全存档备份（带校验，恢复前预览）与自定义全局快捷键（默认只开 Alt+T 工具箱、Alt+Q 安静、Alt+M 音效，其余逐个打开；网页版仅聚焦时可用）': ': search settings at the top of Wardrobe; export a full-save backup (checksum, restore preview) and customize global shortcuts at the bottom (only Alt+T toolbox, Alt+Q quiet and Alt+M sound on by default, the rest opt-in; web is focus-only)',
     '：切换置顶、缩放、开机自启与检查热更新': ': always-on-top, scale, launch at login, check hot updates',
     // ---- help center (first-run catalog) ----
     '和它玩': 'Playing together', '分享与进阶': 'Sharing & advanced',
@@ -603,13 +614,13 @@
     '系统托盘与多显示器': 'System tray & multi-monitor',
     '托盘右键可切换置顶、缩放、开机自启、检查热更新与打开日志文件夹（诊断日志在本机脱敏限量保存，反馈时可附上；宠物卡住时先看托盘重载）；「显示器」子菜单可选宠物住哪块屏，也可开「跟随光标所在屏」（默认关，光标在另一块屏停留约1秒它才跟过去，安静勿扰时不跳，手动选屏会关掉跟随；此项需新版外壳）。切屏时主宠与搭档按相对位置一起过去，工具箱面板也保持相对位置；250%/300% 系统缩放下不再发糊。': 'Tray right-click: always-on-top, scale, launch at login, hot-update check, open log folder (scrubbed, capped local diagnostics; if the pet freezes, reload from the tray first). The Display submenu picks its screen or enables follow-the-cursor display (off by default; follows after the cursor rests ~1s on another screen, never in quiet mode, manual pick disables follow; needs the new shell). Both pets and the toolbox keep relative positions across switches; 250%/300% scaling stays sharp.',
     '键盘操作': 'Keyboard operation',
-    '页签可用 ←/→/Home/End 移动；Esc 先关帮助、再关工具箱；搜索框里回车打开第一个匹配页签；应用内快捷键可在换装页改绑。': 'Tabs move with ←/→/Home/End; Esc closes help first, then the toolbox; Enter in search opens the first matching tab; in-app shortcuts rebind in Wardrobe.',
+    '页签可用 ←/→/Home/End 移动；Esc 先关帮助、再关工具箱；搜索框里回车打开第一个匹配页签；全局快捷键可在换装页改绑与逐个开关。': 'Tabs move with ←/→/Home/End; Esc closes help first, then the toolbox; Enter in search opens the first matching tab; global shortcuts rebind and toggle per row in Wardrobe.',
     '搜设置': 'Search settings',
     '「换装」顶部有设置搜索框，搜「安静」「音效」「备份」就能直达对应开关并闪烁定位，不用翻页签。': 'The settings search at the top of Wardrobe jumps straight to a switch (try "quiet", "sound", "backup") and flashes it — no tab digging.',
     '存档备份与恢复': 'Save backup & restore',
     '「换装」底部一键导出全存档（伙伴/小镇/工具/自定义角色/宠物包/偏好），文件带校验；恢复前先预览、二段确认，恢复后自动重启。Pro 激活与试用不随备份迁移，备份文件里不放任何凭证。': 'One-click full-save export at the bottom of Wardrobe (partner/town/tools/custom characters/packs/prefs) with checksum; restore previews first, confirms twice, then restarts. Pro activation/trial do not migrate; no credentials in the file.',
     '自定义快捷键': 'Custom shortcuts',
-    '「换装」底部可改绑 8 个应用内快捷键（默认 Alt+T 开关工具箱、Alt+Q 安静、Alt+M 音效、Alt+D 召唤搭档、Alt+R 召回、Alt+H 帮助、Alt+F 搜设置、Alt+S 敬礼）。只在桌宠窗口聚焦时生效，不注册全局热键，不抢其他软件按键；输入框里打字不会触发。': 'Rebind 8 in-app shortcuts at the bottom of Wardrobe (default Alt+T toolbox, Alt+Q quiet, Alt+M sound, Alt+D summon partner, Alt+R recall, Alt+H help, Alt+F search settings, Alt+S salute). Only while the pet window is focused; no global hotkeys; typing in inputs never triggers them.',
+    '「换装」底部可改绑 8 个快捷键（Alt+T 开关工具箱、Alt+Q 安静、Alt+M 音效默认开启且全局生效；Alt+D 召唤搭档、Alt+R 召回、Alt+H 帮助、Alt+F 搜设置、Alt+S 敬礼默认关，逐个打开）。每行显示注册状态，被其他软件占用会明示冲突；隐藏桌宠或退出时自动注销。网页版仅本页聚焦时可用。': 'Rebind 8 shortcuts at the bottom of Wardrobe (Alt+T toolbox, Alt+Q quiet and Alt+M sound are on by default and work globally; Alt+D summon partner, Alt+R recall, Alt+H help, Alt+F search settings and Alt+S salute start off — enable each one yourself). Every row shows its registration state and conflicts with other apps are called out; hiding or quitting the pet unregisters them. On the web they only work while this page is focused.',
     '新版看点与反馈': "What's new & feedback",
     '帮助中心底部有「新版看点」（更新日志）和「反馈」：反馈文本在本机生成、由你复制发送，应用不会自动上传，里面不含激活码。': 'The bottom of the help center has What\'s new (changelog) and Feedback: the report is generated locally for you to copy and send; the app never uploads it and it contains no activation code.',
     '指南里没写到这个': 'Not covered in the guide',
@@ -660,7 +671,7 @@
     '音效音量': 'SFX volume', '像素音效音量档位': 'Pixel SFX volume level',
     '空闲自动热更': 'Idle auto hot-update', '空闲时自动无感升级（关则只提醒）': 'Silent idle upgrades (off = banner only)',
     '全存档一键导出 / 导入，带校验': 'One-click full-save export/import with checksum',
-    '快捷键自定义': 'Custom shortcuts', '应用内快捷键改绑（不注册全局热键）': 'Rebind in-app shortcuts (no global hotkeys)',
+    '快捷键自定义': 'Custom shortcuts', '全局快捷键改绑与逐个开关（默认只开工具箱/安静/音效）': 'Rebind global shortcuts and toggle each one (only toolbox/quiet/sound on by default)',
     '价值页、7 天试用、激活与解绑': 'Value page, 7-day trial, activation & unbinding',
     '通缉模式强度': 'Wanted mode intensity', '恶作剧三档：关 / 轻 / 闹（默认关）': 'Mischief tiers: off / light / rowdy (off by default)',
     '双宠搭档模式': 'Duo partner mode', '常驻 / 串门、交换主副位、双人戏点播': 'Resident/visiting, swap roles, request duo scenes',
@@ -715,7 +726,9 @@
   Object.assign(DICT, {
     '西部墨镜': 'Western shades', '丹宁蓝围巾': 'Denim-blue scarf',
     '节日红白帽': 'Holiday red-white hat', '掀帽打招呼': 'Tip-hat greeting',
-    '西部摇摆舞': 'Western swing dance', '举爪喵一声': 'Raise a paw and meow'
+    '西部摇摆舞': 'Western swing dance', '举爪喵一声': 'Raise a paw and meow',
+    '小皇冠': 'Little crown', '天使环': 'Angel halo',
+    '像素墨镜': 'Pixel shades', '小嫩芽': 'Little sprout'
   });
   Object.assign(DICT, {
     '+ 喝了一杯': '+ Drank a cup', '专注时间到！': 'Focus time is up!',
@@ -998,6 +1011,9 @@
   });
   // Pattern rules for interpolated strings, applied in order.
   var PATTERNS = [
+    { re: /^外壳 v([\d.]+) · (云端热更|本地离线)$/, to: function (core, m) {
+        return 'Shell v' + m[1] + ' · ' + (m[2] === '云端热更' ? 'Cloud hot update' : 'Local / offline');
+      } },
     { re: /^小镇来信 · 第(\d+)天$/, to: 'Town Letter · Day $1' },
     { re: /^驿站补给包裹 · 第(\d+)天$/, to: 'Station Supply Parcel · Day $1' },
     { re: /^安静勿扰：开$/, to: 'Quiet mode: On' },
@@ -1138,7 +1154,19 @@
         var weather = { '多云': 'Cloudy', '晴': 'Clear', '雨': 'Rain', '雪': 'Snow' };
         return 'Town today: ' + seasons[m[1]] + ' · ' + weather[m[2]] +
           ' (locally derived, not live weather); suppressed in quiet/reduced-motion';
-      } }
+      } },
+    // R44 global shortcut messages.
+    { re: /^「(.+?)」全局快捷键已开启。$/, to: function (core, m) { return 'Global shortcut on: ' + (DICT[m[1]] || m[1]) + '.'; } },
+    { re: /^「(.+?)」全局快捷键已关闭。$/, to: function (core, m) { return 'Global shortcut off: ' + (DICT[m[1]] || m[1]) + '.'; } },
+    { re: /^已清除「(.+?)」的快捷键。$/, to: function (core, m) { return 'Shortcut cleared: ' + (DICT[m[1]] || m[1]) + '.'; } },
+    { re: /^「(.+?)」已改绑为 (.+?)。$/, to: function (core, m) { return (DICT[m[1]] || m[1]) + ' rebound to ' + m[2] + '.'; } },
+    { re: /^「(.+?)」的组合被其他软件占用，全局注册失败；换个组合试试，聚焦桌宠时仍可用。$/, to: function (core, m) { return 'That combo for ' + (DICT[m[1]] || m[1]) + ' is held by another app, so global registration failed; try another combo — it still works while the pet is focused.'; } },
+    { re: /^「(.+?)」全局注册失败，换个组合试试；聚焦桌宠时仍可用。$/, to: function (core, m) { return 'Global registration failed for ' + (DICT[m[1]] || m[1]) + '; try another combo — it still works while the pet is focused.'; } },
+    { re: /^先给「(.+?)」绑一个组合，再打开它。$/, to: function (core, m) { return 'Bind a combo for ' + (DICT[m[1]] || m[1]) + ' first, then turn it on.'; } },
+    { re: /^正在为「(.+?)」改绑：按下带 Ctrl \/ Alt 的组合，Esc 取消。$/, to: function (core, m) { return 'Rebinding ' + (DICT[m[1]] || m[1]) + ': press a combo with Ctrl / Alt, Esc cancels.'; } },
+    { re: /^(.+?) 已被「(.+?)」占用，先给它改绑或清除，再来绑这个。$/, to: function (core, m) { return m[1] + ' is already used by ' + (DICT[m[2]] || m[2]) + '; rebind or clear that one first.'; } },
+    { re: /^快捷键已恢复默认，但「(.+?)」被其他软件占用，全局未注册，换个组合试试。$/, to: function (core, m) { return 'Shortcuts restored to defaults, but ' + m[1].split('、').map(function (x) { return DICT[x] || x; }).join(', ') + ' is held by another app and not registered globally; try another combo.'; } },
+    { re: /^(.+?)全局快捷键开关，当前(开|关)$/, to: function (core, m) { return (DICT[m[1]] || m[1]) + ' global shortcut switch, currently ' + (m[2] === '开' ? 'on' : 'off'); } },
   ];
   root.PetApp = root.PetApp || {};
   root.PetApp.i18nEnDict = DICT;

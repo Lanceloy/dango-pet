@@ -30,7 +30,7 @@ test('r26 i18n: exact dictionary covers chrome, tabs, menus, help', () => {
     '通缉', '导入', '电报站', '邮局', '日常', '陪伴', '进阶',
     '团子随身工具箱', '快捷玩法指南', '我知道啦', '桌面体验偏好',
     '脚底阴影: 开', '安静勿扰: 关', '语言: 中文', '屏幕阅读器播报: 关',
-    '存档备份与恢复', '快捷键自定义（应用内）', '团子邮局', '搭档驿站 · 全部免费',
+    '存档备份与恢复', '快捷键自定义（全局）', '团子邮局', '搭档驿站 · 全部免费',
     '通 缉 模 式', '开启本地电报站', '帮助中心 · 小镇指南'];
   for (const s of must) {
     const out = i18n.translateText(s, DICT, PATTERNS);
@@ -240,9 +240,9 @@ test('r26 wiring: index/app/wardrobe/save-vault/help/changelog', () => {
   assert.match(help, /英文\/德语界面与屏幕阅读器播报/);
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG[0].items;
-  assert.equal(items.length, 30); // R42 appended click-through fix // R36 appended German long-tail two
-  assert.match(items[items.length - 15].zh, /EN 一键切换英文界面/); // R37 shifted
-  assert.match(items[items.length - 15].en, /English interface/);
+  assert.equal(items.length, 31); // R42 appended click-through fix // R36 appended German long-tail two
+  assert.match(items[items.length - 16].zh, /EN 一键切换英文界面/); // R37 shifted
+  assert.match(items[items.length - 16].en, /English interface/);
   const docs = read('docs/changelog.html');
   assert.ok(docs.includes(items[items.length - 6].zh), 'docs changelog synced');
   const css = read('web/css/style.css');

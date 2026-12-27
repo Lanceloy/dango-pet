@@ -29,8 +29,8 @@ function applyPatterns(patterns, dict, text) {
 const t = (s) => applyPatterns(deDict.PATTERNS, deDict.DICT, s);
 
 test('r38 parity: every English pattern has a German twin', () => {
-  assert.equal(enDict.PATTERNS.length, 100);
-  assert.equal(deDict.PATTERNS.length, 100);
+  assert.equal(enDict.PATTERNS.length, 112); // R48 +1 shell status
+  assert.equal(deDict.PATTERNS.length, 112);
   const deSrc = new Set(deDict.PATTERNS.map((p) => String(p.re)));
   for (const p of enDict.PATTERNS) {
     assert.ok(deSrc.has(String(p.re)), 'missing German pattern: ' + String(p.re));
@@ -57,13 +57,13 @@ test('r38 dynamic strings render German', () => {
 test('r38 docs/changelog state the parity honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 6];
+  const item = items[items.length - 7];
   assert.match(item.zh, /德语动态模式补齐/);
   assert.match(item.zh, /46→100/);
   assert.match(item.zh, /剩余中文仅用户自填内容/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
-  assert.match(read('MODULES.md'), /100 条模式规则/);
+  assert.match(read('README.md'), /1194 条词典\+112 条动态模式/);
+  assert.match(read('MODULES.md'), /112 条模式规则/);
 });

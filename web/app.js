@@ -481,6 +481,13 @@
     window.addEventListener('mouseup', () => { panelDrag = null; });
     window.addEventListener('resize', clampPanelPosition);
 
+    // R44: sync global shortcuts at boot (core three by default) —
+    // they must work before the wardrobe tab is ever opened.
+    if (window.PetApp.settingsCare &&
+        typeof window.PetApp.settingsCare.install === 'function') {
+      window.PetApp.settingsCare.install(engineApi);
+    }
+
     if (IS_ELECTRON) {
       window.desktopPet.onToggleToolbox(toggleToolbox);
       window.desktopPet.onResetPet(() => engineApi.resetPetPosition());
@@ -651,6 +658,16 @@
       health.forwardToShell('error', 'bootstrap', err && err.message);
     }
     console.error('[Bootstrap] Startup failed:', err);
+    // R48: in the Electron shell, a bootstrap failure on the remote
+    // bundle (partial deploy) falls back to the bundled local UI via
+    // the shell instead of stranding the user on an error banner.
+    // Old shells lack the channel; local mode shows the banner as-is.
+    if (IS_ELECTRON && window.desktopPet &&
+        typeof window.desktopPet.loadLocalFallback === 'function' &&
+        /^https?:$/i.test(window.location.protocol)) {
+      window.desktopPet.loadLocalFallback();
+      return;
+    }
     const detail = (err && err.message) ? err.message : '未知初始化错误';
     showToastBanner('startup-error-banner', `桌宠启动失败：${detail}`, { isError: true, showReload: true });
     if (IS_ELECTRON && window.desktopPet && window.desktopPet.setIgnoreMouse) {

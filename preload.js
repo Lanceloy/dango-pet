@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('desktopPet', {
   checkHotUpdate: () => ipcRenderer.invoke('check-hot-update'),
   notify: (title, body) => ipcRenderer.send('notify', { title, body }),
   reloadApp: () => ipcRenderer.send('reload-app'),
+  loadLocalFallback: () => ipcRenderer.send('load-local-fallback'),
   reportHealth: (entry) => ipcRenderer.send('report-health', {
     level: entry && typeof entry.level === 'string' ? entry.level : 'info',
     source: entry && typeof entry.source === 'string' ? entry.source : 'renderer',
@@ -34,6 +35,28 @@ contextBridge.exposeInMainWorld('desktopPet', {
     followEnabled: Boolean(state && state.followEnabled)
   }),
   getCursorDiagnostics: () => ipcRenderer.invoke('get-cursor-diagnostics'),
+  // R44 global shortcuts: shape the payload here (main re-validates
+  // against its whitelist); action/state events are plain data.
+  syncShortcuts: (payload) => ipcRenderer.invoke('sync-shortcuts', {
+    entries: (payload && Array.isArray(payload.entries) ? payload.entries : [])
+      .slice(0, 8)
+      .map((e) => ({
+        actionId: e && typeof e.actionId === 'string' ? e.actionId : '',
+        binding: e && typeof e.binding === 'string' ? e.binding : null,
+        enabled: Boolean(e && e.enabled)
+      })),
+    captureSuspended: Boolean(payload && payload.captureSuspended)
+  }),
+  onShortcutAction: (cb) => {
+    const listener = (_e, actionId) => cb(actionId);
+    ipcRenderer.on('shortcut-action', listener);
+    return () => ipcRenderer.removeListener('shortcut-action', listener);
+  },
+  onShortcutsState: (cb) => {
+    const listener = (_e, state) => cb(state);
+    ipcRenderer.on('shortcuts-state', listener);
+    return () => ipcRenderer.removeListener('shortcuts-state', listener);
+  },
   setVolumeKeysEnabled: (enabled) => ipcRenderer.invoke('set-volume-keys-enabled', Boolean(enabled)),
   onVolumeKey: (cb) => {
     const listener = (_e, kind) => cb(kind);

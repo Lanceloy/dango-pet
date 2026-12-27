@@ -260,6 +260,17 @@ window.PetApp = window.PetApp || {};
       }
       ctx.restore();
     }
+    const glowSpriteCache = new Map(); // R48: cached glow sprites
+    function getGlowSprite(key, stops) {
+      let sprite = glowSpriteCache.get(key); if (sprite) return sprite;
+      sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 128;
+      const g = sprite.getContext('2d');
+      const grad = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+      for (const [offset, color] of stops) grad.addColorStop(offset, color);
+      g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+      glowSpriteCache.set(key, sprite); return sprite;
+    }
     // Night deepening: a small lantern beside the pet + warm halo whose
     // strength follows the smooth night factor (R2 theme stays the switch).
     // Quiet suppresses it; reduced-motion keeps it static (no flicker).
@@ -272,14 +283,9 @@ window.PetApp = window.PetApp || {};
       const flicker = prefersReducedMotion ? 1 : 1 + Math.sin(pet.animTime * 7.3) * 0.05;
       const radius = sz * 1.15 * flicker;
       ctx.save();
-      const grad = ctx.createRadialGradient(lx, ly, 4, lx, ly, radius);
-      grad.addColorStop(0, `rgba(255, 196, 96, ${0.34 * env.nightFactor})`);
-      grad.addColorStop(0.55, `rgba(255, 170, 80, ${0.14 * env.nightFactor})`);
-      grad.addColorStop(1, 'rgba(255, 170, 80, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(lx, ly, radius, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = Math.min(1, env.nightFactor);
+      ctx.drawImage(getGlowSprite('night-lantern', [[0, 'rgba(255, 196, 96, 0.34)'], [0.55, 'rgba(255, 170, 80, 0.14)'], [1, 'rgba(255, 170, 80, 0)']]), lx - radius, ly - radius, radius * 2, radius * 2);
+      ctx.globalAlpha = 1;
       // Lantern body: cap, warm glass, base, handle.
       ctx.globalAlpha = Math.min(1, 0.35 + env.nightFactor);
       ctx.fillStyle = '#4A3428';
@@ -1491,9 +1497,9 @@ window.PetApp = window.PetApp || {};
     // Bond is the SAME R4 town bond: skit unlocks read bondLevel and
     // completions grant town bond via applyInteraction('duo_skit').
     // Duo is 100% free (companion layer, never Pro-gated). Default mode
-    // is resident; first summon asks resident-vs-visit once. No global
-    // shortcut is registered (IDE/IME conflict surface); summon via
-    // context menu / duo station. Dual custom-PNG is not supported in
+    // is resident; first summon asks resident-vs-visit once. The summon
+    // shortcut is off by default (IDE/IME surface; R44 opt-in per row
+    // in the wardrobe); summon via menu/station. Dual PNG unsupported in
     // v1: at most one imported PNG on screen (primary XOR secondary).
     const duoApi = (window.PetApp && window.PetApp.duoEngine) || null;
     const duoScriptsData = (window.PetApp && window.PetApp.duoScripts) || null;
@@ -1910,6 +1916,8 @@ window.PetApp = window.PetApp || {};
         ctx.save();
         ctx.globalAlpha = Number.isFinite(prop.alpha) ? prop.alpha : 1;
         if (prop.rot) { ctx.translate(x, y); ctx.rotate(prop.rot); ctx.translate(-x, -y); }
+        // R48: scale prop geometry with the pet (glow keeps radius).
+        if (prop.id !== 'sunset_glow' && userScale !== 1) { ctx.translate(x, y); ctx.scale(userScale, userScale); ctx.translate(-x, -y); }
         if (prop.id === 'sheriff_hat') {
           ctx.fillStyle = '#8a5a33'; ctx.fillRect(x - 26, y - 6, 52, 7);
           ctx.fillStyle = '#a06a3b'; ctx.fillRect(x - 16, y - 20, 32, 15);
@@ -1948,11 +1956,7 @@ window.PetApp = window.PetApp || {};
             ctx.stroke();
           }
         } else if (prop.id === 'sunset_glow') {
-          const grad = ctx.createRadialGradient(x, y - 30, 8, x, y - 30, 130);
-          grad.addColorStop(0, 'rgba(224,138,76,0.32)');
-          grad.addColorStop(1, 'rgba(224,138,76,0)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(x - 140, y - 170, 280, 175);
+          ctx.drawImage(getGlowSprite('sunset', [[0, 'rgba(224,138,76,0.32)'], [1, 'rgba(224,138,76,0)']]), x - 140, y - 170, 280, 175);
         }
         ctx.restore();
       }
@@ -3502,11 +3506,7 @@ window.PetApp = window.PetApp || {};
         if (prop.id === 'acc_oil_lantern') {
           const hour = new Date().getHours();
           if (hour >= 19 || hour < 7) {
-            const g = ctx.createRadialGradient(px, py - 14 * u, 2, px, py - 14 * u, 44 * u);
-            g.addColorStop(0, 'rgba(232,163,61,0.35)');
-            g.addColorStop(1, 'rgba(232,163,61,0)');
-            ctx.fillStyle = g;
-            ctx.fillRect(px - 44 * u, py - 58 * u, 88 * u, 88 * u);
+            ctx.drawImage(getGlowSprite('oil-lantern', [[0, 'rgba(232,163,61,0.35)'], [1, 'rgba(232,163,61,0)']]), px - 44 * u, py - 58 * u, 88 * u, 88 * u);
           }
         }
       }

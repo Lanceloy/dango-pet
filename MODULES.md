@@ -8,27 +8,28 @@
 
 | 文件 | 行数 | 职责 |
 |---|---:|---|
-| `main.js` | 1784 | Electron 主进程：窗口/置顶/穿透、热更新校验与回退、IPC、托盘、自启、R24 显示器选择+跟随光标所在屏（默认关）、R25 崩溃恢复（render-process-gone/无响应自动重载守卫）+脱敏限量诊断日志+report-health IPC |
-| `preload.js` | 70 | contextBridge 安全桥（desktopPet API） |
+| `main.js` | 1890 | Electron 主进程：窗口/置顶/穿透、热更新校验与回退、IPC、托盘、自启、R24 显示器选择+跟随光标所在屏（默认关）、R25 崩溃恢复（render-process-gone/无响应自动重载守卫）+脱敏限量诊断日志+report-health IPC、R44 全局快捷键注册/注销生命周期（隐藏/重载/挂起注销，显示恢复） |
+| `preload.js` | 97 | contextBridge 安全桥（desktopPet API） |
 | `status-hook-server.js` | 976 | R5 本地状态入口服务器（127.0.0.1、token、限流） |
-| `web/app.js` | 638 | 启动编排：模块完整性校验+缓存击穿重试（覆盖 index.html 全部 60 脚本，含十页签/内置角色/cursor-follow/health-log）、R25 启动时间线+并行重试/可选角色探针与存档初始化重叠+主循环 fatal 横幅、工具箱外壳、拖拽、R26/R27 三语宿主（中/英/德循环、内容整包切换） |
+| `shortcut-registry.js` | 236 | R44 壳层全局快捷键注册表（需重打包 EXE）：动作白名单+绑定格式严格校验、globalShortcut 注册/冲突明示/注销只释放自有组合、desired 状态跨隐藏/重载保留；默认只开工具箱/安静/音效，其余逐个 opt-in |
+| `web/app.js` | 668 | 启动编排：模块完整性校验+缓存击穿重试（覆盖 index.html 全部 60 脚本，含十页签/内置角色/cursor-follow/health-log）、R25 启动时间线+并行重试/可选角色探针与存档初始化重叠+主循环 fatal 横幅、工具箱外壳、拖拽、R26/R27 三语宿主（中/英/德循环、内容整包切换） |
 | `web/index.html` | 159 | 入口页：CSP、画布/气泡/工具箱 DOM、经典脚本加载序（见下） |
 | `web/engine/i18n.js` | 348 | R26/R27 国际化纯逻辑+DOM 翻译宿主（UMD）：zh/en/de 三语 locale 循环、精确词典+模式规则翻译、chrome 根节点 MutationObserver 翻译层（WeakMap 原文恢复、en↔de 直切回源重译、微任务调度防闪烁、气泡/用户内容不译、data-i18n-skip） |
 | `web/engine/a11y-announcer.js` | 247 | R26/R27 屏幕阅读器播报纯逻辑（UMD）：状态快照跃迁判定（心情/精力档位、亲密度升级、休息、空间玩法、电报 waiting/error/done）、polite 节流去重、assertive 仅重要提醒、安静抑制、三语模板+画布 aria-label 摘要 |
-| `web/data/i18n-en.js` | 1149 | R26/R27 英文词典数据：1178 条精确词条（chrome/十页签/菜单/帮助中心/设置搜索+R27 来信/明信片/徽章/商店目录等渲染内容）+模式规则（计数/名字/on-off/邮件标题） |
-| `web/data/i18n-de.js` | 1294 | R27 德语词典：1179 条（chrome/页签/菜单/日常工具/偏好标签+R29 全部 30 封小镇来信+R30 商店目录/明信片收藏/徽章称号/小镇与邮局页签+R31 帮助七章长文与 index 快捷指南+R35 换装偏好/设置存档/导入页长尾+R36 电报站/搭档驿站/通缉恶作剧长尾+R37 剩余长尾收尾（英文已覆盖全覆盖），键全部 ⊆ 英文词典防漂移）+100 条模式规则（R38 与英文等量）；台词走 dialogue-de 核心池+content-de 内容包、分享卡绘字三语 |
+| `web/data/i18n-en.js` | 1172 | R26/R27 英文词典数据：1193 条精确词条（chrome/十页签/菜单/帮助中心/设置搜索+R27 来信/明信片/徽章/商店目录等渲染内容）+模式规则（计数/名字/on-off/邮件标题） |
+| `web/data/i18n-de.js` | 1318 | R27 德语词典：1194 条（chrome/页签/菜单/日常工具/偏好标签+R29 全部 30 封小镇来信+R30 商店目录/明信片收藏/徽章称号/小镇与邮局页签+R31 帮助七章长文与 index 快捷指南+R35 换装偏好/设置存档/导入页长尾+R36 电报站/搭档驿站/通缉恶作剧长尾+R37 剩余长尾收尾（英文已覆盖全覆盖），键全部 ⊆ 英文词典防漂移）+112 条模式规则（R38 与英文等量，R44 +11）；台词走 dialogue-de 核心池+content-de 内容包、分享卡绘字三语 |
 | `web/engine/health-log.js` | 377 | R25 崩溃恢复+诊断纯逻辑（UMD，渲染层与主进程共用）：有界环形日志+指纹去重、脱敏（密钥/数据URL/家目录）、帧耗时直方图、启动时间线、自动重载守卫（3次/10分钟）、反馈诊断报告；浏览器侧装 window error/unhandledrejection 记录器 |
 | `web/engine/perf-budget.js` | 94 | R10 性能预算单一事实源：帧率档/粒子/缓存/mesh 上限/tick 与内存预算 |
-| `web/engine/storage.js` | 247 | 持久化适配（Electron IPC / localStorage）+ R21 snapshot/applyRestore 存档备份接缝 |
+| `web/engine/storage.js` | 255 | 持久化适配（Electron IPC / localStorage）+ R21 snapshot/applyRestore 存档备份接缝 |
 | `web/engine/icon-set.js` | 154 | R17 暖棕 SVG 图标集（UMD 纯数据）：79 图标 currentColor、页签映射，emoji 退出 UI |
 | `web/engine/storybook-finish.js` | 303 | R17 角色绘本化 finish：暖棕描边/水彩洗/纸纹/贴纸白边三档，精灵帧超采样缓存 |
-| `web/engine/commerce.js` | 245 | R16 商业化单一事实源（UMD 纯逻辑）：免费/Pro 边界、定价占位（待拍板）、7 天试用规则、更新日志、反馈文本生成 |
+| `web/engine/commerce.js` | 262 | R16 商业化单一事实源（UMD 纯逻辑）：免费/Pro 边界、定价占位（待拍板）、7 天试用规则、更新日志、反馈文本生成 |
 | `web/engine/license.js` | 691 | Pro 授权状态机与复检 + R16 本地试用（hasProAccess=付费或试用，isPro 仍付费专属） |
 | `web/engine/audio.js` | 228 | R20 程序化像素音效（UMD）：18 声目录/默认关/主增益音量/音量键联动/声部上限 |
 | `web/engine/expression.js` | 236 | R20 表情谱纯逻辑（UMD）：眼形/眉/嘴连续参数、情绪锚点、静息脸（心情/精力）、包络混合、分参数平滑 |
 | `web/engine/sprite-anchors.js` | 760 | 锚点估计/姿态形变纯逻辑 |
 | `web/engine/pseudo-rig.js` | 599 | R14 伪骨骼网格变形（区域标定/RBF 位移场/网格绘制）+步态分级+速度追踪 |
-| `web/engine/sprite-maps.js` | 91 | R10 自 sprite-renderer 拆出：通用配件/情绪叠层像素图与色板（纯数据） |
+| `web/engine/sprite-maps.js` | 135 | R10 自 sprite-renderer 拆出：通用配件/情绪叠层像素图与色板（纯数据）；R47 通用配件 2x 密度重绘（墨镜 28x10/嫩芽 16x12/皇冠 22x12/光环 24x10，足迹锚点不变） |
 | `web/engine/sprite-renderer.js` | 2149 | 精灵绘制：LRU 缓存、轮廓扫描、伪骨骼网格/切片果冻变形、配件/叠层绘制 |
 | `web/engine/cursor-follow.js` | 149 | 光标跟随纯逻辑 |
 | `web/engine/display-layout.js` | 255 | R24 多显示器/DPI 几何纯逻辑（UMD，渲染层与主进程共用）：DPR 上限 3+背板像素预算、切屏比例迁移（边缘/地面锚定、副宠保间距翻边）、面板/菜单/气泡定位、跟随光标所在屏停留判定 |
@@ -51,7 +52,7 @@
 | `web/engine/pet-helpers.js` | 172 | R10 自 pet-engine 拆出：版本比较/日期解析/雷电几何等纯函数 |
 | `web/engine/fx-sprites.js` | 194 | R10 自 pet-engine 拆出：食物/粒子像素绘制器（ctx 注入工厂） |
 | `web/engine/menu-bubble.js` | 352 | R18 自 pet-engine 拆出：右键菜单 DOM（构建/激活/定位/键盘导航/焦点恢复）+ 语音气泡 DOM（say/定位/定时），host live getter 注入，逐字搬移 |
-| `web/engine/hot-update.js` | 299 | R32 自 pet-engine 拆出：云端热更新静默轮询+横幅（版本抓取 256KB 封顶/壳过旧守卫/安全自动重载/30 分钟轮询），host live getter 注入，逐字搬移 |
+| `web/engine/hot-update.js` | 303 | R32 自 pet-engine 拆出：云端热更新静默轮询+横幅（版本抓取 256KB 封顶/壳过旧守卫/安全自动重载/30 分钟轮询），host live getter 注入，逐字搬移 |
 | `web/engine/pack-host.js` | 218 | R41 自 pet-engine 拆出：R8 宠物包宿主接线（安装/启用/卸载/快照/boot 注册 177 行逐字搬移），host live getter 注入，packVoiceByCharId 经 getter 暴露 |
 | `web/engine/pet-engine.js` | 6709 | 宿主引擎：主循环（R25 单帧异常自愈+帧耗时统计）/物理/渲染编排/各子系统接线（god 文件，持续拆分中） |
 | `web/data/dialogue-pools.js` | 2437 | 核心台词池（双声线+neutral） |
@@ -69,9 +70,9 @@
 | `web/characters/cowboy-panda.js` | 865 | 内置角色：牛仔熊猫（团子） |
 | `web/characters/pixel-cat/character.js` | 59 | 内置角色：像素橘猫（橘子） |
 | `web/tools/registry.js` | 382 | 工具箱页签注册/生命周期 + R15 IA（分组/搜索/置顶/常用） |
-| `web/engine/first-run.js` | 366 | R15 首次体验纯逻辑：入镇仪式状态机/页签 IA 目录/帮助中心目录/空状态文案 |
-| `web/engine/save-vault.js` | 544 | R21 产品守成纯逻辑（UMD）：全存档备份格式+CRC32 校验/恢复计划（license 凭证排除）+ 设置搜索目录 + 应用内快捷键目录/校验/匹配（不注册全局热键） |
-| `web/tools/settings-care.js` | 524 | R21 宿主（非页签）：换装页设置搜索框 + 存档备份/恢复预览二段确认 + 快捷键改绑捕获与应用内分发 |
+| `web/engine/first-run.js` | 367 | R15 首次体验纯逻辑：入镇仪式状态机/页签 IA 目录/帮助中心目录/空状态文案 |
+| `web/engine/save-vault.js` | 620 | R21 产品守成纯逻辑（UMD）：全存档备份格式+CRC32 校验/恢复计划（license 凭证排除）+ 设置搜索目录 + 快捷键目录/校验/匹配 + 逐个开关与零打扰默认（R44 全局注册在壳层） |
+| `web/tools/settings-care.js` | 747 | R21 宿主（非页签）：换装页设置搜索框 + 存档备份/恢复预览二段确认 + 快捷键改绑捕获、全局同步与聚焦回退分发（R44） |
 | `web/tools/guide-ui.js` | 615 | R15 入镇仪式卡+帮助中心+空状态组件（非页签宿主）；R16 帮助中心加更新日志/反馈面板 |
 | `web/tools/pomodoro.js` | 627 | 页签：巡逻番茄钟 |
 | `web/tools/water.js` | 270 | 页签：酒馆喝水 |
@@ -82,8 +83,8 @@
 | `web/tools/duo-station.js` | 736 | 页签：搭档驿站（R6） |
 | `web/tools/mischief.js` | 343 | 页签：通缉模式（R7） |
 | `web/tools/post-office.js` | 1193 | 页签：团子邮局（R8 明信片/GIF/宠物包） |
-| `web/tools/importer.js` | 1140 | 页签：导入（图片/精灵表/宠物包） |
-| `web/css/style.css` | 4304 | 绘本西部小镇设计系统样式（昼夜主题） |
+| `web/tools/importer.js` | 1251 | 页签：导入（图片/精灵表/宠物包） |
+| `web/css/style.css` | 4376 | 绘本西部小镇设计系统样式（昼夜主题） |
 | `scripts/release-manifest.mjs` | 95 | 发布清单生成/校验（SHA-256，排除自用 IP；重生成时删除失效旧签名并警告） |
 | `scripts/sign-manifest.mjs` | 132 | R39 Ed25519 清单签名/校验：载荷覆盖 version/minShellVersion/indexSha256/逐文件哈希（与 main.js 逐字节一致、黄金向量锁死），私钥只从 CI secret 或仓库外文件读、拒绝仓库内私钥，不生成真实密钥；壳上限 256 文件（旧 64 已小于真实清单 73） |
 | `scripts/anim-qa.mjs` | 279 | R33 动效实机前可验证门禁（零依赖只读）：弹簧 dt 矩阵/跨帧率一致、反应包络连续性+needsFullFrame 不变量、步态相位与参数扫频连续、表情连续、确定性姿态回放哈希、导演 tick 预算，`npm run anim` / `--json` |

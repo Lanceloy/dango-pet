@@ -97,5 +97,5 @@ test('r22 changelog: in-app catalog and docs page agree verbatim', () => {
   assert.ok(C.CHANGELOG[0].items.some((i) => /守夜人/.test(i.zh)));
   assert.ok(C.CHANGELOG[0].items.some((i) => /走出小镇/.test(i.zh)));
   assert.ok(C.CHANGELOG[0].items.some((i) => /小镇说外语/.test(i.zh))); // R27
-  assert.match(C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 11].zh, /商店与明信片说德语/); // R39 shifted
+  assert.match(C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 12].zh, /商店与明信片说德语/); // R39 shifted
 });

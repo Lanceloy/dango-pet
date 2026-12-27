@@ -280,10 +280,10 @@
       Object.freeze({ title: '导入自己的图', body: '「导入」点击、拖入或 Ctrl+V 粘贴图片/精灵图上桌，自动去底与锚点标定；单张图有伪骨骼网格变形，头、眼、耳、尾、四肢各自会动，步态随速度分级。', tabId: 'importer', keywords: '导入 图片 精灵图 粘贴 自定义' }),
       Object.freeze({ title: '搜设置', body: '「换装」顶部有设置搜索框，搜「安静」「音效」「备份」就能直达对应开关并闪烁定位，不用翻页签。', tabId: 'wardrobe', keywords: '搜设置 设置搜索 找不到开关 定位' }),
       Object.freeze({ title: '存档备份与恢复', body: '「换装」底部一键导出全存档（伙伴/小镇/工具/自定义角色/宠物包/偏好），文件带校验；恢复前先预览、二段确认，恢复后自动重启。Pro 激活与试用不随备份迁移，备份文件里不放任何凭证。', tabId: 'wardrobe', keywords: '备份 恢复 存档 导出 导入 迁移 换机 重装 backup' }),
-      Object.freeze({ title: '自定义快捷键', body: '「换装」底部可改绑 8 个应用内快捷键（默认 Alt+T 开关工具箱、Alt+Q 安静、Alt+M 音效、Alt+D 召唤搭档、Alt+R 召回、Alt+H 帮助、Alt+F 搜设置、Alt+S 敬礼）。只在桌宠窗口聚焦时生效，不注册全局热键，不抢其他软件按键；输入框里打字不会触发。', tabId: 'wardrobe', keywords: '快捷键 热键 改绑 alt 键盘 shortcut' }),
+      Object.freeze({ title: '自定义快捷键', body: '「换装」底部可改绑 8 个快捷键（Alt+T 开关工具箱、Alt+Q 安静、Alt+M 音效默认开启且全局生效；Alt+D 召唤搭档、Alt+R 召回、Alt+H 帮助、Alt+F 搜设置、Alt+S 敬礼默认关，逐个打开）。每行显示注册状态，被其他软件占用会明示冲突；隐藏桌宠或退出时自动注销。网页版仅本页聚焦时可用。', tabId: 'wardrobe', keywords: '快捷键 热键 改绑 alt 键盘 shortcut' }),
       Object.freeze({ title: '像素音效（默认关）', body: '18 声程序化像素音效默认关，不会突然出声；工具箱右上角喇叭或「换装」里开启，可调音量。开启音量键反应后，系统音量键同步调音效音量、静音键开关音效；番茄闹钟也受此开关控制。', tabId: 'wardrobe', keywords: '音效 声音 静音 音量 sfx 闹钟' }),
       Object.freeze({ title: '绘本描边与表情', body: '「换装」偏好里可切角色画风：绘本描边（默认，暖棕墨线+水彩洗）/贴纸白边/原像素。它的眼形、眉毛、嘴形会随心情、精力和动作连续变化，导入的图片也有伪骨骼变形（头眼耳尾四肢各自会动）。', tabId: 'wardrobe', keywords: '绘本描边 贴纸白边 原像素 画风 表情 伪骨骼 finish' }),
-      Object.freeze({ title: '键盘操作', body: '页签可用 ←/→/Home/End 移动；Esc 先关帮助、再关工具箱；搜索框里回车打开第一个匹配页签；应用内快捷键可在换装页改绑。', keywords: '键盘 快捷键 esc 方向键 无障碍' }),
+      Object.freeze({ title: '键盘操作', body: '页签可用 ←/→/Home/End 移动；Esc 先关帮助、再关工具箱；搜索框里回车打开第一个匹配页签；全局快捷键可在换装页改绑与逐个开关。', keywords: '键盘 快捷键 esc 方向键 无障碍' }),
       Object.freeze({ title: '英文/德语界面与屏幕阅读器播报', tabId: 'wardrobe', keywords: '语言 英文 english 德语 deutsch german 无障碍 屏幕阅读器 播报 aria language accessibility', body: '工具箱右上角语言按钮或换装偏好循环切换中文 / English / Deutsch。英文为全界面加全内容：台词、双人戏、恶作剧、来信、明信片与商店目录都有英文；德语为核心界面（页签/菜单/日常工具/偏好标签）加全内容台词（190 句核心池、双人戏、恶作剧、季节/节日、喂食反应与 30 封来信），商店目录、12 张明信片收藏、小镇与邮局页签、帮助中心七章长文与快捷玩法指南也已全部德语，明信片/通缉令/小镇周报绘字中英德三语同步、邮局预设下拉切语言实时刷新。屏幕阅读器播报默认关，在换装偏好开启后，心情/精力/亲密度/休息与任务等待/出错会通过 aria-live 播报（中/英/德三语），安静勿扰时只播重要提醒。' })
     ]) }),
     Object.freeze({ id: 'share', title: '分享与进阶', items: Object.freeze([

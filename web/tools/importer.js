@@ -260,6 +260,69 @@ window.PetApp.tools.register({
       return url;
     }
 
+    // R48: sniff magic bytes + header dimensions BEFORE decode.
+    // file.type is extension-derived, so an SVG/GIF/exe renamed to
+    // .png passed the type gate, and a decompression bomb (tiny file,
+    // 16000x16000 canvas) was only rejected AFTER the browser had
+    // already allocated the full bitmap. Header dims let us reject
+    // both up front. Returns {type,width,height} or null.
+    function sniffImageHeader(bytes) {
+      if (!bytes || bytes.length < 16) return null;
+      const u32be = (o) => ((bytes[o] << 24) | (bytes[o + 1] << 16) |
+        (bytes[o + 2] << 8) | bytes[o + 3]) >>> 0;
+      // PNG: 8-byte magic, IHDR width/height at 16/20
+      if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e &&
+          bytes[3] === 0x47 && bytes[12] === 0x49 && bytes[13] === 0x48 &&
+          bytes[14] === 0x44 && bytes[15] === 0x52) {
+        return { type: 'image/png', width: u32be(16), height: u32be(20) };
+      }
+      // JPEG: SOI, then walk markers to SOF0/1/2 for dimensions
+      if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+        let o = 2;
+        while (o + 9 < bytes.length) {
+          if (bytes[o] !== 0xff) return null;
+          const marker = bytes[o + 1];
+          if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+            return { type: 'image/jpeg',
+              height: (bytes[o + 5] << 8) | bytes[o + 6],
+              width: (bytes[o + 7] << 8) | bytes[o + 8] };
+          }
+          if (marker === 0xd9 || marker === 0xda) break;
+          const segLen = (bytes[o + 2] << 8) | bytes[o + 3];
+          if (segLen < 2) return null;
+          o += 2 + segLen;
+        }
+        return { type: 'image/jpeg', width: 0, height: 0 };
+      }
+      // WebP: RIFF....WEBP + VP8 / VP8L / VP8X chunk
+      if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 &&
+          bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 &&
+          bytes[10] === 0x42 && bytes[11] === 0x50) {
+        const tag = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+        const le24 = (o) => bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16);
+        if (tag === 'VP8X' && bytes.length >= 30) {
+          return { type: 'image/webp', width: le24(24) + 1, height: le24(27) + 1 };
+        }
+        if (tag === 'VP8L' && bytes.length >= 25) {
+          const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+          return { type: 'image/webp',
+            width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+        }
+        if (tag === 'VP8 ' && bytes.length >= 30) {
+          return { type: 'image/webp',
+            width: (bytes[26] | (bytes[27] << 8)) & 0x3fff,
+            height: (bytes[28] | (bytes[29] << 8)) & 0x3fff };
+        }
+        return { type: 'image/webp', width: 0, height: 0 };
+      }
+      return null;
+    }
+    function headerDimsTooBig(sniff) {
+      return Boolean(sniff && sniff.width > 0 && sniff.height > 0 &&
+        (sniff.width > MAX_IMAGE_DIM || sniff.height > MAX_IMAGE_DIM ||
+         sniff.width * sniff.height > MAX_IMAGE_PIXELS));
+    }
+
     function hasHighConfidenceWhiteBg(sourceImg) {
       try {
         const probe = normalizeImage(sourceImg, 96);
@@ -614,14 +677,32 @@ window.PetApp.tools.register({
       }
       const seq = ++loadSeq;
       beginLoading();
-      const reader = new FileReader();
-      reader.onerror = () => {
+      // R48: read bytes first, sniff magic + header dims, only then
+      // decode. A renamed SVG/GIF/exe or a decompression bomb is
+      // rejected before the browser allocates a full bitmap.
+      const readBytes = (typeof file.arrayBuffer === 'function')
+        ? file.arrayBuffer()
+        : new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result);
+            r.onerror = reject;
+            r.readAsArrayBuffer(file);
+          });
+      readBytes.then((buf) => {
         if (seq !== loadSeq) return;
-        endLoading();
-        setStatus('读取图片文件失败，请检查文件是否损坏', true);
-      };
-      reader.onload = () => {
-        if (seq !== loadSeq) return;
+        const sniff = sniffImageHeader(new Uint8Array(buf));
+        if (!sniff) {
+          endLoading();
+          setStatus('文件内容不是有效的 PNG/WebP/JPEG（扩展名与内容不符，或文件已损坏）', true);
+          return;
+        }
+        if (headerDimsTooBig(sniff)) {
+          endLoading();
+          setStatus('图片分辨率过高（单边上限 8192px，总像素上限 2500 万），请缩小后再导入', true);
+          return;
+        }
+        const objectUrl = URL.createObjectURL(
+          new Blob([buf], { type: sniff.type }));
         const img = new Image();
         img.onerror = () => {
           if (seq !== loadSeq) return;
@@ -640,7 +721,16 @@ window.PetApp.tools.register({
             setStatus('图片分辨率过高（单边上限 8192px，总像素上限 2500 万），请缩小后再导入', true);
             return;
           }
-          const nextDataUrl = encodeNormalizedCanvas(img);
+          let nextDataUrl = '';
+          try {
+            nextDataUrl = encodeNormalizedCanvas(img);
+          } catch (_) {
+            // R48: tainted-canvas / encode failure used to throw out
+            // of onload, leaving the loading state stuck forever.
+            endLoading();
+            setStatus('图片预处理失败（可能包含不支持的内容），请换一张试试', true);
+            return;
+          }
           if (nextDataUrl.length > MAX_DATA_URL_LEN) {
             endLoading();
             setStatus('编码后的图片超过 3MB 上限，请使用更小尺寸的图片', true);
@@ -715,9 +805,16 @@ window.PetApp.tools.register({
           };
           normImg.src = nextDataUrl;
         };
-        img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
+        const prevOnload = img.onload;
+        const prevOnerror = img.onerror;
+        img.onload = () => { URL.revokeObjectURL(objectUrl); prevOnload(); };
+        img.onerror = () => { URL.revokeObjectURL(objectUrl); prevOnerror(); };
+        img.src = objectUrl;
+      }).catch(() => {
+        if (seq !== loadSeq) return;
+        endLoading();
+        setStatus('读取图片文件失败，请检查文件是否损坏', true);
+      });
     }
 
     // Local-only anchor estimation (in-browser 64x64 alpha scan; never uploads or blocks import)
@@ -1033,6 +1130,20 @@ window.PetApp.tools.register({
           // frame geometry is rescaled to the normalized sheet.
           const rawSheet = typeof candidate.sheetDataUrl === 'string' ? candidate.sheetDataUrl : '';
           if (!rawSheet) throw new Error('角色包缺少图片数据');
+          // R48: same pre-decode sniff for pack images (base64 prefix
+          // is enough for magic + header dims).
+          const b64 = rawSheet.replace(/^data:[^,]*,/, '').slice(0, 4096);
+          let packSniff = null;
+          try {
+            const bin = atob(b64);
+            const head = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) head[i] = bin.charCodeAt(i);
+            packSniff = sniffImageHeader(head);
+          } catch (_) { packSniff = null; }
+          if (!packSniff) throw new Error('角色包图片不是有效的 PNG/WebP/JPEG，已拒绝导入');
+          if (headerDimsTooBig(packSniff)) {
+            throw new Error('角色包图片分辨率过高（单边上限 8192px，总像素上限 2500 万），已拒绝导入');
+          }
           beginLoading();
           const packImg = new Image();
           packImg.onerror = () => {

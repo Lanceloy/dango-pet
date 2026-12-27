@@ -36,9 +36,9 @@ test('r35 harvest: wardrobe/settings/importer keys all German', () => {
   assert.ok(harvested >= 176, 'harvest sanity: ' + harvested);
 });
 
-test('r35 dictionary integrity: 1179 entries, subset of English', () => {
-  assert.equal(Object.keys(deDict.DICT).length, 1179);
-  assert.equal(deDict.PATTERNS.length, 100);
+test('r35 dictionary integrity: 1194 entries, subset of English', () => {
+  assert.equal(Object.keys(deDict.DICT).length, 1194);
+  assert.equal(deDict.PATTERNS.length, 112);
   for (const [k, v] of Object.entries(deDict.DICT)) {
     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
     assert.ok(noCjk(v), 'CJK value for ' + k.slice(0, 24));
@@ -58,15 +58,15 @@ test('r35 terminology: no Sticker-Rand / Werkzeugkiste drift', () => {
 test('r35 docs/changelog state the long-tail honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 9]; // R36 appended after
+  const item = items[items.length - 10]; // R36 appended after
   assert.match(item.zh, /德语长尾补全一/);
   assert.match(item.zh, /668→844/);
   assert.match(item.zh, /电报站\/搭档\/通缉页长尾仍待补/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
+  assert.match(read('README.md'), /1194 条词典\+112 条动态模式/);
   assert.match(read('README.md'), /换装偏好\/设置存档\/导入页\/电报站\/搭档驿站\/通缉恶作剧\/Pro价值页\/快捷键\/剧目名长尾/); // R36 extended
-  assert.match(read('MODULES.md'), /1179 条/);
+  assert.match(read('MODULES.md'), /1194 条/);
   assert.match(read('web/tools/wardrobe.js'), /换装\/设置\/导入页与全内容台词/);
 });

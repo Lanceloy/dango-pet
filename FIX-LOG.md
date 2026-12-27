@@ -529,3 +529,20 @@
 - 根因：isInteractivePoint 命中清单漏 ceremony-overlay（面板外浮层），点击穿透到桌面；help-overlay 在面板内被面板矩形覆盖未暴露。修复：INTERACTIVE_UI_IDS 清单（ceremony/help/update-banner/三错误横幅）统一 lookup，r43 测试扫描 index.html role=dialog/menu 表面断言全在清单内，防同类漏网（规矩卡/确认框在面板内、气泡 pointer-events none 已核）。
 - UX：默认只露核心五页签（专注/喝水/待办/换装/小镇，酒馆喝水改名喝水防截断）+「更多」展开搭档/通缉/导入/电报站/邮局；分组小标签（日常/陪伴/进阶）删除；置顶与常用保留，搜索直达折叠页签，激活折叠页签（深链/常用/搜索）自动展开，展开状态持久化 toolbox.moreOpen.v1 并登记存档目录；键盘方向键只走可见页签，更多钮 aria-expanded；三语词条同步（词典 1175→1179）。验收标准：新用户 10 秒内完成最常用操作且不被面板吓退。
 - 验证：Electron+Xvfb 真实输入点击入镇开始（进起名步）/关闭钮/稍后再说全响应；默认页签恰五核心、更多展开十页签、搜索邮局直达，console 零错误；改前/改后/展开截图存 goals/dango-pet/hidden_files/r43-qa/。全量 520/520，冒烟 24/24，manifest 74 文件 OK，版本戳 20261227-170000，zip av 版。云端同步仍 Lance 手动推（GitHub 写权限未授），patch 已备。
+
+## R47（2026-12-27）通用配件 2x 密度 + 出货角色可装备
+- 目标：sprite-maps 通用配件（halo/crown/墨镜/嫩芽）密度提升与 R45 新形象匹配，像素硬边，锚点不破。Gemini neon-medium 出图初稿，Rick 修对称/行长/色板后施工（独立副本 dango-r47-bugs，未 push、IP 不进包、未打包 zip，父级整合）。
+- 配件图 2x：墨镜 14x5→28x10（镜框 rim/对角反光带/镜片明暗）、嫩芽 8x6→16x12（叶脉/高光/茎）、皇冠 11x6→22x12（尖顶圆珠/宝石/带阴影）、光环 12x5→24x10（内阴影/角闪光）；色板 5-8 色全不透明硬边，皇冠/光环/嫩芽镜像对称。renderer 像素单位按图宽反比缩放（legacy 足迹 8/11/12 p 单位与全部锚点偏移逐字不变），重叠量按比例防 2x 变胖；墨镜列数改由图长导出（原硬编码 14）。
+- 审计发现死功能：通用配件此前只有自用 IP 角色定义，出货角色（牛仔/像素猫/导入图）全装不上，程序化绘制分支也不画。修复：牛仔+像素猫配件清单加四件（标签三语入词典，词典 en 1193→1197/de 1190→1194），两角色 authored accessoryAnchors（像素猫 alpha 眼位估计落鼻尖，截图校准 y 0.42），程序化分支+缩略图走 drawUniversalAccessories；导入图维持 2026-12-26 瘦身决定不加。牛仔换装微调 UI 仍仅 spritesheet（锚点 authored 固定）。
+- 验证：Electron+Xvfb 截图牛仔皇冠+墨镜/光环+嫩芽、像素猫皇冠+墨镜锚点准，console 零错误；新增 r47 测试 3 项。
+
+## R48（2026-12-27）全面排 bug
+- 点击穿透：全部 fixed 表面清单复查（pill/panel/菜单/仪式/帮助/更新横幅/三错误横幅在命中清单，气泡 pointer-events none，browser-taskbar Electron 隐藏），r48 测试扫描 index dialog/menu 防漏网；未发现新漏面。
+- 存档：①损坏只有 .corrupt 备份、进度全清 → last-good .bak（每次写前轮转上一好文件，轮转前校验可解析防毒化，损坏/缺失主文件从 .bak 恢复；截断/数组根/__proto__/坏 scale/坏 characterId 播种真测 + .bak 恢复端到端实证 scale/名字保留）。②storage 异步 flush 竞态误清 dirty（退出丢写）→ writeGen 代次守卫。
+- 双宠：resident 播种自动入场真测正常；道具不随 userScale 缩放（0.5 时帽子与宠同宽）→ 按 userScale 缩放（光晕除外）。
+- 导入异常图：file.type 扩展名伪装（SVG/GIF/exe 改 .png）与解压炸弹（小文件 16000x16000 先解码后拒绝）→ 解码前魔数+头尺寸嗅探（PNG IHDR/JPEG SOF/WebP VP8·VP8L·VP8X），直导与宠物包双路；encode 抛错未捕获卡 loading → 兜底报错。真测：SVG 伪装/炸弹/0 字节拒绝、正常 PNG 加载，console 零错误。
+- 热更新失败回退：applyUpdate 未等异步 flush 就 reload（丢最新状态）→ flushSync 优先；远程 HTML 加载但子资源失败只剩错误横幅且重试仍打坏远程 → bootstrap 失败经新 IPC load-local-fallback 回退本地包（旧壳无通道走原横幅，60s 防循环；HTTPS 限制下本地未做真远程实测，源级测试锁定）。
+- 三语残留：十页签 en/de 全收割，残留仅专名与语言钮「中」；发现外壳状态行「外壳 vX · 本地离线/云端热更」未译 → en/de 各加动态模式（111→112 等量）。
+- idle CPU：CDP Profiler 6s idle 80.2% 空闲，drawImage 约 10%（绘本描边，R42 已优化，帧率档位不动防僵硬）；夜灯/夕阳/油灯三处每帧 createRadialGradient → 缓存 glow sprite。
+- console：全部 Electron 场景（启动/面板/十页签三语/双宠/导入/配件）零错误零异常；R46 遗留 reduced-motion animation:none 被覆盖致 r17 红 → 修复。
+- 验证：全量 549/549（基线 536 过+1 既有红修复+新增 r47 3 项/r48 9 项，词典/模式计数断言随更新，pet-engine 6750/sprite-renderer 2149 天花板守住），冒烟 24/24，perf OK，anim-qa 28/28，manifest 哈希刷新（74 文件，版本戳未动，父级整合时重打）。未修/残留：Windows 实机未验（点击穿透/热更新回退真机）、idle drawImage 描边成本、牛仔配件微调 UI、导入图通用配件（瘦身决定维持）。

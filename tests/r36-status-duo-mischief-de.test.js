@@ -44,9 +44,9 @@ test('r36 privacy wording stays precise in German', () => {
   assert.match(rule, /nie deinen echten Cursor/);
 });
 
-test('r36 dictionary integrity: 1179 entries, subset of English', () => {
-  assert.equal(Object.keys(deDict.DICT).length, 1179);
-  assert.equal(deDict.PATTERNS.length, 100);
+test('r36 dictionary integrity: 1194 entries, subset of English', () => {
+  assert.equal(Object.keys(deDict.DICT).length, 1194);
+  assert.equal(deDict.PATTERNS.length, 112);
   for (const [k, v] of Object.entries(deDict.DICT)) {
     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
     assert.ok(noCjk(v), 'CJK value for ' + k.slice(0, 24));
@@ -57,14 +57,14 @@ test('r36 dictionary integrity: 1179 entries, subset of English', () => {
 test('r36 docs/changelog state the long-tail honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 8]; // R37 appended after
+  const item = items[items.length - 9]; // R37 appended after
   assert.match(item.zh, /德语长尾补全二/);
   assert.match(item.zh, /844→987/);
   assert.match(item.zh, /其余长尾.*仍待补/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
+  assert.match(read('README.md'), /1194 条词典\+112 条动态模式/);
   assert.match(read('README.md'), /电报站\/搭档驿站\/通缉恶作剧\/Pro价值页\/快捷键\/剧目名长尾/);
-  assert.match(read('MODULES.md'), /1179 条/);
+  assert.match(read('MODULES.md'), /1194 条/);
 });
