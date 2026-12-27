@@ -96,6 +96,13 @@ window.PetApp = window.PetApp || {};
       const FR = firstRun();
       const storage = api && api.storage;
       let pins = FR && storage ? FR.sanitizePins(storage.get('toolbox.pins.v1', [])) : [];
+      // R43 toolbox simplification (Lance: 十页签三行太复杂): only the
+      // five core tabs show by default; duo/mischief/importer/
+      // status-hook/post-office live behind a 更多 toggle. Pinned tabs
+      // and search matches always show; activating a folded tab
+      // (deep link / frequent chip / search) auto-expands.
+      const CORE_TAB_IDS = ['pomodoro', 'water', 'todo', 'wardrobe', 'town'];
+      let moreOpen = Boolean(storage && storage.get('toolbox.moreOpen.v1', false));
       let usage = FR && storage ? FR.sanitizeUsage(storage.get('toolbox.usage.v1', {})) : {};
 
       // ---- R15 search row (above the tab bar) ----
@@ -167,9 +174,29 @@ window.PetApp = window.PetApp || {};
         });
       };
 
-      // Bar layout: pinned tabs first, then the three IA groups with a
-      // caption chip before each group. Captions are decorative
-      // (aria-hidden); the tabs keep full tablist semantics.
+      // Bar layout (R43): pinned first, then core tabs, then a 更多
+      // toggle; folded tabs appear in a second row only when expanded.
+      // Search results render flat (every match visible regardless of
+      // fold state). No group captions — they were three extra labels
+      // a first-time user had to decode before finding 专注.
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'tab-more-btn';
+      moreBtn.id = 'tab-more-btn';
+      const syncMoreBtn = () => {
+        setIconLabel(moreBtn, 'plus', moreOpen ? '收起' : '更多', 12);
+        moreBtn.setAttribute('aria-expanded', String(moreOpen));
+        moreBtn.title = moreOpen
+          ? '收起搭档 / 通缉 / 导入 / 电报站 / 邮局'
+          : '展开搭档 / 通缉 / 导入 / 电报站 / 邮局';
+      };
+      moreBtn.addEventListener('click', () => {
+        moreOpen = !moreOpen;
+        if (storage) storage.set('toolbox.moreOpen.v1', moreOpen);
+        syncMoreBtn();
+        applySearch();
+      });
+
       const layoutBar = (visibleIds) => {
         tabsEl.innerHTML = '';
         const visible = visibleIds ? new Set(visibleIds) : null;
@@ -181,43 +208,43 @@ window.PetApp = window.PetApp || {};
           tabEntries.forEach(appendEntry);
           return;
         }
-        const pinnedEntries = pins
-          .map((id) => entriesById.get(id))
-          .filter(Boolean)
-          .filter((e) => !visible || visible.has(e.plugin.id));
-        if (pinnedEntries.length) {
-          const cap = document.createElement('span');
-          cap.className = 'tab-group-cap pinned';
-          cap.setAttribute('aria-hidden', 'true');
-          setIconLabel(cap, 'pin', '置顶', 11);
-          tabsEl.appendChild(cap);
-          pinnedEntries.forEach(appendEntry);
-          const brk = document.createElement('span');
-          brk.className = 'tab-row-break';
-          brk.setAttribute('aria-hidden', 'true');
-          tabsEl.appendChild(brk);
+        if (visible) {
+          // Search: flat matches, fold state ignored.
+          tabEntries
+            .filter((e) => visible.has(e.plugin.id))
+            .sort((a, b) => visibleIds.indexOf(a.plugin.id) - visibleIds.indexOf(b.plugin.id))
+            .forEach(appendEntry);
+          return;
         }
-        FR.TAB_GROUPS.forEach((group) => {
-          const groupEntries = group.tabs
-            .filter((id) => pins.indexOf(id) < 0)
-            .map((id) => entriesById.get(id))
-            .filter(Boolean)
-            .filter((e) => !visible || visible.has(e.plugin.id));
-          if (!groupEntries.length) return;
-          const cap = document.createElement('span');
-          cap.className = 'tab-group-cap';
-          cap.setAttribute('aria-hidden', 'true');
-          cap.textContent = group.label;
-          tabsEl.appendChild(cap);
-          groupEntries.forEach(appendEntry);
+        const shown = new Set();
+        const appendOnce = (entry) => {
+          if (!entry || shown.has(entry.plugin.id)) return;
+          shown.add(entry.plugin.id);
+          entry.btn.classList.remove('hidden');
+          tabsEl.appendChild(entry.btn);
+        };
+        pins.map((id) => entriesById.get(id)).forEach(appendOnce);
+        CORE_TAB_IDS.map((id) => entriesById.get(id)).forEach(appendOnce);
+        syncMoreBtn();
+        tabsEl.appendChild(moreBtn);
+        if (moreOpen) {
           const brk = document.createElement('span');
           brk.className = 'tab-row-break';
           brk.setAttribute('aria-hidden', 'true');
           tabsEl.appendChild(brk);
+          FR.TAB_IDS
+            .filter((id) => CORE_TAB_IDS.indexOf(id) < 0)
+            .map((id) => entriesById.get(id))
+            .forEach(appendOnce);
+        }
+        // Folded (not appended) tabs must not keep stale visible state
+        // for keyboard navigation filtering.
+        tabEntries.forEach((entry) => {
+          if (!shown.has(entry.plugin.id)) entry.btn.classList.add('hidden');
         });
         // Plugins outside the IA catalog (future tools) still appear.
         tabEntries.forEach((entry) => {
-          if (!FR.TAB_META[entry.plugin.id]) appendEntry(entry);
+          if (!FR.TAB_META[entry.plugin.id]) appendOnce(entry);
         });
       };
 
@@ -260,6 +287,12 @@ window.PetApp = window.PetApp || {};
 
       activateEntry = (entry, focusBtn) => {
         const plugin = entry.plugin;
+        if (!moreOpen && CORE_TAB_IDS.indexOf(plugin.id) < 0 &&
+            pins.indexOf(plugin.id) < 0 && FR && FR.TAB_META[plugin.id]) {
+          moreOpen = true;
+          if (storage) storage.set('toolbox.moreOpen.v1', true);
+          applySearch();
+        }
         if (activePlugin && activePlugin !== plugin && typeof activePlugin.onHide === 'function') {
           safeCall(() => activePlugin.onHide(), `${activePlugin.id}.onHide`);
         }

@@ -2,7 +2,7 @@ window.PetApp = window.PetApp || {};
 
 window.PetApp.tools.register({
   id: 'water',
-  tabLabel: '酒馆喝水',
+  tabLabel: '喝水',
   order: 2,
 
   mount(container, api) {

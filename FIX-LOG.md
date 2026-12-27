@@ -523,3 +523,9 @@
 - 修复：banner 改 getElementById('update-banner')（含 loop-fatal-banner）；isInteractivePoint/syncMouseIgnoreFromPoint 上提引擎作用域，穿透同步改由光标轮询驱动（forwarded mousemove 在 Windows 本就不可靠，与桌面看光标失效同源）；ignore 缓存心跳重发（>1.5s）+ 壳强制翻转（watchdog/hide/hang）经 ignore-mouse-state IPC 通知渲染层立即重同步（main/preload 同步改，旧壳无此通道时靠心跳+轮询自愈，web 热更新即可恢复点击）；app.js 横幅路径改走 engineApi.setIgnoreMouse 防缓存脱ync。
 - CPU：CDP Profiler idle 5s，drawImage 863ms（17%）为第一成本——绘本描边每帧 24 次全精灵 stamp+渐变+90 颗粒弧，代码像素路径无缓存；关描边后 drawImage 21ms。优化：墨线半径≤3.5px 时 stamp 12x2→8x1、水彩+颗粒预渲染缓存单次 source-atop 贴图。优化后 drawImage 299ms、idle 占比 68.7%→80.5%，Tab 进程 idle CPU（Xvfb 软件渲染 1920x1080）8.1%→3.0%。i18n 中文模式 observer 空转已排除（locale zh 时 schedule 不触发）。
 - 验证：新增 tests/r42-clickthrough-fix.test.js 5 项（裸引用门禁/轮询驱动/心跳+通知/app.js 路由/描边成本），全量 517/517，冒烟 24/24，anim-qa 28/28，manifest 74 文件 OK；Xvfb 真实输入：悬停工具箱钮穿透解除、真实点击开面板、面板内真实点击开帮助、壳翻转+轮询自愈、console 零错误。changelog 双处第 29 条，版本戳 20261227-161500，zip au 版。未 push/未发布云端（等 Lance 放行同步，云端 web 更新后现有 EXE 热更新即可恢复，壳通知通道需重打包才有）。
+
+## R43（2026-12-27 12:41 CET Lance 实机反馈）入镇仪式点击 + 工具箱极简化
+- 现象：au 版云端同步后工具箱页签可点，但入镇仪式弹窗（稍后再说/开始入镇）点击无反应；工具箱十页签三行+常用+搜索信息过载。Lance 定调：桌宠有趣味也要极简化，他是桌宠不是游戏，用户操作重心在电脑本身，默认零打扰、被动陪伴、主动路径最短。
+- 根因：isInteractivePoint 命中清单漏 ceremony-overlay（面板外浮层），点击穿透到桌面；help-overlay 在面板内被面板矩形覆盖未暴露。修复：INTERACTIVE_UI_IDS 清单（ceremony/help/update-banner/三错误横幅）统一 lookup，r43 测试扫描 index.html role=dialog/menu 表面断言全在清单内，防同类漏网（规矩卡/确认框在面板内、气泡 pointer-events none 已核）。
+- UX：默认只露核心五页签（专注/喝水/待办/换装/小镇，酒馆喝水改名喝水防截断）+「更多」展开搭档/通缉/导入/电报站/邮局；分组小标签（日常/陪伴/进阶）删除；置顶与常用保留，搜索直达折叠页签，激活折叠页签（深链/常用/搜索）自动展开，展开状态持久化 toolbox.moreOpen.v1 并登记存档目录；键盘方向键只走可见页签，更多钮 aria-expanded；三语词条同步（词典 1175→1179）。验收标准：新用户 10 秒内完成最常用操作且不被面板吓退。
+- 验证：Electron+Xvfb 真实输入点击入镇开始（进起名步）/关闭钮/稍后再说全响应；默认页签恰五核心、更多展开十页签、搜索邮局直达，console 零错误；改前/改后/展开截图存 goals/dango-pet/hidden_files/r43-qa/。全量 520/520，冒烟 24/24，manifest 74 文件 OK，版本戳 20261227-170000，zip av 版。云端同步仍 Lance 手动推（GitHub 写权限未授），patch 已备。

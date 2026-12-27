@@ -143,7 +143,7 @@
       'dailyGreetingFirstDate', 'dailyGreetingLastOpenDate',
       'dailyGreetingOpenDays', 'dailyGreetingLastShownDate',
       'dailyGreetingLastMilestone', 'dailyGreetingPendingGap',
-      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1',
+      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1', 'toolbox.moreOpen.v1',
       'statusHook.config', 'statusHook.recentEvents', 'ui.locale.v1',
       'a11y.announce.v1'
     ]) })

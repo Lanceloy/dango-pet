@@ -95,8 +95,8 @@ test('r30 help core chapters German (tools/share/pro completed in R31)', () => {
   assert.equal(firstRun.HELP_SECTIONS.length, 7);
 });
 
-test('r30 dictionary integrity: 1175 entries after R37, keys subset of English', () => {
-  assert.equal(Object.keys(deDict.DICT).length, 1175); // R31 +61
+test('r30 dictionary integrity: 1179 entries after R37, keys subset of English', () => {
+  assert.equal(Object.keys(deDict.DICT).length, 1179); // R31 +61
   assert.equal(deDict.PATTERNS.length, 100);
   for (const key of Object.keys(deDict.DICT)) {
     assert.ok(key in enDict.DICT, 'de key drifted: ' + key.slice(0, 24));
@@ -131,19 +131,19 @@ test('r30 patterns: shop dynamics with name/title/stamp mapping', () => {
 test('r30 docs/help/changelog state the new German scope honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  assert.equal(items.length, 29); // R42 appended click-through fix // R36 appended German long-tail two
-  const item = items[items.length - 10];
+  assert.equal(items.length, 30); // R42 appended click-through fix // R36 appended German long-tail two
+  const item = items[items.length - 11];
   assert.match(item.zh, /商店与明信片说德语/);
   assert.match(item.zh, /工具箱\/分享与进阶\/Pro 三章仍为中文/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
   const readme = read('README.md');
-  assert.match(readme, /1175 条词典\+100 条动态模式/); // R31
+  assert.match(readme, /1179 条词典\+100 条动态模式/); // R31
   assert.doesNotMatch(readme, /商店与帮助长文仍为中文/);
   const help = read('web/engine/first-run.js');
   assert.match(help, /商店目录、12 张明信片收藏/);
   assert.doesNotMatch(help, /商店与帮助长文仍为中文/);
   const modules = read('MODULES.md');
-  assert.match(modules, /1175 条/); // R31
+  assert.match(modules, /1179 条/); // R31
 });

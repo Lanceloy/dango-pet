@@ -25,7 +25,7 @@
     '查看玩法指南': 'View the play guide',
     '开关音效': 'Toggle sound effects',
     '开关音效：当前开': 'Toggle sound effects: currently on',
-    '收起': 'Collapse',
+    '更多': 'More', '展开搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Show partner / wanted / import / telegraph / post office', '收起搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Hide partner / wanted / import / telegraph / post office', '收起': 'Collapse',
     '收起工具箱': 'Collapse toolbox',
     '快捷玩法指南': 'Quick play guide',
     '我知道啦': 'Got it',
@@ -45,7 +45,7 @@
     '内置角色脚本加载不完整，请检查网络或重新加载': 'Builtin character scripts did not load fully. Check your connection or reload.',
     // ---- tab groups / tabs / blurbs ----
     '日常': 'Daily', '陪伴': 'Together', '进阶': 'Advanced',
-    '专注': 'Focus', '酒馆喝水': 'Tavern Water', '待办': 'Todos',
+    '专注': 'Focus', '喝水': 'Water', '酒馆喝水': 'Tavern Water', '待办': 'Todos',
     '换装': 'Wardrobe', '小镇': 'Town', '搭档': 'Partner',
     '通缉': 'Wanted', '导入': 'Import', '电报站': 'Telegraph', '邮局': 'Post Office',
     '巡逻番茄钟，专注攒星星': 'Patrol pomodoro; earn stars by focusing',

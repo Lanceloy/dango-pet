@@ -91,8 +91,8 @@ test('r31 audit: starter-task card strings German', () => {
   }
 });
 
-test('r31 dictionary integrity: 1175 entries, subset of English, no CJK values', () => {
-  assert.equal(Object.keys(deDict.DICT).length, 1175);
+test('r31 dictionary integrity: 1179 entries, subset of English, no CJK values', () => {
+  assert.equal(Object.keys(deDict.DICT).length, 1179);
   assert.equal(deDict.PATTERNS.length, 100);
   for (const [k, v] of Object.entries(deDict.DICT)) {
     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
@@ -104,8 +104,8 @@ test('r31 dictionary integrity: 1175 entries, subset of English, no CJK values',
 test('r31 docs/help/changelog state the completed German help honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  assert.equal(items.length, 29); // R42 appended click-through fix // R35 +1
-  const item = items[items.length - 9]; // R35 appended after
+  assert.equal(items.length, 30); // R42 appended click-through fix // R35 +1
+  const item = items[items.length - 10]; // R35 appended after
   assert.match(item.zh, /德语帮助补全/);
   assert.match(item.zh, /601→668/);
   assert.match(item.zh, /长尾字符串仍可能回退中文/);
@@ -113,13 +113,13 @@ test('r31 docs/help/changelog state the completed German help honestly', () => {
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
   const readme = read('README.md');
-  assert.match(readme, /1175 条词典\+100 条动态模式/);
+  assert.match(readme, /1179 条词典\+100 条动态模式/);
   assert.match(readme, /帮助中心七章长文与快捷玩法指南/);
   assert.doesNotMatch(readme, /三章长文仍为中文/);
   const help = read('web/engine/first-run.js');
   assert.match(help, /帮助中心七章长文与快捷玩法指南也已全部德语/);
   assert.doesNotMatch(help, /三章长文仍为中文/);
   const modules = read('MODULES.md');
-  assert.match(modules, /1175 条/);
+  assert.match(modules, /1179 条/);
   assert.doesNotMatch(modules, /三章长文仍中文/);
 });

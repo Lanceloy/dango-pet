@@ -49,7 +49,7 @@
 
   var TAB_META = Object.freeze({
     pomodoro: Object.freeze({ label: '专注', group: 'daily', blurb: '巡逻番茄钟，专注攒星星', keywords: '番茄 巡逻 计时 专注 pomodoro focus timer' }),
-    water: Object.freeze({ label: '酒馆喝水', group: 'daily', blurb: '喝水提醒，酒馆续杯', keywords: '喝水 提醒 酒馆 water drink' }),
+    water: Object.freeze({ label: '喝水', group: 'daily', blurb: '喝水提醒，酒馆续杯', keywords: '喝水 提醒 酒馆 water drink' }),
     todo: Object.freeze({ label: '待办', group: 'daily', blurb: '通缉板待办，清板有奖', keywords: '待办 任务 清单 通缉板 todo task list' }),
     wardrobe: Object.freeze({ label: '换装', group: 'play', blurb: '换角色、饰品与桌面偏好', keywords: '换装 角色 饰品 衣柜 皮肤 设置 偏好 备份 恢复 存档 快捷键 wardrobe skin backup shortcut' }),
     town: Object.freeze({ label: '小镇', group: 'play', blurb: '星星商店、背包、来信、徽章', keywords: '小镇 商店 星星 背包 来信 徽章 图鉴 成就 收集 食物 买 town shop atlas' }),

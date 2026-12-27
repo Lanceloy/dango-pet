@@ -1,0 +1,970 @@
+diff --git a/FIX-LOG.md b/FIX-LOG.md
+index 24f45ac..f698d27 100644
+--- a/FIX-LOG.md
++++ b/FIX-LOG.md
+@@ -523,3 +523,9 @@
+ - 修复：banner 改 getElementById('update-banner')（含 loop-fatal-banner）；isInteractivePoint/syncMouseIgnoreFromPoint 上提引擎作用域，穿透同步改由光标轮询驱动（forwarded mousemove 在 Windows 本就不可靠，与桌面看光标失效同源）；ignore 缓存心跳重发（>1.5s）+ 壳强制翻转（watchdog/hide/hang）经 ignore-mouse-state IPC 通知渲染层立即重同步（main/preload 同步改，旧壳无此通道时靠心跳+轮询自愈，web 热更新即可恢复点击）；app.js 横幅路径改走 engineApi.setIgnoreMouse 防缓存脱ync。
+ - CPU：CDP Profiler idle 5s，drawImage 863ms（17%）为第一成本——绘本描边每帧 24 次全精灵 stamp+渐变+90 颗粒弧，代码像素路径无缓存；关描边后 drawImage 21ms。优化：墨线半径≤3.5px 时 stamp 12x2→8x1、水彩+颗粒预渲染缓存单次 source-atop 贴图。优化后 drawImage 299ms、idle 占比 68.7%→80.5%，Tab 进程 idle CPU（Xvfb 软件渲染 1920x1080）8.1%→3.0%。i18n 中文模式 observer 空转已排除（locale zh 时 schedule 不触发）。
+ - 验证：新增 tests/r42-clickthrough-fix.test.js 5 项（裸引用门禁/轮询驱动/心跳+通知/app.js 路由/描边成本），全量 517/517，冒烟 24/24，anim-qa 28/28，manifest 74 文件 OK；Xvfb 真实输入：悬停工具箱钮穿透解除、真实点击开面板、面板内真实点击开帮助、壳翻转+轮询自愈、console 零错误。changelog 双处第 29 条，版本戳 20261227-161500，zip au 版。未 push/未发布云端（等 Lance 放行同步，云端 web 更新后现有 EXE 热更新即可恢复，壳通知通道需重打包才有）。
++
++## R43（2026-12-27 12:41 CET Lance 实机反馈）入镇仪式点击 + 工具箱极简化
++- 现象：au 版云端同步后工具箱页签可点，但入镇仪式弹窗（稍后再说/开始入镇）点击无反应；工具箱十页签三行+常用+搜索信息过载。Lance 定调：桌宠有趣味也要极简化，他是桌宠不是游戏，用户操作重心在电脑本身，默认零打扰、被动陪伴、主动路径最短。
++- 根因：isInteractivePoint 命中清单漏 ceremony-overlay（面板外浮层），点击穿透到桌面；help-overlay 在面板内被面板矩形覆盖未暴露。修复：INTERACTIVE_UI_IDS 清单（ceremony/help/update-banner/三错误横幅）统一 lookup，r43 测试扫描 index.html role=dialog/menu 表面断言全在清单内，防同类漏网（规矩卡/确认框在面板内、气泡 pointer-events none 已核）。
++- UX：默认只露核心五页签（专注/喝水/待办/换装/小镇，酒馆喝水改名喝水防截断）+「更多」展开搭档/通缉/导入/电报站/邮局；分组小标签（日常/陪伴/进阶）删除；置顶与常用保留，搜索直达折叠页签，激活折叠页签（深链/常用/搜索）自动展开，展开状态持久化 toolbox.moreOpen.v1 并登记存档目录；键盘方向键只走可见页签，更多钮 aria-expanded；三语词条同步（词典 1175→1179）。验收标准：新用户 10 秒内完成最常用操作且不被面板吓退。
++- 验证：Electron+Xvfb 真实输入点击入镇开始（进起名步）/关闭钮/稍后再说全响应；默认页签恰五核心、更多展开十页签、搜索邮局直达，console 零错误；改前/改后/展开截图存 goals/dango-pet/hidden_files/r43-qa/。全量 520/520，冒烟 24/24，manifest 74 文件 OK，版本戳 20261227-170000，zip av 版。云端同步仍 Lance 手动推（GitHub 写权限未授），patch 已备。
+diff --git a/MODULES.md b/MODULES.md
+index 2f12c8d..6f09200 100644
+--- a/MODULES.md
++++ b/MODULES.md
+@@ -16,7 +16,7 @@
+ | `web/engine/i18n.js` | 348 | R26/R27 国际化纯逻辑+DOM 翻译宿主（UMD）：zh/en/de 三语 locale 循环、精确词典+模式规则翻译、chrome 根节点 MutationObserver 翻译层（WeakMap 原文恢复、en↔de 直切回源重译、微任务调度防闪烁、气泡/用户内容不译、data-i18n-skip） |
+ | `web/engine/a11y-announcer.js` | 247 | R26/R27 屏幕阅读器播报纯逻辑（UMD）：状态快照跃迁判定（心情/精力档位、亲密度升级、休息、空间玩法、电报 waiting/error/done）、polite 节流去重、assertive 仅重要提醒、安静抑制、三语模板+画布 aria-label 摘要 |
+ | `web/data/i18n-en.js` | 1149 | R26/R27 英文词典数据：1178 条精确词条（chrome/十页签/菜单/帮助中心/设置搜索+R27 来信/明信片/徽章/商店目录等渲染内容）+模式规则（计数/名字/on-off/邮件标题） |
+-| `web/data/i18n-de.js` | 1294 | R27 德语词典：1175 条（chrome/页签/菜单/日常工具/偏好标签+R29 全部 30 封小镇来信+R30 商店目录/明信片收藏/徽章称号/小镇与邮局页签+R31 帮助七章长文与 index 快捷指南+R35 换装偏好/设置存档/导入页长尾+R36 电报站/搭档驿站/通缉恶作剧长尾+R37 剩余长尾收尾（英文已覆盖全覆盖），键全部 ⊆ 英文词典防漂移）+100 条模式规则（R38 与英文等量）；台词走 dialogue-de 核心池+content-de 内容包、分享卡绘字三语 |
++| `web/data/i18n-de.js` | 1294 | R27 德语词典：1179 条（chrome/页签/菜单/日常工具/偏好标签+R29 全部 30 封小镇来信+R30 商店目录/明信片收藏/徽章称号/小镇与邮局页签+R31 帮助七章长文与 index 快捷指南+R35 换装偏好/设置存档/导入页长尾+R36 电报站/搭档驿站/通缉恶作剧长尾+R37 剩余长尾收尾（英文已覆盖全覆盖），键全部 ⊆ 英文词典防漂移）+100 条模式规则（R38 与英文等量）；台词走 dialogue-de 核心池+content-de 内容包、分享卡绘字三语 |
+ | `web/engine/health-log.js` | 377 | R25 崩溃恢复+诊断纯逻辑（UMD，渲染层与主进程共用）：有界环形日志+指纹去重、脱敏（密钥/数据URL/家目录）、帧耗时直方图、启动时间线、自动重载守卫（3次/10分钟）、反馈诊断报告；浏览器侧装 window error/unhandledrejection 记录器 |
+ | `web/engine/perf-budget.js` | 94 | R10 性能预算单一事实源：帧率档/粒子/缓存/mesh 上限/tick 与内存预算 |
+ | `web/engine/storage.js` | 247 | 持久化适配（Electron IPC / localStorage）+ R21 snapshot/applyRestore 存档备份接缝 |
+diff --git a/README.md b/README.md
+index 48952a6..9568ad4 100644
+--- a/README.md
++++ b/README.md
+@@ -25,11 +25,11 @@
+ 
+ ### 3. 工具箱十页签 & 西部小镇养成
+ * **入镇三分钟**：新用户有非模态**入镇仪式**（起名、选搭档、三件小事清单，宠物全程可见），标题栏 **`?` 帮助中心**可搜索、可深链到页签、可重走仪式；老用户不会被仪式打扰。
+-* **十页签三组**：日常（**专注**巡逻番茄钟 / **酒馆喝水** / **待办**通缉板）、陪伴（**换装** / **小镇** / **搭档** / **通缉**）、进阶（**导入** / **电报站** / **邮局**）。页签可搜索（试试「星星」）、置顶常用（最多 3 个）、键盘 ←/→ 移动。
++* **工具箱极简默认**：只露核心五页签（**专注** / **喝水** / **待办** / **换装** / **小镇**），**搭档 / 通缉 / 导入 / 电报站 / 邮局**收在「更多」里一键展开——桌宠是陪伴不是游戏，默认零打扰。页签可搜索（试试「星星」，搜索直达折叠页签）、置顶常用（最多 3 个）、键盘 ←/→ 移动。
+ * **小镇养成闭环**：专注盖章、撕通缉令、酒馆喝水攒星星，去「小镇」买食物、饰品、桌面摆件，读来信（30 封轮换）、集徽章；心情/精力/亲密度三状态有软地板、只涨不跌，**无惩罚铁律**（逾期不涨价、断签可补）。「小镇」底部**成就图鉴**一页看全徽章/双人戏/通缉剧目/来信/明信片收集进度。
+ * **数据主权与键盘效率**：「换装」顶部**设置搜索**直达任意开关；一键**存档备份**导出全存档（带校验码、恢复前预览二段确认，Pro 凭证永不进备份文件）；8 个应用内**快捷键**可自定义（默认 Alt+T 开关工具箱，**不注册全局热键**，输入框打字不误触）。
+ * **守夜人（崩溃恢复与诊断）**：单帧异常不再冻住宠物（连续失败才停并弹重试条）；渲染进程崩溃/长时间无响应自动重载恢复（10 分钟最多 3 次防死循环，需新版外壳）；本地诊断日志脱敏限量（`logs/dango.log`，512KB 轮转，托盘「打开日志文件夹」），帮助中心反馈文本自动带启动/帧耗时与最近异常摘要。性能可复测：`npm run perf`（启动体积/解析、子系统 tick、10 万 tick 长跑堆增长）。
+-* **国际化与无障碍**：工具箱右上角语言按钮循环切换**中文 / English / Deutsch**。英文为全界面加全内容（1178 条界面词典+模式规则；台词 190 句核心池+季节/节日场景、双人戏 13 出、恶作剧 7 出、喂食反应、30 封来信、12 张明信片与商店目录全部英文）。德语为近全界面（1175 条词典+100 条动态模式：页签/菜单/日常工具/偏好标签+30 封小镇来信+商店目录+12 张明信片收藏+徽章/称号/盖章语/离线报告+小镇与邮局页签界面+帮助中心七章长文与快捷玩法指南+换装偏好/设置存档/导入页/电报站/搭档驿站/通缉恶作剧/Pro价值页/快捷键/剧目名长尾，英文已覆盖字符串全覆盖）加全内容台词（190 句核心池+季节/节日场景、双人戏 13 出、恶作剧 7 出、喂食反应，德语模式整包切换），明信片/通缉令/小镇周报画布绘字中英德三语同步、邮局预设下拉切语言实时刷新。**屏幕阅读器播报**可选（换装偏好，默认关）：心情/精力档位、亲密度升级、休息、空间玩法与电报站任务等待/出错/完成通过 aria-live 三语播报（polite 节流去重，waiting/error 走 assertive），安静勿扰时只播重要提醒；画布 aria-label 随状态更新。
++* **国际化与无障碍**：工具箱右上角语言按钮循环切换**中文 / English / Deutsch**。英文为全界面加全内容（1178 条界面词典+模式规则；台词 190 句核心池+季节/节日场景、双人戏 13 出、恶作剧 7 出、喂食反应、30 封来信、12 张明信片与商店目录全部英文）。德语为近全界面（1179 条词典+100 条动态模式：页签/菜单/日常工具/偏好标签+30 封小镇来信+商店目录+12 张明信片收藏+徽章/称号/盖章语/离线报告+小镇与邮局页签界面+帮助中心七章长文与快捷玩法指南+换装偏好/设置存档/导入页/电报站/搭档驿站/通缉恶作剧/Pro价值页/快捷键/剧目名长尾，英文已覆盖字符串全覆盖）加全内容台词（190 句核心池+季节/节日场景、双人戏 13 出、恶作剧 7 出、喂食反应，德语模式整包切换），明信片/通缉令/小镇周报画布绘字中英德三语同步、邮局预设下拉切语言实时刷新。**屏幕阅读器播报**可选（换装偏好，默认关）：心情/精力档位、亲密度升级、休息、空间玩法与电报站任务等待/出错/完成通过 aria-live 三语播报（polite 节流去重，waiting/error 走 assertive），安静勿扰时只播重要提醒；画布 aria-label 随状态更新。
+ * **不打扰的桌面细节**：智能鼠标穿透、柔和椭圆形脚底阴影（可开关）、**安静勿扰模式**（原地安静陪伴、不乱跑不主动弹窗）；18 声程序化**像素音效默认关**，开启后音量键可同步调音量。
+ 
+ ### 4. 本地电报站 · 状态可视化（默认关，opt-in）
+@@ -63,7 +63,7 @@
+ | **头顶来回搓** | 摸头互动，冒出像素小爱心 |
+ | **左键拖拽抛起** | 体验物理重力与 Q 弹落地 |
+ | **右键宠物** | 投喂苹果/竹笋、触发角色专属动作、打盹或开关安静勿扰 |
+-| **右上角「工具箱」** | 十页签：专注、酒馆喝水、待办、换装、小镇、搭档、通缉、导入、电报站、邮局 |
++| **右上角「工具箱」** | 核心五页签：专注、喝水、待办、换装、小镇；「更多」展开搭档、通缉、导入、电报站、邮局 |
+ | **Alt+T**（可改绑） | 开关工具箱（应用内快捷键，窗口聚焦时生效，不注册全局热键） |
+ | **系统托盘右键** | 切换置顶、缩放比例、开机自启、重置位置与检查热更新；「显示器」可选屏或开「跟随光标所在屏」（默认关、停留约1秒才跟、安静时不跳，需新版外壳），切屏时双宠与工具箱保持相对位置，250%/300% 系统缩放不发糊 |
+ 
+@@ -124,10 +124,10 @@
+ 2. **壳层发版打 tag**：脚本最后可输入 tag（如 `v1.2.0`），推送 tag 触发 CI（`.github/workflows/build-exe.yml`）：跑测试与全量语法检查 → 构建 EXE → 生成 `*.exe.sha256` → 发布 GitHub Release（EXE + 校验和）。纯 web 热更新不打 tag。
+ 3. **确认热更新通道已部署**：推送后人工核实 Workers 通道（见下），并打开线上 `version.json` 确认版本号已更新。客户端轮询比对版本号自动升级；`version.json` 的 `minShellVersion` 高于运行中壳版本时，客户端不会热更进新包，而是提示下载新版 EXE，壳层加载时也会拦截并回退本地包。
+ 
+-### 唯一热更新通道与人工核实（P0-3，未自动核实）
++### 唯一热更新通道（P0-3，部署路径已证实 2026-12-27）
+ 
+ - 桌面壳只拉 `shell-config.json` 的 `remoteUrl`（当前为 Cloudflare Workers）。仓库内的 GitHub Pages workflow 已改为**手动触发的备用镜像**，不再随 push 自动部署，避免双通道漂移。
+-- ⚠️ **Workers 的实际部署来源无法从仓库内证实**（无 Cloudflare 凭据）：发版后请人工到 Cloudflare 控制台核实——① 该 Worker 的路由/自定义域确实指向 `remoteUrl`；② 最近一次部署的时间与来源（Git 集成 / wrangler 手动上传）与本次提交一致；③ 线上 `version.json`、`index.html` 与仓库本次版本一致。若 Workers 是手动上传部署，每次发版需同步上传 `web/`（排除 `characters/reborn/`、`characters/lilith/`，并包含生成的 `version.json` 清单）。
++- ✅ **部署路径已证实（维护者 2026-12-27 确认）**：本地 push 到 GitHub `main` 后，Cloudflare Workers 自动同步更新（Git 集成），无需手动上传。发版后仍建议打开线上 `version.json` 确认版本戳已更新，并抽查线上 `index.html` 与仓库本次版本一致。
+ - 改 `remoteUrl` 必须**重新打包 EXE** 才会对已安装用户生效。
+ 
+ ### 自用角色与发布包区分（P0-5）
+diff --git a/docs/changelog.html b/docs/changelog.html
+index d26635b..5a800ce 100644
+--- a/docs/changelog.html
++++ b/docs/changelog.html
+@@ -95,6 +95,8 @@
+         data-en="Code deepening: the pet-pack host wiring moves out of the main engine into its own module (177 lines moved verbatim, behaviour unchanged), main engine 6870→6709 lines; install/enable/uninstall/snapshot logic is now independently testable, no user-visible change">代码深化：宠物包宿主接线自主引擎拆出为独立模块（177 行逐字搬移、行为不变），主引擎 6870→6709 行；安装/启用/卸载/快照逻辑现可独立测试，无用户可见变化</li>
+     <li data-zh="紧急修复：工具箱/面板/右键菜单点击无反应（穿透状态卡死）已修复，穿透同步改由光标轮询驱动并加状态自愈；绘本描边每帧绘制成本大降，idle 占用明显回落"
+         data-en="Emergency fix: toolbox / panel / right-click clicks no longer fall through the window (click-through state was stuck); sync is now driven by cursor polling with self-healing state, and the storybook finish costs far less per frame so idle CPU drops noticeably">紧急修复：工具箱/面板/右键菜单点击无反应（穿透状态卡死）已修复，穿透同步改由光标轮询驱动并加状态自愈；绘本描边每帧绘制成本大降，idle 占用明显回落</li>
++    <li data-zh="极简工具箱与入镇修复：入镇仪式卡片按钮恢复点击（浮层命中清单补全并加完整性测试防漏网）；工具箱默认只露专注/喝水/待办/换装/小镇五核心页签，搭档/通缉/导入/电报站/邮局收进「更多」一键展开，搜索与置顶直达折叠页签——桌宠是陪伴不是游戏，默认零打扰"
++        data-en="Simpler toolbox and ceremony fix: arrival-ceremony card buttons respond again (floating-surface hit list completed, with a completeness test against future misses); the toolbox now shows only the five core tabs (Focus / Water / Todos / Wardrobe / Town) by default, with Partner / Wanted / Import / Telegraph / Post Office behind one More toggle, while search and pins still reach folded tabs directly — a desktop pet is companionship, not a game, so it stays out of your way by default">极简工具箱与入镇修复：入镇仪式卡片按钮恢复点击（浮层命中清单补全并加完整性测试防漏网）；工具箱默认只露专注/喝水/待办/换装/小镇五核心页签，搭档/通缉/导入/电报站/邮局收进「更多」一键展开，搜索与置顶直达折叠页签——桌宠是陪伴不是游戏，默认零打扰</li>
+   </ul>
+   <p class="muted small"
+      data-zh="Pro 预计 ¥18–30 一次性买断，最终定价待拍板，正式开售前会在官网公示确切价格与购买渠道。"
+diff --git a/tests/r15-first-run.test.js b/tests/r15-first-run.test.js
+index 1662ff7..b234a16 100644
+--- a/tests/r15-first-run.test.js
++++ b/tests/r15-first-run.test.js
+@@ -208,7 +208,7 @@ test('r15 wiring: registry IA keeps R12 tab semantics, adds search/pin/frequent'
+   assert.match(registry, /searchTabs/);
+   assert.match(registry, /togglePin/);
+   assert.match(registry, /frequentTabs/);
+-  assert.match(registry, /TAB_GROUPS/);
++  assert.match(registry, /TAB_IDS/); // R43 core+more fold, groups no longer rendered
+   assert.match(registry, /activateTab\(id\)/);
+   assert.match(registry, /toolbox\.pins\.v1/);
+   assert.match(registry, /toolbox\.usage\.v1/);
+diff --git a/tests/r22-final-polish.test.js b/tests/r22-final-polish.test.js
+index dd0271c..2b9d695 100644
+--- a/tests/r22-final-polish.test.js
++++ b/tests/r22-final-polish.test.js
+@@ -97,5 +97,5 @@ test('r22 changelog: in-app catalog and docs page agree verbatim', () => {
+   assert.ok(C.CHANGELOG[0].items.some((i) => /守夜人/.test(i.zh)));
+   assert.ok(C.CHANGELOG[0].items.some((i) => /走出小镇/.test(i.zh)));
+   assert.ok(C.CHANGELOG[0].items.some((i) => /小镇说外语/.test(i.zh))); // R27
+-  assert.match(C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 10].zh, /商店与明信片说德语/); // R39 shifted
++  assert.match(C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 11].zh, /商店与明信片说德语/); // R39 shifted
+ });
+diff --git a/tests/r26-i18n-a11y.test.js b/tests/r26-i18n-a11y.test.js
+index ef18ff5..5f6aed0 100644
+--- a/tests/r26-i18n-a11y.test.js
++++ b/tests/r26-i18n-a11y.test.js
+@@ -240,11 +240,11 @@ test('r26 wiring: index/app/wardrobe/save-vault/help/changelog', () => {
+   assert.match(help, /英文\/德语界面与屏幕阅读器播报/);
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG[0].items;
+-  assert.equal(items.length, 29); // R42 appended click-through fix // R36 appended German long-tail two
+-  assert.match(items[items.length - 14].zh, /EN 一键切换英文界面/); // R37 shifted
+-  assert.match(items[items.length - 14].en, /English interface/);
++  assert.equal(items.length, 30); // R42 appended click-through fix // R36 appended German long-tail two
++  assert.match(items[items.length - 15].zh, /EN 一键切换英文界面/); // R37 shifted
++  assert.match(items[items.length - 15].en, /English interface/);
+   const docs = read('docs/changelog.html');
+-  assert.ok(docs.includes(items[items.length - 5].zh), 'docs changelog synced');
++  assert.ok(docs.includes(items[items.length - 6].zh), 'docs changelog synced');
+   const css = read('web/css/style.css');
+   assert.match(css, /\.sr-only \{/);
+   const pet = read('web/engine/pet-engine.js');
+diff --git a/tests/r27-content-de.test.js b/tests/r27-content-de.test.js
+index bde8d90..1e047c0 100644
+--- a/tests/r27-content-de.test.js
++++ b/tests/r27-content-de.test.js
+@@ -339,10 +339,10 @@ test('r27 wiring: load order, retry registry, cycle buttons, changelog, ceilings
+   assert.match(wardrobe, /Deutsch/);
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG[0].items;
+-  assert.equal(items.length, 29); // R42 appended click-through fix // R36 appended German long-tail two
+-  assert.match(items[items.length - 13].zh, /小镇说外语/); // R37 shifted
+-  assert.match(items[items.length - 13].en, /German as a core-interface subset/);
+-  assert.match(items[items.length - 11].zh, /德语内容补全/); // R37 shifted
++  assert.equal(items.length, 30); // R42 appended click-through fix // R36 appended German long-tail two
++  assert.match(items[items.length - 14].zh, /小镇说外语/); // R37 shifted
++  assert.match(items[items.length - 14].en, /German as a core-interface subset/);
++  assert.match(items[items.length - 12].zh, /德语内容补全/); // R37 shifted
+   const firstRun = require('../web/engine/first-run.js');
+   assert.match(JSON.stringify(firstRun.HELP_SECTIONS), /德语为核心界面（/);
+   assert.ok(read('web/engine/pet-engine.js').split('\n').length - 1 <= 7100,
+diff --git a/tests/r28-canvas-de.test.js b/tests/r28-canvas-de.test.js
+index 6b3e412..cf1864b 100644
+--- a/tests/r28-canvas-de.test.js
++++ b/tests/r28-canvas-de.test.js
+@@ -367,13 +367,13 @@ test('r28 wiring: load order, registry, locale plumbing, docs, ceilings', () =>
+   assert.ok(pet.split('\n').length - 1 <= 7100, 'pet-engine ceiling held');
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG[0].items;
+-  assert.equal(items.length, 29); // R42 appended click-through fix // R36 appended German long-tail two
+-  assert.match(items[items.length - 11].zh, /德语内容补全/); // R37 shifted
+-  assert.match(items[items.length - 12].en, /German spoken here/); // R37 shifted
+-  assert.match(items[items.length - 11].en, /German content completion/);
++  assert.equal(items.length, 30); // R42 appended click-through fix // R36 appended German long-tail two
++  assert.match(items[items.length - 12].zh, /德语内容补全/); // R37 shifted
++  assert.match(items[items.length - 13].en, /German spoken here/); // R37 shifted
++  assert.match(items[items.length - 12].en, /German content completion/);
+   const docs = read('docs/changelog.html');
+-  assert.ok(docs.includes(items[items.length - 5].zh), 'docs changelog zh synced');
+-  assert.ok(docs.includes(items[items.length - 5].en), 'docs changelog en synced');
++  assert.ok(docs.includes(items[items.length - 6].zh), 'docs changelog zh synced');
++  assert.ok(docs.includes(items[items.length - 6].en), 'docs changelog en synced');
+   const firstRun = require('../web/engine/first-run.js');
+   assert.match(JSON.stringify(firstRun.HELP_SECTIONS), /190 句核心池/); // R29 help reworded
+   assert.match(read('README.md'), /190 句核心池/); // R29
+diff --git a/tests/r29-content-de.test.js b/tests/r29-content-de.test.js
+index d537ed5..cfbd2d6 100644
+--- a/tests/r29-content-de.test.js
++++ b/tests/r29-content-de.test.js
+@@ -139,7 +139,7 @@ test('r29 town letters: all 30 in German dictionary, keys still subset of Englis
+   for (const key of Object.keys(deDict.DICT)) {
+     assert.ok(key in enDict.DICT, 'de key drifted from en dict: ' + key.slice(0, 24));
+   }
+-  assert.equal(Object.keys(deDict.DICT).length, 1175); // R30 +323, R31 +61
++  assert.equal(Object.keys(deDict.DICT).length, 1179); // R30 +323, R31 +61
+ });
+ 
+ test('r29 wiring: index loads content-de, app swaps German content wholesale', () => {
+@@ -178,15 +178,15 @@ test('r29 post-office presets refresh live on locale change, custom text kept',
+ test('r29 docs/help/changelog state the new German scope honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  const item = items[items.length - 11]; // R37 shifted
++  const item = items[items.length - 12]; // R37 shifted
+   assert.match(item.zh, /德语内容补全/);
+   assert.match(item.zh, /商店与帮助长文仍为中文/);
+   const page = read('docs/changelog.html');
+   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
+   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
+-  assert.equal(items.length, 29); // R42 appended click-through fix // R31
++  assert.equal(items.length, 30); // R42 appended click-through fix // R31
+   const readme = read('README.md');
+-  assert.match(readme, /1175 条/); // R31
++  assert.match(readme, /1179 条/); // R31
+   assert.match(readme, /30 封小镇来信/);
+   assert.doesNotMatch(readme, /双人戏、来信与商店仍为中文/);
+   const help = read('web/engine/first-run.js');
+diff --git a/tests/r30-shop-help-de.test.js b/tests/r30-shop-help-de.test.js
+index d54fe79..f9ebe1c 100644
+--- a/tests/r30-shop-help-de.test.js
++++ b/tests/r30-shop-help-de.test.js
+@@ -95,8 +95,8 @@ test('r30 help core chapters German (tools/share/pro completed in R31)', () => {
+   assert.equal(firstRun.HELP_SECTIONS.length, 7);
+ });
+ 
+-test('r30 dictionary integrity: 1175 entries after R37, keys subset of English', () => {
+-  assert.equal(Object.keys(deDict.DICT).length, 1175); // R31 +61
++test('r30 dictionary integrity: 1179 entries after R37, keys subset of English', () => {
++  assert.equal(Object.keys(deDict.DICT).length, 1179); // R31 +61
+   assert.equal(deDict.PATTERNS.length, 100);
+   for (const key of Object.keys(deDict.DICT)) {
+     assert.ok(key in enDict.DICT, 'de key drifted: ' + key.slice(0, 24));
+@@ -131,19 +131,19 @@ test('r30 patterns: shop dynamics with name/title/stamp mapping', () => {
+ test('r30 docs/help/changelog state the new German scope honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  assert.equal(items.length, 29); // R42 appended click-through fix // R36 appended German long-tail two
+-  const item = items[items.length - 10];
++  assert.equal(items.length, 30); // R42 appended click-through fix // R36 appended German long-tail two
++  const item = items[items.length - 11];
+   assert.match(item.zh, /商店与明信片说德语/);
+   assert.match(item.zh, /工具箱\/分享与进阶\/Pro 三章仍为中文/);
+   const page = read('docs/changelog.html');
+   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
+   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
+   const readme = read('README.md');
+-  assert.match(readme, /1175 条词典\+100 条动态模式/); // R31
++  assert.match(readme, /1179 条词典\+100 条动态模式/); // R31
+   assert.doesNotMatch(readme, /商店与帮助长文仍为中文/);
+   const help = read('web/engine/first-run.js');
+   assert.match(help, /商店目录、12 张明信片收藏/);
+   assert.doesNotMatch(help, /商店与帮助长文仍为中文/);
+   const modules = read('MODULES.md');
+-  assert.match(modules, /1175 条/); // R31
++  assert.match(modules, /1179 条/); // R31
+ });
+diff --git a/tests/r31-help-de-complete.test.js b/tests/r31-help-de-complete.test.js
+index cdeb9f6..ab7d4b3 100644
+--- a/tests/r31-help-de-complete.test.js
++++ b/tests/r31-help-de-complete.test.js
+@@ -91,8 +91,8 @@ test('r31 audit: starter-task card strings German', () => {
+   }
+ });
+ 
+-test('r31 dictionary integrity: 1175 entries, subset of English, no CJK values', () => {
+-  assert.equal(Object.keys(deDict.DICT).length, 1175);
++test('r31 dictionary integrity: 1179 entries, subset of English, no CJK values', () => {
++  assert.equal(Object.keys(deDict.DICT).length, 1179);
+   assert.equal(deDict.PATTERNS.length, 100);
+   for (const [k, v] of Object.entries(deDict.DICT)) {
+     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
+@@ -104,8 +104,8 @@ test('r31 dictionary integrity: 1175 entries, subset of English, no CJK values',
+ test('r31 docs/help/changelog state the completed German help honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  assert.equal(items.length, 29); // R42 appended click-through fix // R35 +1
+-  const item = items[items.length - 9]; // R35 appended after
++  assert.equal(items.length, 30); // R42 appended click-through fix // R35 +1
++  const item = items[items.length - 10]; // R35 appended after
+   assert.match(item.zh, /德语帮助补全/);
+   assert.match(item.zh, /601→668/);
+   assert.match(item.zh, /长尾字符串仍可能回退中文/);
+@@ -113,13 +113,13 @@ test('r31 docs/help/changelog state the completed German help honestly', () => {
+   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
+   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
+   const readme = read('README.md');
+-  assert.match(readme, /1175 条词典\+100 条动态模式/);
++  assert.match(readme, /1179 条词典\+100 条动态模式/);
+   assert.match(readme, /帮助中心七章长文与快捷玩法指南/);
+   assert.doesNotMatch(readme, /三章长文仍为中文/);
+   const help = read('web/engine/first-run.js');
+   assert.match(help, /帮助中心七章长文与快捷玩法指南也已全部德语/);
+   assert.doesNotMatch(help, /三章长文仍为中文/);
+   const modules = read('MODULES.md');
+-  assert.match(modules, /1175 条/);
++  assert.match(modules, /1179 条/);
+   assert.doesNotMatch(modules, /三章长文仍中文/);
+ });
+diff --git a/tests/r35-wardrobe-settings-importer-de.test.js b/tests/r35-wardrobe-settings-importer-de.test.js
+index 4626a9d..4be7572 100644
+--- a/tests/r35-wardrobe-settings-importer-de.test.js
++++ b/tests/r35-wardrobe-settings-importer-de.test.js
+@@ -36,8 +36,8 @@ test('r35 harvest: wardrobe/settings/importer keys all German', () => {
+   assert.ok(harvested >= 176, 'harvest sanity: ' + harvested);
+ });
+ 
+-test('r35 dictionary integrity: 1175 entries, subset of English', () => {
+-  assert.equal(Object.keys(deDict.DICT).length, 1175);
++test('r35 dictionary integrity: 1179 entries, subset of English', () => {
++  assert.equal(Object.keys(deDict.DICT).length, 1179);
+   assert.equal(deDict.PATTERNS.length, 100);
+   for (const [k, v] of Object.entries(deDict.DICT)) {
+     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
+@@ -58,15 +58,15 @@ test('r35 terminology: no Sticker-Rand / Werkzeugkiste drift', () => {
+ test('r35 docs/changelog state the long-tail honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  const item = items[items.length - 8]; // R36 appended after
++  const item = items[items.length - 9]; // R36 appended after
+   assert.match(item.zh, /德语长尾补全一/);
+   assert.match(item.zh, /668→844/);
+   assert.match(item.zh, /电报站\/搭档\/通缉页长尾仍待补/);
+   const page = read('docs/changelog.html');
+   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
+   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
+-  assert.match(read('README.md'), /1175 条词典\+100 条动态模式/);
++  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
+   assert.match(read('README.md'), /换装偏好\/设置存档\/导入页\/电报站\/搭档驿站\/通缉恶作剧\/Pro价值页\/快捷键\/剧目名长尾/); // R36 extended
+-  assert.match(read('MODULES.md'), /1175 条/);
++  assert.match(read('MODULES.md'), /1179 条/);
+   assert.match(read('web/tools/wardrobe.js'), /换装\/设置\/导入页与全内容台词/);
+ });
+diff --git a/tests/r36-status-duo-mischief-de.test.js b/tests/r36-status-duo-mischief-de.test.js
+index c5acb85..7498666 100644
+--- a/tests/r36-status-duo-mischief-de.test.js
++++ b/tests/r36-status-duo-mischief-de.test.js
+@@ -44,8 +44,8 @@ test('r36 privacy wording stays precise in German', () => {
+   assert.match(rule, /nie deinen echten Cursor/);
+ });
+ 
+-test('r36 dictionary integrity: 1175 entries, subset of English', () => {
+-  assert.equal(Object.keys(deDict.DICT).length, 1175);
++test('r36 dictionary integrity: 1179 entries, subset of English', () => {
++  assert.equal(Object.keys(deDict.DICT).length, 1179);
+   assert.equal(deDict.PATTERNS.length, 100);
+   for (const [k, v] of Object.entries(deDict.DICT)) {
+     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
+@@ -57,14 +57,14 @@ test('r36 dictionary integrity: 1175 entries, subset of English', () => {
+ test('r36 docs/changelog state the long-tail honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  const item = items[items.length - 7]; // R37 appended after
++  const item = items[items.length - 8]; // R37 appended after
+   assert.match(item.zh, /德语长尾补全二/);
+   assert.match(item.zh, /844→987/);
+   assert.match(item.zh, /其余长尾.*仍待补/);
+   const page = read('docs/changelog.html');
+   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
+   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
+-  assert.match(read('README.md'), /1175 条词典\+100 条动态模式/);
++  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
+   assert.match(read('README.md'), /电报站\/搭档驿站\/通缉恶作剧\/Pro价值页\/快捷键\/剧目名长尾/);
+-  assert.match(read('MODULES.md'), /1175 条/);
++  assert.match(read('MODULES.md'), /1179 条/);
+ });
+diff --git a/tests/r37-german-longtail-finale.test.js b/tests/r37-german-longtail-finale.test.js
+index b5a6f12..e10af4d 100644
+--- a/tests/r37-german-longtail-finale.test.js
++++ b/tests/r37-german-longtail-finale.test.js
+@@ -1,5 +1,5 @@
+ // R37: German long-tail finale — the last 188 English-covered strings
+-// (dictionary 987 -> 1175; English 1178). Harvest rule: every English
++// (dictionary 987 -> 1179; English 1182). Harvest rule: every English
+ // dictionary key appearing verbatim anywhere in web JS (outside the
+ // character packs) must have a German entry, so German mode cannot
+ // silently fall back to Chinese on covered UI again.
+@@ -40,9 +40,9 @@ test('r37 harvest: every English-covered web string is German', () => {
+   assert.ok(harvested >= 1166, 'harvest sanity: ' + harvested);
+ });
+ 
+-test('r37 dictionary integrity: 1175 entries, subset of English', () => {
+-  assert.equal(Object.keys(deDict.DICT).length, 1175);
+-  assert.equal(Object.keys(enDict.DICT).length, 1178);
++test('r37 dictionary integrity: 1179 entries, subset of English', () => {
++  assert.equal(Object.keys(deDict.DICT).length, 1179);
++  assert.equal(Object.keys(enDict.DICT).length, 1182);
+   assert.equal(deDict.PATTERNS.length, 100);
+   for (const [k, v] of Object.entries(deDict.DICT)) {
+     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
+@@ -57,14 +57,14 @@ test('r37 dictionary integrity: 1175 entries, subset of English', () => {
+ test('r37 docs/changelog state the finale honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  const item = items[items.length - 6]; // R38 appended after
++  const item = items[items.length - 7]; // R38 appended after
+   assert.match(item.zh, /德语长尾收尾/);
+   assert.match(item.zh, /987→1175/);
+   assert.match(item.zh, /仅用户自填内容与未覆盖的动态文本/);
+   const page = read('docs/changelog.html');
+   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
+   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
+-  assert.match(read('README.md'), /1175 条词典\+100 条动态模式/);
++  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
+   assert.match(read('README.md'), /英文已覆盖字符串全覆盖/);
+-  assert.match(read('MODULES.md'), /1175 条/);
++  assert.match(read('MODULES.md'), /1179 条/);
+ });
+diff --git a/tests/r38-german-patterns-parity.test.js b/tests/r38-german-patterns-parity.test.js
+index f33b8d9..39e216e 100644
+--- a/tests/r38-german-patterns-parity.test.js
++++ b/tests/r38-german-patterns-parity.test.js
+@@ -57,13 +57,13 @@ test('r38 dynamic strings render German', () => {
+ test('r38 docs/changelog state the parity honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  const item = items[items.length - 5];
++  const item = items[items.length - 6];
+   assert.match(item.zh, /德语动态模式补齐/);
+   assert.match(item.zh, /46→100/);
+   assert.match(item.zh, /剩余中文仅用户自填内容/);
+   const page = read('docs/changelog.html');
+   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
+   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
+-  assert.match(read('README.md'), /1175 条词典\+100 条动态模式/);
++  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
+   assert.match(read('MODULES.md'), /100 条模式规则/);
+ });
+diff --git a/tests/r40-docs-de.test.js b/tests/r40-docs-de.test.js
+index 324cfa5..dda0ed6 100644
+--- a/tests/r40-docs-de.test.js
++++ b/tests/r40-docs-de.test.js
+@@ -48,7 +48,7 @@ test('R40 site.js: de locale, English fallback, German toasts; DE button on all
+ test('R40 changelog states the German landing page honestly', () => {
+   const commerce = require('../web/engine/commerce.js');
+   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
+-  const item = items[items.length - 3]; // R41 appended after
++  const item = items[items.length - 4]; // R41 appended after
+   assert.match(item.zh, /德语落地页/);
+   assert.match(item.zh, /更新日志\/隐私\/演示墙.*英文|英文回退/, 'untranslated pages disclosed');
+   const page = read('docs/changelog.html');
+diff --git a/tests/r42-clickthrough-fix.test.js b/tests/r42-clickthrough-fix.test.js
+index 95f3fa3..82cc156 100644
+--- a/tests/r42-clickthrough-fix.test.js
++++ b/tests/r42-clickthrough-fix.test.js
+@@ -24,7 +24,7 @@ test('r42: no bare updateBanner reference in pet-engine (R32 extraction residue)
+   const code = engine.replace(/\/\/[^\n]*/g, '');
+   assert.ok(!/\bupdateBanner\b/.test(code),
+     'bare updateBanner in pet-engine throws ReferenceError in isInteractivePoint');
+-  assert.match(engine, /document\.getElementById\('update-banner'\)/);
++  assert.match(engine, /'update-banner'/); // R43: via INTERACTIVE_UI_IDS lookup by id
+ });
+ 
+ test('r42: click-through sync is driven by cursor polling, not only forwarded mousemove', () => {
+diff --git a/tests/r43-ceremony-toolbox-ux.test.js b/tests/r43-ceremony-toolbox-ux.test.js
+new file mode 100644
+index 0000000..1c1114f
+--- /dev/null
++++ b/tests/r43-ceremony-toolbox-ux.test.js
+@@ -0,0 +1,56 @@
++'use strict';
++// R43: Lance real-machine 2026-12-27 — (1) 入镇仪式 ceremony card
++// buttons dead (ceremony-overlay missing from click-through hit list
++// while toolbox tabs worked); (2) toolbox 十页签三行太复杂. Fix:
++// hit-list completeness + core-tabs-only default with 更多 fold.
++// Principle: 桌宠不是游戏 — default zero-disturbance, shortest path
++// to the common action, depth hidden behind one toggle.
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const root = path.join(__dirname, '..');
++const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
++
++test('r43: every dialog/menu surface in index.html is in the click-through hit list', () => {
++  const html = read('web/index.html');
++  const engine = read('web/engine/pet-engine.js');
++  const listMatch = engine.match(/INTERACTIVE_UI_IDS = \[([\s\S]*?)\]/);
++  assert.ok(listMatch, 'INTERACTIVE_UI_IDS exists');
++  const listed = [...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
++  // Surfaces rendered outside the toolbox panel need explicit listing;
++  // help-overlay is inside the panel but listed defensively.
++  for (const id of ['ceremony-overlay', 'help-overlay', 'update-banner',
++    'storage-error-toast', 'startup-error-banner', 'loop-fatal-banner']) {
++    assert.ok(listed.includes(id), id + ' in hit list');
++  }
++  const surfaces = [...html.matchAll(/id="([^"]+)"[^>]*role="(?:dialog|menu)"/g)].map((m) => m[1]);
++  assert.ok(surfaces.length >= 3, 'dialog/menu surfaces found: ' + surfaces.join(','));
++  for (const id of surfaces) {
++    const covered = listed.includes(id) || id === 'context-menu';
++    assert.ok(covered, 'surface #' + id + ' must be click-through interactive');
++  }
++  assert.match(engine, /INTERACTIVE_UI_IDS\.map\(\(id\) => document\.getElementById\(id\)\)/);
++});
++
++test('r43: toolbox defaults to five core tabs, rest folded behind 更多', () => {
++  const reg = read('web/tools/registry.js');
++  assert.match(reg, /CORE_TAB_IDS = \['pomodoro', 'water', 'todo', 'wardrobe', 'town'\]/);
++  assert.match(reg, /tab-more-btn/);
++  assert.match(reg, /aria-expanded/);
++  assert.match(reg, /toolbox\.moreOpen\.v1/);
++  // Folded tabs hidden for keyboard nav; search ignores fold;
++  // activating a folded tab auto-expands (deep links stay reachable).
++  assert.match(reg, /if \(!shown\.has\(entry\.plugin\.id\)\) entry\.btn\.classList\.add\('hidden'\)/);
++  assert.match(reg, /Search: flat matches, fold state ignored/);
++  assert.match(reg, /moreOpen = true;\s*\n\s*if \(storage\) storage\.set\('toolbox\.moreOpen\.v1', true\)/);
++  // No group captions in the default bar (日常/陪伴/进阶 labels gone).
++  assert.ok(!reg.includes('tab-group-cap'), 'group captions removed');
++});
++
++test('r43: 更多/收起 trilingual entries exist', () => {
++  assert.match(read('web/data/i18n-en.js'), /'更多': 'More'/);
++  assert.match(read('web/data/i18n-de.js'), /'更多': 'Mehr'/);
++  assert.match(read('web/data/i18n-en.js'), /'收起': 'Collapse'/);
++  assert.match(read('web/data/i18n-de.js'), /'收起': 'Einklappen'/);
++});
+diff --git a/web/css/style.css b/web/css/style.css
+index ebe6307..366b969 100644
+--- a/web/css/style.css
++++ b/web/css/style.css
+@@ -4319,3 +4319,26 @@ select:focus-visible, [tabindex]:focus-visible {
+   font-weight: 700;
+   min-width: 30px;
+ }
++
++/* R43 toolbox simplification: core tabs + 更多 toggle (folded tabs) */
++.tab-more-btn {
++  flex: 0 0 auto;
++  align-self: stretch;
++  padding: 6px 10px;
++  border: none;
++  border-left: 1px dashed var(--border-subtle);
++  background: transparent;
++  color: var(--ink-muted);
++  font-family: var(--font-body);
++  font-size: 12px;
++  font-weight: 700;
++  cursor: pointer;
++  display: inline-flex;
++  align-items: center;
++  gap: 3px;
++}
++.tab-more-btn:hover { color: var(--ink-primary); background: var(--surface-hover); }
++.tab-more-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
++.tab-more-btn[aria-expanded="true"] { color: var(--ink-primary); }
++.tabs .tab-btn { flex: 1 1 0; padding: 6px 1px; font-size: 12px; white-space: nowrap; }
++#toolbox-tabs .tab-btn { flex: 1 1 0; min-width: 0; }
+diff --git a/web/data/i18n-de.js b/web/data/i18n-de.js
+index b3eb641..54d60da 100644
+--- a/web/data/i18n-de.js
++++ b/web/data/i18n-de.js
+@@ -36,7 +36,7 @@
+     '查看玩法指南': 'Spielanleitung ansehen',
+     '开关音效': 'Soundeffekte umschalten',
+     '开关音效：当前开': 'Soundeffekte umschalten: derzeit an',
+-    '收起': 'Einklappen',
++    '更多': 'Mehr', '展开搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Partner / Gesucht / Import / Telegraf / Post anzeigen', '收起搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Partner / Gesucht / Import / Telegraf / Post ausblenden', '收起': 'Einklappen',
+     '收起工具箱': 'Werkzeugkasten einklappen',
+     '快捷玩法指南': 'Kurzanleitung',
+     '我知道啦': 'Verstanden',
+@@ -55,7 +55,7 @@
+     '换个词试试，比如「星星」「喝水」「分享」；清空搜索看全部 10 个页签。': 'Anderes Wort versuchen, z. B. „Sterne“, „Wasser“, „Teilen“; Suche leeren zeigt alle 10 Tabs.',
+     // ---- tab groups / tabs / blurbs ----
+     '日常': 'Alltag', '陪伴': 'Gemeinsam', '进阶': 'Erweitert',
+-    '专注': 'Fokus', '酒馆喝水': 'Wasser', '待办': 'Aufgaben',
++    '专注': 'Fokus', '喝水': 'Wasser', '酒馆喝水': 'Wasser', '待办': 'Aufgaben',
+     '换装': 'Garderobe', '小镇': 'Stadt', '搭档': 'Partner',
+     '通缉': 'Gesucht', '导入': 'Import', '电报站': 'Telegraf', '邮局': 'Post',
+     '巡逻番茄钟，专注攒星星': 'Patrouillen-Pomodoro, Sterne sammeln',
+diff --git a/web/data/i18n-en.js b/web/data/i18n-en.js
+index ffd2960..1e37e86 100644
+--- a/web/data/i18n-en.js
++++ b/web/data/i18n-en.js
+@@ -25,7 +25,7 @@
+     '查看玩法指南': 'View the play guide',
+     '开关音效': 'Toggle sound effects',
+     '开关音效：当前开': 'Toggle sound effects: currently on',
+-    '收起': 'Collapse',
++    '更多': 'More', '展开搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Show partner / wanted / import / telegraph / post office', '收起搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Hide partner / wanted / import / telegraph / post office', '收起': 'Collapse',
+     '收起工具箱': 'Collapse toolbox',
+     '快捷玩法指南': 'Quick play guide',
+     '我知道啦': 'Got it',
+@@ -45,7 +45,7 @@
+     '内置角色脚本加载不完整，请检查网络或重新加载': 'Builtin character scripts did not load fully. Check your connection or reload.',
+     // ---- tab groups / tabs / blurbs ----
+     '日常': 'Daily', '陪伴': 'Together', '进阶': 'Advanced',
+-    '专注': 'Focus', '酒馆喝水': 'Tavern Water', '待办': 'Todos',
++    '专注': 'Focus', '喝水': 'Water', '酒馆喝水': 'Tavern Water', '待办': 'Todos',
+     '换装': 'Wardrobe', '小镇': 'Town', '搭档': 'Partner',
+     '通缉': 'Wanted', '导入': 'Import', '电报站': 'Telegraph', '邮局': 'Post Office',
+     '巡逻番茄钟，专注攒星星': 'Patrol pomodoro; earn stars by focusing',
+diff --git a/web/engine/commerce.js b/web/engine/commerce.js
+index bc52c07..f053793 100644
+--- a/web/engine/commerce.js
++++ b/web/engine/commerce.js
+@@ -203,7 +203,8 @@
+         Object.freeze({ zh: '热更新完整性修复：远程清单文件上限 64→256（清单已 73 文件，旧上限会让远程包被误拒、静默回退本地包），新增 Ed25519 签名脚本（私钥只从发布环境 secret 或仓库外文件读取、拒绝仓库内私钥），签名载荷扩至版本/最低壳版本/首页哈希/逐文件哈希全覆盖，重新生成清单时自动删除失效的旧签名并警告；强制验签仍待发布侧配钥后开启', en: 'Hot-update integrity fix: the remote-manifest file cap rises 64→256 (the manifest already lists 73 files, so the old cap silently rejected remote bundles to the local fallback), a new Ed25519 signing script reads the private key only from a release-environment secret or an outside-the-repo file and refuses in-repo keys, the signed payload now covers version / minimum shell / index hash / every file hash, and regenerating the manifest drops the stale signature with a warning; enforced verification still waits for the release-side key to be pinned' }),
+         Object.freeze({ zh: '德语落地页：官网首页 101 条文案全部德语（价格/试用/隐私/SmartScreen 说明与中英同口径，占位标记保留），四页新增 DE 切换钮并记住选择；更新日志/隐私/演示墙三页德语未译部分回退英文（不回退中文、不留空），明示不装全译', en: 'German landing page: all 101 homepage strings are now German (price, trial, privacy and SmartScreen notes match the Chinese/English wording, placeholders kept), all four site pages gain a DE toggle that remembers your choice; untranslated parts of the changelog / privacy / action-wall pages fall back to English (never Chinese, never blank), stated plainly' }),
+         Object.freeze({ zh: '代码深化：宠物包宿主接线自主引擎拆出为独立模块（177 行逐字搬移、行为不变），主引擎 6870→6709 行；安装/启用/卸载/快照逻辑现可独立测试，无用户可见变化', en: 'Code deepening: the pet-pack host wiring moves out of the main engine into its own module (177 lines moved verbatim, behaviour unchanged), main engine 6870→6709 lines; install/enable/uninstall/snapshot logic is now independently testable, no user-visible change' }),
+-        Object.freeze({ zh: '紧急修复：工具箱/面板/右键菜单点击无反应（穿透状态卡死）已修复，穿透同步改由光标轮询驱动并加状态自愈；绘本描边每帧绘制成本大降，idle 占用明显回落', en: 'Emergency fix: toolbox / panel / right-click clicks no longer fall through the window (click-through state was stuck); sync is now driven by cursor polling with self-healing state, and the storybook finish costs far less per frame so idle CPU drops noticeably' })
++        Object.freeze({ zh: '紧急修复：工具箱/面板/右键菜单点击无反应（穿透状态卡死）已修复，穿透同步改由光标轮询驱动并加状态自愈；绘本描边每帧绘制成本大降，idle 占用明显回落', en: 'Emergency fix: toolbox / panel / right-click clicks no longer fall through the window (click-through state was stuck); sync is now driven by cursor polling with self-healing state, and the storybook finish costs far less per frame so idle CPU drops noticeably' }),
++        Object.freeze({ zh: '极简工具箱与入镇修复：入镇仪式卡片按钮恢复点击（浮层命中清单补全并加完整性测试防漏网）；工具箱默认只露专注/喝水/待办/换装/小镇五核心页签，搭档/通缉/导入/电报站/邮局收进「更多」一键展开，搜索与置顶直达折叠页签——桌宠是陪伴不是游戏，默认零打扰', en: 'Simpler toolbox and ceremony fix: arrival-ceremony card buttons respond again (floating-surface hit list completed, with a completeness test against future misses); the toolbox now shows only the five core tabs (Focus / Water / Todos / Wardrobe / Town) by default, with Partner / Wanted / Import / Telegraph / Post Office behind one More toggle, while search and pins still reach folded tabs directly — a desktop pet is companionship, not a game, so it stays out of your way by default' })
+       ])
+     })
+   ]);
+diff --git a/web/engine/first-run.js b/web/engine/first-run.js
+index a1615a5..b9b80ee 100644
+--- a/web/engine/first-run.js
++++ b/web/engine/first-run.js
+@@ -49,7 +49,7 @@
+ 
+   var TAB_META = Object.freeze({
+     pomodoro: Object.freeze({ label: '专注', group: 'daily', blurb: '巡逻番茄钟，专注攒星星', keywords: '番茄 巡逻 计时 专注 pomodoro focus timer' }),
+-    water: Object.freeze({ label: '酒馆喝水', group: 'daily', blurb: '喝水提醒，酒馆续杯', keywords: '喝水 提醒 酒馆 water drink' }),
++    water: Object.freeze({ label: '喝水', group: 'daily', blurb: '喝水提醒，酒馆续杯', keywords: '喝水 提醒 酒馆 water drink' }),
+     todo: Object.freeze({ label: '待办', group: 'daily', blurb: '通缉板待办，清板有奖', keywords: '待办 任务 清单 通缉板 todo task list' }),
+     wardrobe: Object.freeze({ label: '换装', group: 'play', blurb: '换角色、饰品与桌面偏好', keywords: '换装 角色 饰品 衣柜 皮肤 设置 偏好 备份 恢复 存档 快捷键 wardrobe skin backup shortcut' }),
+     town: Object.freeze({ label: '小镇', group: 'play', blurb: '星星商店、背包、来信、徽章', keywords: '小镇 商店 星星 背包 来信 徽章 图鉴 成就 收集 食物 买 town shop atlas' }),
+diff --git a/web/engine/pet-engine.js b/web/engine/pet-engine.js
+index 46aac9e..7f2b1e1 100644
+--- a/web/engine/pet-engine.js
++++ b/web/engine/pet-engine.js
+@@ -500,15 +500,16 @@ window.PetApp = window.PetApp || {};
+     // banner lives in hot-update.js (R32 split) — look it up by id;
+     // a bare `updateBanner` reference here threw ReferenceError on
+     // every mousemove and froze the window in click-through (R42).
++    // R43: floating surfaces outside the panel must be listed or
++    // clicks pass through (ceremony-overlay was missing, Lance
++    // 2026-12-27). r43 test scans index.html dialog/menu ids.
++    const INTERACTIVE_UI_IDS = ['ceremony-overlay', 'help-overlay',
++      'update-banner', 'storage-error-toast', 'startup-error-banner',
++      'loop-fatal-banner'];
+     function isInteractivePoint(mx, my) {
+       if (thunderboltMode) return true;
+-      const uiNodes = [
+-        pillBtn, panel, ctxMenu, thunderboltHud,
+-        document.getElementById('update-banner'),
+-        document.getElementById('storage-error-toast'),
+-        document.getElementById('startup-error-banner'),
+-        document.getElementById('loop-fatal-banner')
+-      ];
++      const uiNodes = [pillBtn, panel, ctxMenu, thunderboltHud,
++        ...INTERACTIVE_UI_IDS.map((id) => document.getElementById(id))];
+       for (const node of uiNodes) {
+         if (!node || node.classList.contains('hidden')) continue;
+         const r = node.getBoundingClientRect();
+diff --git a/web/engine/save-vault.js b/web/engine/save-vault.js
+index f1dfb19..550b518 100644
+--- a/web/engine/save-vault.js
++++ b/web/engine/save-vault.js
+@@ -143,7 +143,7 @@
+       'dailyGreetingFirstDate', 'dailyGreetingLastOpenDate',
+       'dailyGreetingOpenDays', 'dailyGreetingLastShownDate',
+       'dailyGreetingLastMilestone', 'dailyGreetingPendingGap',
+-      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1',
++      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1', 'toolbox.moreOpen.v1',
+       'statusHook.config', 'statusHook.recentEvents', 'ui.locale.v1',
+       'a11y.announce.v1'
+     ]) })
+diff --git a/web/index.html b/web/index.html
+index 5699ed9..11c5d38 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -3,10 +3,10 @@
+ <head>
+   <meta charset="UTF-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-  <meta name="app-version" content="20261227-161500" />
++  <meta name="app-version" content="20261227-170000" />
+   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://dango-pet-license.hongtaoyu94.workers.dev https://dango-pet.hongtaoyu94.workers.dev; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';" />
+   <title>像素桌宠 · 团子</title>
+-  <link rel="stylesheet" href="css/style.css?v=20261227-161500" />
++  <link rel="stylesheet" href="css/style.css?v=20261227-170000" />
+ </head>
+ <body>
+   <noscript>
+@@ -80,84 +80,84 @@
+ 
+   <!-- Core Engine (health-log first: window error handlers must exist
+        before any other module can throw; R25 crash recovery) -->
+-  <script src="engine/health-log.js?v=20261227-161500"></script>
+-  <script src="engine/i18n.js?v=20261227-161500"></script>
+-  <script src="engine/a11y-announcer.js?v=20261227-161500"></script>
+-  <script src="data/i18n-en.js?v=20261227-161500"></script>
+-  <script src="data/i18n-de.js?v=20261227-161500"></script>
+-  <script src="engine/storage.js?v=20261227-161500"></script>
+-  <script src="engine/commerce.js?v=20261227-161500"></script>
+-  <script src="engine/icon-set.js?v=20261227-161500"></script>
+-  <script src="engine/storybook-finish.js?v=20261227-161500"></script>
+-  <script src="engine/license.js?v=20261227-161500"></script>
+-  <script src="engine/audio.js?v=20261227-161500"></script>
+-  <script src="engine/perf-budget.js?v=20261227-161500"></script>
+-  <script src="engine/display-layout.js?v=20261227-161500"></script>
+-  <script src="engine/first-run.js?v=20261227-161500"></script>
+-  <script src="engine/save-vault.js?v=20261227-161500"></script>
+-  <script src="engine/sprite-anchors.js?v=20261227-161500"></script>
+-  <script src="engine/pseudo-rig.js?v=20261227-161500"></script>
+-  <script src="engine/sprite-maps.js?v=20261227-161500"></script>
+-  <script src="engine/sprite-renderer.js?v=20261227-161500"></script>
++  <script src="engine/health-log.js?v=20261227-170000"></script>
++  <script src="engine/i18n.js?v=20261227-170000"></script>
++  <script src="engine/a11y-announcer.js?v=20261227-170000"></script>
++  <script src="data/i18n-en.js?v=20261227-170000"></script>
++  <script src="data/i18n-de.js?v=20261227-170000"></script>
++  <script src="engine/storage.js?v=20261227-170000"></script>
++  <script src="engine/commerce.js?v=20261227-170000"></script>
++  <script src="engine/icon-set.js?v=20261227-170000"></script>
++  <script src="engine/storybook-finish.js?v=20261227-170000"></script>
++  <script src="engine/license.js?v=20261227-170000"></script>
++  <script src="engine/audio.js?v=20261227-170000"></script>
++  <script src="engine/perf-budget.js?v=20261227-170000"></script>
++  <script src="engine/display-layout.js?v=20261227-170000"></script>
++  <script src="engine/first-run.js?v=20261227-170000"></script>
++  <script src="engine/save-vault.js?v=20261227-170000"></script>
++  <script src="engine/sprite-anchors.js?v=20261227-170000"></script>
++  <script src="engine/pseudo-rig.js?v=20261227-170000"></script>
++  <script src="engine/sprite-maps.js?v=20261227-170000"></script>
++  <script src="engine/sprite-renderer.js?v=20261227-170000"></script>
+ 
+   <!-- Official Original Characters Only (Zero Copyright Risk) -->
+-  <script src="characters/registry.js?v=20261227-161500"></script>
+-  <script src="characters/cowboy-panda.js?v=20261227-161500"></script>
+-  <script src="characters/pixel-cat/character.js?v=20261227-161500"></script>
++  <script src="characters/registry.js?v=20261227-170000"></script>
++  <script src="characters/cowboy-panda.js?v=20261227-170000"></script>
++  <script src="characters/pixel-cat/character.js?v=20261227-170000"></script>
+   <!-- Optional self-use character (lilith) is loaded by app.js only when
+        present; release builds/deployments exclude it (P0-5). -->
+ 
+   <!-- Tool Plugins -->
+-  <script src="tools/registry.js?v=20261227-161500"></script>
+-  <script src="tools/pomodoro.js?v=20261227-161500"></script>
+-  <script src="tools/water.js?v=20261227-161500"></script>
+-  <script src="tools/todo.js?v=20261227-161500"></script>
+-  <script src="tools/wardrobe.js?v=20261227-161500"></script>
+-  <script src="tools/town.js?v=20261227-161500"></script>
+-  <script src="tools/status-hook.js?v=20261227-161500"></script>
+-  <script src="tools/duo-station.js?v=20261227-161500"></script>
+-  <script src="tools/mischief.js?v=20261227-161500"></script>
+-  <script src="tools/post-office.js?v=20261227-161500"></script>
+-  <script src="tools/importer.js?v=20261227-161500"></script>
+-  <script src="tools/guide-ui.js?v=20261227-161500"></script>
+-  <script src="tools/settings-care.js?v=20261227-161500"></script>
++  <script src="tools/registry.js?v=20261227-170000"></script>
++  <script src="tools/pomodoro.js?v=20261227-170000"></script>
++  <script src="tools/water.js?v=20261227-170000"></script>
++  <script src="tools/todo.js?v=20261227-170000"></script>
++  <script src="tools/wardrobe.js?v=20261227-170000"></script>
++  <script src="tools/town.js?v=20261227-170000"></script>
++  <script src="tools/status-hook.js?v=20261227-170000"></script>
++  <script src="tools/duo-station.js?v=20261227-170000"></script>
++  <script src="tools/mischief.js?v=20261227-170000"></script>
++  <script src="tools/post-office.js?v=20261227-170000"></script>
++  <script src="tools/importer.js?v=20261227-170000"></script>
++  <script src="tools/guide-ui.js?v=20261227-170000"></script>
++  <script src="tools/settings-care.js?v=20261227-170000"></script>
+ 
+   <!-- Pet Engine & App Entry -->
+-  <script src="engine/cursor-follow.js?v=20261227-161500"></script>
+-  <script src="engine/secondary-motion.js?v=20261227-161500"></script>
+-  <script src="engine/spatial-play.js?v=20261227-161500"></script>
+-  <script src="engine/expression.js?v=20261227-161500"></script>
+-  <script src="engine/action-director.js?v=20261227-161500"></script>
+-  <script src="engine/condition-dsl.js?v=20261227-161500"></script>
+-  <script src="engine/behavior-validator.js?v=20261227-161500"></script>
+-  <script src="engine/behavior-engine.js?v=20261227-161500"></script>
+-  <script src="data/dialogue-pools.js?v=20261227-161500"></script>
+-  <script src="data/behaviors-base.js?v=20261227-161500"></script>
+-  <script src="engine/town-catalog.js?v=20261227-161500"></script>
+-  <script src="engine/town-journal.js?v=20261227-161500"></script>
+-  <script src="engine/town-engine.js?v=20261227-161500"></script>
+-  <script src="engine/status-state-machine.js?v=20261227-161500"></script>
+-  <script src="data/duo-scripts.js?v=20261227-161500"></script>
+-  <script src="data/duo-dialogue.js?v=20261227-161500"></script>
+-  <script src="engine/duo-engine.js?v=20261227-161500"></script>
+-  <script src="engine/season-env.js?v=20261227-161500"></script>
+-  <script src="data/season-dialogue.js?v=20261227-161500"></script>
+-  <script src="data/dialogue-expansion.js?v=20261227-161500"></script>
+-  <script src="data/dialogue-en.js?v=20261227-161500"></script>
+-  <script src="data/dialogue-de.js?v=20261227-161500"></script>
+-  <script src="data/content-en.js?v=20261227-161500"></script>
+-  <script src="data/content-de.js?v=20261227-161500"></script>
+-  <script src="data/mischief-dialogue.js?v=20261227-161500"></script>
+-  <script src="engine/mischief-engine.js?v=20261227-161500"></script>
+-  <script src="engine/pet-pack.js?v=20261227-161500"></script>
+-  <script src="engine/share-card.js?v=20261227-161500"></script>
+-  <script src="engine/gif-encoder.js?v=20261227-161500"></script>
+-  <script src="engine/pet-helpers.js?v=20261227-161500"></script>
+-  <script src="engine/fx-sprites.js?v=20261227-161500"></script>
+-  <script src="engine/menu-bubble.js?v=20261227-161500"></script>
+-  <script src="engine/hot-update.js?v=20261227-161500"></script>
+-  <script src="engine/pack-host.js?v=20261227-161500"></script>
+-  <script src="engine/pet-engine.js?v=20261227-161500"></script>
+-  <script src="app.js?v=20261227-161500"></script>
++  <script src="engine/cursor-follow.js?v=20261227-170000"></script>
++  <script src="engine/secondary-motion.js?v=20261227-170000"></script>
++  <script src="engine/spatial-play.js?v=20261227-170000"></script>
++  <script src="engine/expression.js?v=20261227-170000"></script>
++  <script src="engine/action-director.js?v=20261227-170000"></script>
++  <script src="engine/condition-dsl.js?v=20261227-170000"></script>
++  <script src="engine/behavior-validator.js?v=20261227-170000"></script>
++  <script src="engine/behavior-engine.js?v=20261227-170000"></script>
++  <script src="data/dialogue-pools.js?v=20261227-170000"></script>
++  <script src="data/behaviors-base.js?v=20261227-170000"></script>
++  <script src="engine/town-catalog.js?v=20261227-170000"></script>
++  <script src="engine/town-journal.js?v=20261227-170000"></script>
++  <script src="engine/town-engine.js?v=20261227-170000"></script>
++  <script src="engine/status-state-machine.js?v=20261227-170000"></script>
++  <script src="data/duo-scripts.js?v=20261227-170000"></script>
++  <script src="data/duo-dialogue.js?v=20261227-170000"></script>
++  <script src="engine/duo-engine.js?v=20261227-170000"></script>
++  <script src="engine/season-env.js?v=20261227-170000"></script>
++  <script src="data/season-dialogue.js?v=20261227-170000"></script>
++  <script src="data/dialogue-expansion.js?v=20261227-170000"></script>
++  <script src="data/dialogue-en.js?v=20261227-170000"></script>
++  <script src="data/dialogue-de.js?v=20261227-170000"></script>
++  <script src="data/content-en.js?v=20261227-170000"></script>
++  <script src="data/content-de.js?v=20261227-170000"></script>
++  <script src="data/mischief-dialogue.js?v=20261227-170000"></script>
++  <script src="engine/mischief-engine.js?v=20261227-170000"></script>
++  <script src="engine/pet-pack.js?v=20261227-170000"></script>
++  <script src="engine/share-card.js?v=20261227-170000"></script>
++  <script src="engine/gif-encoder.js?v=20261227-170000"></script>
++  <script src="engine/pet-helpers.js?v=20261227-170000"></script>
++  <script src="engine/fx-sprites.js?v=20261227-170000"></script>
++  <script src="engine/menu-bubble.js?v=20261227-170000"></script>
++  <script src="engine/hot-update.js?v=20261227-170000"></script>
++  <script src="engine/pack-host.js?v=20261227-170000"></script>
++  <script src="engine/pet-engine.js?v=20261227-170000"></script>
++  <script src="app.js?v=20261227-170000"></script>
+ </body>
+ </html>
+diff --git a/web/tools/registry.js b/web/tools/registry.js
+index 9b8c7e1..34029d9 100644
+--- a/web/tools/registry.js
++++ b/web/tools/registry.js
+@@ -96,6 +96,13 @@ window.PetApp = window.PetApp || {};
+       const FR = firstRun();
+       const storage = api && api.storage;
+       let pins = FR && storage ? FR.sanitizePins(storage.get('toolbox.pins.v1', [])) : [];
++      // R43 toolbox simplification (Lance: 十页签三行太复杂): only the
++      // five core tabs show by default; duo/mischief/importer/
++      // status-hook/post-office live behind a 更多 toggle. Pinned tabs
++      // and search matches always show; activating a folded tab
++      // (deep link / frequent chip / search) auto-expands.
++      const CORE_TAB_IDS = ['pomodoro', 'water', 'todo', 'wardrobe', 'town'];
++      let moreOpen = Boolean(storage && storage.get('toolbox.moreOpen.v1', false));
+       let usage = FR && storage ? FR.sanitizeUsage(storage.get('toolbox.usage.v1', {})) : {};
+ 
+       // ---- R15 search row (above the tab bar) ----
+@@ -167,9 +174,29 @@ window.PetApp = window.PetApp || {};
+         });
+       };
+ 
+-      // Bar layout: pinned tabs first, then the three IA groups with a
+-      // caption chip before each group. Captions are decorative
+-      // (aria-hidden); the tabs keep full tablist semantics.
++      // Bar layout (R43): pinned first, then core tabs, then a 更多
++      // toggle; folded tabs appear in a second row only when expanded.
++      // Search results render flat (every match visible regardless of
++      // fold state). No group captions — they were three extra labels
++      // a first-time user had to decode before finding 专注.
++      const moreBtn = document.createElement('button');
++      moreBtn.type = 'button';
++      moreBtn.className = 'tab-more-btn';
++      moreBtn.id = 'tab-more-btn';
++      const syncMoreBtn = () => {
++        setIconLabel(moreBtn, 'plus', moreOpen ? '收起' : '更多', 12);
++        moreBtn.setAttribute('aria-expanded', String(moreOpen));
++        moreBtn.title = moreOpen
++          ? '收起搭档 / 通缉 / 导入 / 电报站 / 邮局'
++          : '展开搭档 / 通缉 / 导入 / 电报站 / 邮局';
++      };
++      moreBtn.addEventListener('click', () => {
++        moreOpen = !moreOpen;
++        if (storage) storage.set('toolbox.moreOpen.v1', moreOpen);
++        syncMoreBtn();
++        applySearch();
++      });
++
+       const layoutBar = (visibleIds) => {
+         tabsEl.innerHTML = '';
+         const visible = visibleIds ? new Set(visibleIds) : null;
+@@ -181,43 +208,43 @@ window.PetApp = window.PetApp || {};
+           tabEntries.forEach(appendEntry);
+           return;
+         }
+-        const pinnedEntries = pins
+-          .map((id) => entriesById.get(id))
+-          .filter(Boolean)
+-          .filter((e) => !visible || visible.has(e.plugin.id));
+-        if (pinnedEntries.length) {
+-          const cap = document.createElement('span');
+-          cap.className = 'tab-group-cap pinned';
+-          cap.setAttribute('aria-hidden', 'true');
+-          setIconLabel(cap, 'pin', '置顶', 11);
+-          tabsEl.appendChild(cap);
+-          pinnedEntries.forEach(appendEntry);
+-          const brk = document.createElement('span');
+-          brk.className = 'tab-row-break';
+-          brk.setAttribute('aria-hidden', 'true');
+-          tabsEl.appendChild(brk);
++        if (visible) {
++          // Search: flat matches, fold state ignored.
++          tabEntries
++            .filter((e) => visible.has(e.plugin.id))
++            .sort((a, b) => visibleIds.indexOf(a.plugin.id) - visibleIds.indexOf(b.plugin.id))
++            .forEach(appendEntry);
++          return;
+         }
+-        FR.TAB_GROUPS.forEach((group) => {
+-          const groupEntries = group.tabs
+-            .filter((id) => pins.indexOf(id) < 0)
+-            .map((id) => entriesById.get(id))
+-            .filter(Boolean)
+-            .filter((e) => !visible || visible.has(e.plugin.id));
+-          if (!groupEntries.length) return;
+-          const cap = document.createElement('span');
+-          cap.className = 'tab-group-cap';
+-          cap.setAttribute('aria-hidden', 'true');
+-          cap.textContent = group.label;
+-          tabsEl.appendChild(cap);
+-          groupEntries.forEach(appendEntry);
++        const shown = new Set();
++        const appendOnce = (entry) => {
++          if (!entry || shown.has(entry.plugin.id)) return;
++          shown.add(entry.plugin.id);
++          entry.btn.classList.remove('hidden');
++          tabsEl.appendChild(entry.btn);
++        };
++        pins.map((id) => entriesById.get(id)).forEach(appendOnce);
++        CORE_TAB_IDS.map((id) => entriesById.get(id)).forEach(appendOnce);
++        syncMoreBtn();
++        tabsEl.appendChild(moreBtn);
++        if (moreOpen) {
+           const brk = document.createElement('span');
+           brk.className = 'tab-row-break';
+           brk.setAttribute('aria-hidden', 'true');
+           tabsEl.appendChild(brk);
++          FR.TAB_IDS
++            .filter((id) => CORE_TAB_IDS.indexOf(id) < 0)
++            .map((id) => entriesById.get(id))
++            .forEach(appendOnce);
++        }
++        // Folded (not appended) tabs must not keep stale visible state
++        // for keyboard navigation filtering.
++        tabEntries.forEach((entry) => {
++          if (!shown.has(entry.plugin.id)) entry.btn.classList.add('hidden');
+         });
+         // Plugins outside the IA catalog (future tools) still appear.
+         tabEntries.forEach((entry) => {
+-          if (!FR.TAB_META[entry.plugin.id]) appendEntry(entry);
++          if (!FR.TAB_META[entry.plugin.id]) appendOnce(entry);
+         });
+       };
+ 
+@@ -260,6 +287,12 @@ window.PetApp = window.PetApp || {};
+ 
+       activateEntry = (entry, focusBtn) => {
+         const plugin = entry.plugin;
++        if (!moreOpen && CORE_TAB_IDS.indexOf(plugin.id) < 0 &&
++            pins.indexOf(plugin.id) < 0 && FR && FR.TAB_META[plugin.id]) {
++          moreOpen = true;
++          if (storage) storage.set('toolbox.moreOpen.v1', true);
++          applySearch();
++        }
+         if (activePlugin && activePlugin !== plugin && typeof activePlugin.onHide === 'function') {
+           safeCall(() => activePlugin.onHide(), `${activePlugin.id}.onHide`);
+         }
+diff --git a/web/tools/water.js b/web/tools/water.js
+index 43ab0dd..e2a7722 100644
+--- a/web/tools/water.js
++++ b/web/tools/water.js
+@@ -2,7 +2,7 @@ window.PetApp = window.PetApp || {};
+ 
+ window.PetApp.tools.register({
+   id: 'water',
+-  tabLabel: '酒馆喝水',
++  tabLabel: '喝水',
+   order: 2,
+ 
+   mount(container, api) {
+diff --git a/web/version.json b/web/version.json
+index 73ea853..70f413a 100644
+--- a/web/version.json
++++ b/web/version.json
+@@ -1 +1 @@
+-{"version":"20261227-161500","note":"v1.2.0 R42 emergency click-through fix: bare updateBanner ReferenceError froze window in click-through; sync via cursor polling + heartbeat + shell notify; storybook finish CPU cut","updatedAt":"2026-12-27T16:15:00+01:00","minShellVersion":"1.0.1","indexSha256":"87848d375e31d398cc8e72c320492a8e8526d91675e068934146ecf87181be40","files":{"app.js":"d9b110e873a67cc47840e4c60dab99f9d106a85c4a4fb8e44b9051403b53ebea","characters/cowboy-panda.js":"4df5652d310c6d9628a73302a6b0685592913a71bb405dbc6e7124f8c7c81564","characters/pixel-cat/character.js":"6e9a272beba61d500fc983a64d0de9dc97ff3cd77da665c44d094b345320b64d","characters/pixel-cat/sheet.png":"9d91cac1f57fa6b2df4a666caba2e0b78a5e272cadabbce299dd2a91240129e5","characters/registry.js":"226bd8b280ff82a8d9ae42dbf69caf3efb803ff1917fe5da15c921f966c75c41","css/style.css":"e737533745b56f294b795b688240948ba05825c7aa80bff46fb92816c58fd918","data/behaviors-base.js":"713685ef4cf4a2ed3e162c49df9c74b3bceaf8d84fcdae6fb894f2754e877c3f","data/content-de.js":"351c35576c9b8f3bd52014ae2c6ddb0447b47ebb17f207aa7affd192f87d17ac","data/content-en.js":"5d686385c9b8c2d66f0e64c9e2a59d3702b68859823ac3331cb5f713eaa2c4cb","data/dialogue-de.js":"d6539a60593613f0d904050e440ec2695a465902af39defdcf51bc07039b7dca","data/dialogue-en.js":"1b77d2eba6a35f7bf4440f13af12910aaf9591fd9c63616ceb1f586d288819e6","data/dialogue-expansion.js":"ffa0d3de68e56a2ce19f7fcefd12cba7063446807a1090dd046e4c2fd13d20b5","data/dialogue-pools.js":"948265eb3856c8e4bda4b15be6e28ca4da3d5e76cf8b4bc6db7ef7cf4e4e8e00","data/duo-dialogue.js":"3603ecf6f09e0697d7219caf40c23225fb5819748819849fbe99121e9c4f9dc0","data/duo-scripts.js":"465dfae95edfab4ce5b8b5430ce4adf4caaf34b0a5b248e98ddd0fa2c40207ac","data/i18n-de.js":"50f9bbc3d77015d71e618efbd13ce1539508ae294bce35c1932f747751180ac3","data/i18n-en.js":"119cf3bcb372f0139c6f297741d2cc69a40e8afc421a4cd0dac2b283220ef6bf","data/mischief-dialogue.js":"b13c055f19d4158248e225add784a048979ee75617f21930fd8fcb766c60b0e3","data/season-dialogue.js":"7986354f71dbf04bebf479f9754a91dbdf26f0b13b58ea401853d5ca954251fc","engine/a11y-announcer.js":"47e7dd63c9a141dc7217c6f11eb3f134d19fc3145aa5e965bb5897975796c7aa","engine/action-director.js":"c4c725f47868c41b0cec6ae84d07f3ba96a7e95bad0bfef0df41dd3b3831a791","engine/audio.js":"3bf41051490d0581b4ba799f6bc8a8a53b7fb7095b62b6f69f45c690ea1717f7","engine/behavior-engine.js":"f331ba1ffca3d5220aeb7b51ef2841e05f7ca2405786c2c02777eda77ce718b4","engine/behavior-validator.js":"a712a523714f6f9446718df8213c41481fbbdef66b1aa9de79efbbd79d8527d7","engine/commerce.js":"831f2bae3ee377a715eef63aaa21f7102094c9ad0f4e45c62deb483f4e023d86","engine/condition-dsl.js":"ad27e9a4aa5ae788130e5a6847ae64ef3604afaec17023c7cf4baf8e8b87fc41","engine/cursor-follow.js":"79579d0fcdae4ceffd20866be6a84bf3dfecb172e14f71272e923040f4912a3e","engine/display-layout.js":"f93ee1cd76cf84ca7b12594be66e594be108a484196b4fcc26619a49aee69171","engine/duo-engine.js":"5fe6b2b729bae314e545953c4e9ecf6fe0b179749534c21323bc49a497428f9f","engine/expression.js":"1150410463d9988f5c9368196e73f3bee60286d2095fd6181f55633526d1a3f4","engine/first-run.js":"573b9647643d6378e743577e39a8d2f6063684d0a4859f9662abf81f3c23757a","engine/fx-sprites.js":"e7a24a8db29ce5e60b354cfe59f2e4cbd6752baf476edb6fd1d117f109c6a713","engine/gif-encoder.js":"36fb1f41ff7b2841a0ff0a91b0b517ea8251801c68e20966d28fc9748f8b2d98","engine/health-log.js":"d1d0b0f716b9c90cfffcf3ac1470391bc6f0e7594013362d7156c2c7fb0555ba","engine/hot-update.js":"3e90be413f811710b2e206fb6edba506c51ef4983ab2ee6a57f0f67b0ff2f6a9","engine/i18n.js":"82535f0db4fa207402a338fab39934c6a2d731b8749e117920e83a42dcf31a1e","engine/icon-set.js":"41dea5b59dfe1b480599d13f23dd31af8ff9b1a4ad60657b3aae3561cc9d9f55","engine/license.js":"7de17d56872e10614eed2efa82bb23bdd920acb75fc37a6a136ee48762dd16fb","engine/menu-bubble.js":"8cd78cd077890226101aa4f19476f556a783e7f30afa4e141d342bdf4fb6aac8","engine/mischief-engine.js":"4aa54e0e79ecfe94558357dc78e6271c8db9026f1bb4805b6bcb617e9c4d1da6","engine/pack-host.js":"d163b82d6dac1002e7ff57d8ed1292cecfe2845d6832c09271bc2909ff7e6ee9","engine/perf-budget.js":"5837e1e50529fb713ce581afc24b61515323a4eb7ee2fdff49932b36e4d5b615","engine/pet-engine.js":"56c3303b7a3b7cdbff25f4e9e94ad29d0cf334e9c2d8587b31ee607733b99c04","engine/pet-helpers.js":"647eb6ab921139bb00d06564454e3b6383d0d09f40fbaca99dd4091441dbcfb8","engine/pet-pack.js":"cb0100ab7b1a820f4cbd191ef90f371ab7beaadff2511e05a81186933d79130d","engine/pseudo-rig.js":"aa6f6255fca5f440a2b7719b3d15f30efbcf845b563f66e75d2c2f3b2d455491","engine/save-vault.js":"71d473910d0326204792edb758bda79b0a6122264adc4fe4ce5fd1e45d358aad","engine/season-env.js":"c5f750374b7845817a5d4770aaedae9852276e6dcbc47a9d0603d101b09733a8","engine/secondary-motion.js":"95a26c2696ab00430f1590d8901a66145257821f2a028b8611e1de2a5a20abe5","engine/share-card.js":"4daeb1cd795839755b3c723ead20ef25aab8e7ca5d03573593dd27feab833087","engine/spatial-play.js":"fe6342a1ade000ce6803c7d3f8aed3adc2a99d243dd46d19e6d94f50d2103b99","engine/sprite-anchors.js":"ad57f84f786e7b85bfa3f371e0927ce53f7ad44494d08dc6befe5cb377d5dfc1","engine/sprite-maps.js":"2df4ad8b6938ea8ce230f7133c6e54c234f47bced85fe4ead5adcdd9ffae287d","engine/sprite-renderer.js":"875c70641daf36d8702043cc5a31dfb834b2f84a7db964ffa1cbb918eb04a588","engine/status-state-machine.js":"1c542a3325b973017ed6c0785e0829b5201a0a9fd7a0be8eaf193b9c63bff9d0","engine/storage.js":"31c628552107f8b931b39dbff2b1a2a458faf5db1c97fa4c18b6a417631ce50d","engine/storybook-finish.js":"669ca0bb963b5eaedd9978838c11bb35d127fe42d21522c7c97e12a9882d1db9","engine/town-catalog.js":"23ac90534194f601c37c5a1a116c71802dbfcdd4757bac2aecb0184950df7a51","engine/town-engine.js":"48e86c2456511f34c7fba970798c87312222cdf910cdb9d976b28248780652c4","engine/town-journal.js":"1472f9d81fd6de91fd42bdc2af66e7296c923ed0b4cd7b9951ee5ac1417dbf96","index.html":"87848d375e31d398cc8e72c320492a8e8526d91675e068934146ecf87181be40","tools/duo-station.js":"a5eefbc9b4a4d33341afe7b482295a77618f82038494e05b6b23eba306749730","tools/guide-ui.js":"e8ab7359a26587c2b8b4ffacd86d0407800f744dd6e31c9cead30ba410156222","tools/importer.js":"ff0704a883b9d2c148c4b43c8ae26b4cdc637faf6a7d9a011c229ea7fddad544","tools/mischief.js":"6e345b5bd5e7c881135c65f9b9784d93b8178c0444aa2bfb54d280bfb33c445a","tools/pomodoro.js":"f4ecd2e820fe0541d0971e7d108811784182eecee83ad5aed428d4d1af170aa0","tools/post-office.js":"cadf8a93935bda9944d153ace758623d5fc232156a3a374ada6950cd6cf68993","tools/registry.js":"f3c2281c8b1a1d4cc9d1c42e87da2ac88aa6b16530a6a242303b2dab77a0a6ef","tools/settings-care.js":"46451b5e1854e5a408b75c7c4fc61a08cd9fd88745785ccb4d508e0e499c203d","tools/status-hook.js":"00f4db1bcac56cec328a54cfcba1ae4cf276b6ca9b16bb30898dde758118efd7","tools/todo.js":"8899d4f5d7f3251101504a4e6015e5070233e251168b699287d016274b36a94c","tools/town.js":"d456c80c0b588bdb0c2f11420dc3e1f40be24e4b9d0019fd4967c8527beb9e6a","tools/wardrobe.js":"a025a38f8cb76924a6595e5d95a9926b9ad3b5ad527d4f9dd3a342f99a854ca5","tools/water.js":"634f0b802c358c29bac7e369347a09d2ad26a787ca5cb5cc0850231f5dcd8284"}}
++{"version":"20261227-170000","note":"v1.2.0 R43 ceremony click fix (hit-list completeness) + toolbox simplification (core five tabs, rest behind More)","updatedAt":"2026-12-27T17:00:00+01:00","minShellVersion":"1.0.1","indexSha256":"1b82867fe6b7e8721305678ab0b278c2dab909b820b79e4f7613ab3ff645593a","files":{"app.js":"d9b110e873a67cc47840e4c60dab99f9d106a85c4a4fb8e44b9051403b53ebea","characters/cowboy-panda.js":"4df5652d310c6d9628a73302a6b0685592913a71bb405dbc6e7124f8c7c81564","characters/pixel-cat/character.js":"6e9a272beba61d500fc983a64d0de9dc97ff3cd77da665c44d094b345320b64d","characters/pixel-cat/sheet.png":"9d91cac1f57fa6b2df4a666caba2e0b78a5e272cadabbce299dd2a91240129e5","characters/registry.js":"226bd8b280ff82a8d9ae42dbf69caf3efb803ff1917fe5da15c921f966c75c41","css/style.css":"fa73bc73584f41366b03a12088ed56262d82dee3a52c03bcc574b8b1bcdd2299","data/behaviors-base.js":"713685ef4cf4a2ed3e162c49df9c74b3bceaf8d84fcdae6fb894f2754e877c3f","data/content-de.js":"351c35576c9b8f3bd52014ae2c6ddb0447b47ebb17f207aa7affd192f87d17ac","data/content-en.js":"5d686385c9b8c2d66f0e64c9e2a59d3702b68859823ac3331cb5f713eaa2c4cb","data/dialogue-de.js":"d6539a60593613f0d904050e440ec2695a465902af39defdcf51bc07039b7dca","data/dialogue-en.js":"1b77d2eba6a35f7bf4440f13af12910aaf9591fd9c63616ceb1f586d288819e6","data/dialogue-expansion.js":"ffa0d3de68e56a2ce19f7fcefd12cba7063446807a1090dd046e4c2fd13d20b5","data/dialogue-pools.js":"948265eb3856c8e4bda4b15be6e28ca4da3d5e76cf8b4bc6db7ef7cf4e4e8e00","data/duo-dialogue.js":"3603ecf6f09e0697d7219caf40c23225fb5819748819849fbe99121e9c4f9dc0","data/duo-scripts.js":"465dfae95edfab4ce5b8b5430ce4adf4caaf34b0a5b248e98ddd0fa2c40207ac","data/i18n-de.js":"e56a21fd5670176ef197ce12dfa3aa10ea3617404f53276625fcdb875698124e","data/i18n-en.js":"85daaba4e7db5d0a892c46a5a6324584c90e08f42efbdf19361100d6e9cdbe02","data/mischief-dialogue.js":"b13c055f19d4158248e225add784a048979ee75617f21930fd8fcb766c60b0e3","data/season-dialogue.js":"7986354f71dbf04bebf479f9754a91dbdf26f0b13b58ea401853d5ca954251fc","engine/a11y-announcer.js":"47e7dd63c9a141dc7217c6f11eb3f134d19fc3145aa5e965bb5897975796c7aa","engine/action-director.js":"c4c725f47868c41b0cec6ae84d07f3ba96a7e95bad0bfef0df41dd3b3831a791","engine/audio.js":"3bf41051490d0581b4ba799f6bc8a8a53b7fb7095b62b6f69f45c690ea1717f7","engine/behavior-engine.js":"f331ba1ffca3d5220aeb7b51ef2841e05f7ca2405786c2c02777eda77ce718b4","engine/behavior-validator.js":"a712a523714f6f9446718df8213c41481fbbdef66b1aa9de79efbbd79d8527d7","engine/commerce.js":"916435d5c63ba01714f96cbf2905f874a1717e7ea635d70ac347bd29d0aab8e2","engine/condition-dsl.js":"ad27e9a4aa5ae788130e5a6847ae64ef3604afaec17023c7cf4baf8e8b87fc41","engine/cursor-follow.js":"79579d0fcdae4ceffd20866be6a84bf3dfecb172e14f71272e923040f4912a3e","engine/display-layout.js":"f93ee1cd76cf84ca7b12594be66e594be108a484196b4fcc26619a49aee69171","engine/duo-engine.js":"5fe6b2b729bae314e545953c4e9ecf6fe0b179749534c21323bc49a497428f9f","engine/expression.js":"1150410463d9988f5c9368196e73f3bee60286d2095fd6181f55633526d1a3f4","engine/first-run.js":"8701c1189352b28293c57b49307c22f82214d9848c3660d1cff283be69a78966","engine/fx-sprites.js":"e7a24a8db29ce5e60b354cfe59f2e4cbd6752baf476edb6fd1d117f109c6a713","engine/gif-encoder.js":"36fb1f41ff7b2841a0ff0a91b0b517ea8251801c68e20966d28fc9748f8b2d98","engine/health-log.js":"d1d0b0f716b9c90cfffcf3ac1470391bc6f0e7594013362d7156c2c7fb0555ba","engine/hot-update.js":"3e90be413f811710b2e206fb6edba506c51ef4983ab2ee6a57f0f67b0ff2f6a9","engine/i18n.js":"82535f0db4fa207402a338fab39934c6a2d731b8749e117920e83a42dcf31a1e","engine/icon-set.js":"41dea5b59dfe1b480599d13f23dd31af8ff9b1a4ad60657b3aae3561cc9d9f55","engine/license.js":"7de17d56872e10614eed2efa82bb23bdd920acb75fc37a6a136ee48762dd16fb","engine/menu-bubble.js":"8cd78cd077890226101aa4f19476f556a783e7f30afa4e141d342bdf4fb6aac8","engine/mischief-engine.js":"4aa54e0e79ecfe94558357dc78e6271c8db9026f1bb4805b6bcb617e9c4d1da6","engine/pack-host.js":"d163b82d6dac1002e7ff57d8ed1292cecfe2845d6832c09271bc2909ff7e6ee9","engine/perf-budget.js":"5837e1e50529fb713ce581afc24b61515323a4eb7ee2fdff49932b36e4d5b615","engine/pet-engine.js":"7907299e774e0c344ae960507dd5f98625aad7f0e32aba641dab2c786145d2b2","engine/pet-helpers.js":"647eb6ab921139bb00d06564454e3b6383d0d09f40fbaca99dd4091441dbcfb8","engine/pet-pack.js":"cb0100ab7b1a820f4cbd191ef90f371ab7beaadff2511e05a81186933d79130d","engine/pseudo-rig.js":"aa6f6255fca5f440a2b7719b3d15f30efbcf845b563f66e75d2c2f3b2d455491","engine/save-vault.js":"89b294a0b84e5201992e18c797a0de13375b926efd5d95802712281d8c51ecee","engine/season-env.js":"c5f750374b7845817a5d4770aaedae9852276e6dcbc47a9d0603d101b09733a8","engine/secondary-motion.js":"95a26c2696ab00430f1590d8901a66145257821f2a028b8611e1de2a5a20abe5","engine/share-card.js":"4daeb1cd795839755b3c723ead20ef25aab8e7ca5d03573593dd27feab833087","engine/spatial-play.js":"fe6342a1ade000ce6803c7d3f8aed3adc2a99d243dd46d19e6d94f50d2103b99","engine/sprite-anchors.js":"ad57f84f786e7b85bfa3f371e0927ce53f7ad44494d08dc6befe5cb377d5dfc1","engine/sprite-maps.js":"2df4ad8b6938ea8ce230f7133c6e54c234f47bced85fe4ead5adcdd9ffae287d","engine/sprite-renderer.js":"875c70641daf36d8702043cc5a31dfb834b2f84a7db964ffa1cbb918eb04a588","engine/status-state-machine.js":"1c542a3325b973017ed6c0785e0829b5201a0a9fd7a0be8eaf193b9c63bff9d0","engine/storage.js":"31c628552107f8b931b39dbff2b1a2a458faf5db1c97fa4c18b6a417631ce50d","engine/storybook-finish.js":"669ca0bb963b5eaedd9978838c11bb35d127fe42d21522c7c97e12a9882d1db9","engine/town-catalog.js":"23ac90534194f601c37c5a1a116c71802dbfcdd4757bac2aecb0184950df7a51","engine/town-engine.js":"48e86c2456511f34c7fba970798c87312222cdf910cdb9d976b28248780652c4","engine/town-journal.js":"1472f9d81fd6de91fd42bdc2af66e7296c923ed0b4cd7b9951ee5ac1417dbf96","index.html":"1b82867fe6b7e8721305678ab0b278c2dab909b820b79e4f7613ab3ff645593a","tools/duo-station.js":"a5eefbc9b4a4d33341afe7b482295a77618f82038494e05b6b23eba306749730","tools/guide-ui.js":"e8ab7359a26587c2b8b4ffacd86d0407800f744dd6e31c9cead30ba410156222","tools/importer.js":"ff0704a883b9d2c148c4b43c8ae26b4cdc637faf6a7d9a011c229ea7fddad544","tools/mischief.js":"6e345b5bd5e7c881135c65f9b9784d93b8178c0444aa2bfb54d280bfb33c445a","tools/pomodoro.js":"f4ecd2e820fe0541d0971e7d108811784182eecee83ad5aed428d4d1af170aa0","tools/post-office.js":"cadf8a93935bda9944d153ace758623d5fc232156a3a374ada6950cd6cf68993","tools/registry.js":"c4060acd472ea666a1895158c88f14a6d1c7b0a4917798d65429031b67065b1b","tools/settings-care.js":"46451b5e1854e5a408b75c7c4fc61a08cd9fd88745785ccb4d508e0e499c203d","tools/status-hook.js":"00f4db1bcac56cec328a54cfcba1ae4cf276b6ca9b16bb30898dde758118efd7","tools/todo.js":"8899d4f5d7f3251101504a4e6015e5070233e251168b699287d016274b36a94c","tools/town.js":"d456c80c0b588bdb0c2f11420dc3e1f40be24e4b9d0019fd4967c8527beb9e6a","tools/wardrobe.js":"a025a38f8cb76924a6595e5d95a9926b9ad3b5ad527d4f9dd3a342f99a854ca5","tools/water.js":"30f5c7d7f651013fb14406728126330a806fc3c36c4f88125e9117faea6f7c8c"}}

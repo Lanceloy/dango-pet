@@ -24,7 +24,7 @@ test('r42: no bare updateBanner reference in pet-engine (R32 extraction residue)
   const code = engine.replace(/\/\/[^\n]*/g, '');
   assert.ok(!/\bupdateBanner\b/.test(code),
     'bare updateBanner in pet-engine throws ReferenceError in isInteractivePoint');
-  assert.match(engine, /document\.getElementById\('update-banner'\)/);
+  assert.match(engine, /'update-banner'/); // R43: via INTERACTIVE_UI_IDS lookup by id
 });
 
 test('r42: click-through sync is driven by cursor polling, not only forwarded mousemove', () => {

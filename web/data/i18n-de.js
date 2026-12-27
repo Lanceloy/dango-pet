@@ -36,7 +36,7 @@
     '查看玩法指南': 'Spielanleitung ansehen',
     '开关音效': 'Soundeffekte umschalten',
     '开关音效：当前开': 'Soundeffekte umschalten: derzeit an',
-    '收起': 'Einklappen',
+    '更多': 'Mehr', '展开搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Partner / Gesucht / Import / Telegraf / Post anzeigen', '收起搭档 / 通缉 / 导入 / 电报站 / 邮局': 'Partner / Gesucht / Import / Telegraf / Post ausblenden', '收起': 'Einklappen',
     '收起工具箱': 'Werkzeugkasten einklappen',
     '快捷玩法指南': 'Kurzanleitung',
     '我知道啦': 'Verstanden',
@@ -55,7 +55,7 @@
     '换个词试试，比如「星星」「喝水」「分享」；清空搜索看全部 10 个页签。': 'Anderes Wort versuchen, z. B. „Sterne“, „Wasser“, „Teilen“; Suche leeren zeigt alle 10 Tabs.',
     // ---- tab groups / tabs / blurbs ----
     '日常': 'Alltag', '陪伴': 'Gemeinsam', '进阶': 'Erweitert',
-    '专注': 'Fokus', '酒馆喝水': 'Wasser', '待办': 'Aufgaben',
+    '专注': 'Fokus', '喝水': 'Wasser', '酒馆喝水': 'Wasser', '待办': 'Aufgaben',
     '换装': 'Garderobe', '小镇': 'Stadt', '搭档': 'Partner',
     '通缉': 'Gesucht', '导入': 'Import', '电报站': 'Telegraf', '邮局': 'Post',
     '巡逻番茄钟，专注攒星星': 'Patrouillen-Pomodoro, Sterne sammeln',

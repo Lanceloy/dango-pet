@@ -4319,3 +4319,26 @@ select:focus-visible, [tabindex]:focus-visible {
   font-weight: 700;
   min-width: 30px;
 }
+
+/* R43 toolbox simplification: core tabs + 更多 toggle (folded tabs) */
+.tab-more-btn {
+  flex: 0 0 auto;
+  align-self: stretch;
+  padding: 6px 10px;
+  border: none;
+  border-left: 1px dashed var(--border-subtle);
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.tab-more-btn:hover { color: var(--ink-primary); background: var(--surface-hover); }
+.tab-more-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.tab-more-btn[aria-expanded="true"] { color: var(--ink-primary); }
+.tabs .tab-btn { flex: 1 1 0; padding: 6px 1px; font-size: 12px; white-space: nowrap; }
+#toolbox-tabs .tab-btn { flex: 1 1 0; min-width: 0; }

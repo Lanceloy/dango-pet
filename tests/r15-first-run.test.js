@@ -208,7 +208,7 @@ test('r15 wiring: registry IA keeps R12 tab semantics, adds search/pin/frequent'
   assert.match(registry, /searchTabs/);
   assert.match(registry, /togglePin/);
   assert.match(registry, /frequentTabs/);
-  assert.match(registry, /TAB_GROUPS/);
+  assert.match(registry, /TAB_IDS/); // R43 core+more fold, groups no longer rendered
   assert.match(registry, /activateTab\(id\)/);
   assert.match(registry, /toolbox\.pins\.v1/);
   assert.match(registry, /toolbox\.usage\.v1/);

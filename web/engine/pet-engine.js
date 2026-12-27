@@ -500,15 +500,16 @@ window.PetApp = window.PetApp || {};
     // banner lives in hot-update.js (R32 split) — look it up by id;
     // a bare `updateBanner` reference here threw ReferenceError on
     // every mousemove and froze the window in click-through (R42).
+    // R43: floating surfaces outside the panel must be listed or
+    // clicks pass through (ceremony-overlay was missing, Lance
+    // 2026-12-27). r43 test scans index.html dialog/menu ids.
+    const INTERACTIVE_UI_IDS = ['ceremony-overlay', 'help-overlay',
+      'update-banner', 'storage-error-toast', 'startup-error-banner',
+      'loop-fatal-banner'];
     function isInteractivePoint(mx, my) {
       if (thunderboltMode) return true;
-      const uiNodes = [
-        pillBtn, panel, ctxMenu, thunderboltHud,
-        document.getElementById('update-banner'),
-        document.getElementById('storage-error-toast'),
-        document.getElementById('startup-error-banner'),
-        document.getElementById('loop-fatal-banner')
-      ];
+      const uiNodes = [pillBtn, panel, ctxMenu, thunderboltHud,
+        ...INTERACTIVE_UI_IDS.map((id) => document.getElementById(id))];
       for (const node of uiNodes) {
         if (!node || node.classList.contains('hidden')) continue;
         const r = node.getBoundingClientRect();

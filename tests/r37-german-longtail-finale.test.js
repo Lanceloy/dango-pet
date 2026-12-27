@@ -1,5 +1,5 @@
 // R37: German long-tail finale — the last 188 English-covered strings
-// (dictionary 987 -> 1175; English 1178). Harvest rule: every English
+// (dictionary 987 -> 1179; English 1182). Harvest rule: every English
 // dictionary key appearing verbatim anywhere in web JS (outside the
 // character packs) must have a German entry, so German mode cannot
 // silently fall back to Chinese on covered UI again.
@@ -40,9 +40,9 @@ test('r37 harvest: every English-covered web string is German', () => {
   assert.ok(harvested >= 1166, 'harvest sanity: ' + harvested);
 });
 
-test('r37 dictionary integrity: 1175 entries, subset of English', () => {
-  assert.equal(Object.keys(deDict.DICT).length, 1175);
-  assert.equal(Object.keys(enDict.DICT).length, 1178);
+test('r37 dictionary integrity: 1179 entries, subset of English', () => {
+  assert.equal(Object.keys(deDict.DICT).length, 1179);
+  assert.equal(Object.keys(enDict.DICT).length, 1182);
   assert.equal(deDict.PATTERNS.length, 100);
   for (const [k, v] of Object.entries(deDict.DICT)) {
     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
@@ -57,14 +57,14 @@ test('r37 dictionary integrity: 1175 entries, subset of English', () => {
 test('r37 docs/changelog state the finale honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 6]; // R38 appended after
+  const item = items[items.length - 7]; // R38 appended after
   assert.match(item.zh, /德语长尾收尾/);
   assert.match(item.zh, /987→1175/);
   assert.match(item.zh, /仅用户自填内容与未覆盖的动态文本/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.match(read('README.md'), /1175 条词典\+100 条动态模式/);
+  assert.match(read('README.md'), /1179 条词典\+100 条动态模式/);
   assert.match(read('README.md'), /英文已覆盖字符串全覆盖/);
-  assert.match(read('MODULES.md'), /1175 条/);
+  assert.match(read('MODULES.md'), /1179 条/);
 });
