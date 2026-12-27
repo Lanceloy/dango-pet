@@ -1,0 +1,8 @@
+# Cloudflare Workers static assets (assets-only, no Worker script).
+# _cloud/ is assembled by scripts/build-cloud.mjs (Workers Builds build
+# command): web/ at the root for hot updates, docs/ under /site/.
+name = "dango-pet"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./_cloud"
