@@ -178,13 +178,13 @@ test('r29 post-office presets refresh live on locale change, custom text kept', 
 test('r29 docs/help/changelog state the new German scope honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 10]; // R37 shifted
+  const item = items[items.length - 11]; // R37 shifted
   assert.match(item.zh, /德语内容补全/);
   assert.match(item.zh, /商店与帮助长文仍为中文/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.equal(items.length, 28); // R41 appended pack-host split // R31
+  assert.equal(items.length, 29); // R42 appended click-through fix // R31
   const readme = read('README.md');
   assert.match(readme, /1175 条/); // R31
   assert.match(readme, /30 封小镇来信/);

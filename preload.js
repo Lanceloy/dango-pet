@@ -3,6 +3,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desktopPet', {
   isElectron: true,
   setIgnoreMouse: (ignore) => ipcRenderer.send('set-ignore-mouse', ignore),
+  onIgnoreMouseState: (cb) => {
+    const listener = (_e, state) => cb(state);
+    ipcRenderer.on('ignore-mouse-state', listener);
+    return () => ipcRenderer.removeListener('ignore-mouse-state', listener);
+  },
   loadStorage: () => ipcRenderer.invoke('storage-load'),
   saveStorage: (data) => ipcRenderer.invoke('storage-save', data),
   saveStorageSync: (data) => ipcRenderer.sendSync('storage-save-sync', data),

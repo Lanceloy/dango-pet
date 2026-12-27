@@ -476,7 +476,14 @@ function isTrustedIpcSender(event) {
 function setWindowIgnoreMouse(win, ignore) {
   if (!win || win.isDestroyed()) return;
   const next = Boolean(ignore);
+  const changed = isIgnoringMouse !== next;
   isIgnoringMouse = next;
+  // R42: shell-forced flips (watchdog/hide/hang/navigation) must reach
+  // the renderer, whose deduped cache otherwise desyncs and clicks
+  // pass through forever. Renderer re-syncs from its cursor point.
+  if (changed && win.webContents && !win.webContents.isDestroyed()) {
+    try { win.webContents.send('ignore-mouse-state', next); } catch (_) {}
+  }
   if (next) {
     if (mouseBlockTimer) {
       clearTimeout(mouseBlockTimer);

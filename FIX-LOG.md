@@ -516,3 +516,10 @@
 - 验证：node --test 512/512（508 基线 + 新增 r41-pack-host-split 4 项：假 storage/engine 直驱安装/同角色兄弟禁用/快照、boot 注册与损坏记录禁用、无引擎降级、getter 活引用与监听身份、加载序/注册表/别名/天花板；旧断言 r8 改指新模块、changelog 索引随移），冒烟 24/24，perf OK，anim-qa 28/28，manifest 校验 OK（74 文件，新增 pack-host.js）；版本戳 20261227-151500。
 - 评分：代码结构维持 8.8（第四刀落地但 pet-engine 仍 6709 行、status/duo/mischief 未拆封顶），整体维持 8.6 自评封顶（实机验前不自抬），动效 6 封顶。
 - 残留：Windows 实机未验（无用户可见变化）；下一刀 status 接线需先把段外状态直写收进模块 API（约 40 处）或拆 duo/mischief 同类评估；版本号仍 1.2.0，zip at 版。
+
+## 紧急修复 R42（2026-12-27 11:45 CET Lance 实机反馈）点击穿透卡死 + idle CPU
+- 现象：已打包 EXE（remote-first 云端新 web + 新壳）工具箱按钮点击无反应、只能托盘打开、面板内按键全无反应、本体右键无菜单；任务管理器 Electron(5) CPU 10.4%/165MB。
+- 根因（Electron+Xvfb 复现：ignoreCalls 只有 [true]，console 三次 ReferenceError）：R32 把 updateBanner 抽到 hot-update.js 闭包，pet-engine isInteractivePoint 仍裸引用 updateBanner，每次 mousemove 穿透同步抛 ReferenceError，setIgnoreMouse(false) 永不发出，透明窗永久 click-through。托盘 IPC 不依赖鼠标故能开面板。云端 web 同含此 bug（R32 起），与壳/web 混搭无关。测试未抓到因 isInteractivePoint 在 IS_ELECTRON 块内、假 DOM 测试不驱动它，Xvfb 目检未模拟 mousemove 同步。
+- 修复：banner 改 getElementById('update-banner')（含 loop-fatal-banner）；isInteractivePoint/syncMouseIgnoreFromPoint 上提引擎作用域，穿透同步改由光标轮询驱动（forwarded mousemove 在 Windows 本就不可靠，与桌面看光标失效同源）；ignore 缓存心跳重发（>1.5s）+ 壳强制翻转（watchdog/hide/hang）经 ignore-mouse-state IPC 通知渲染层立即重同步（main/preload 同步改，旧壳无此通道时靠心跳+轮询自愈，web 热更新即可恢复点击）；app.js 横幅路径改走 engineApi.setIgnoreMouse 防缓存脱ync。
+- CPU：CDP Profiler idle 5s，drawImage 863ms（17%）为第一成本——绘本描边每帧 24 次全精灵 stamp+渐变+90 颗粒弧，代码像素路径无缓存；关描边后 drawImage 21ms。优化：墨线半径≤3.5px 时 stamp 12x2→8x1、水彩+颗粒预渲染缓存单次 source-atop 贴图。优化后 drawImage 299ms、idle 占比 68.7%→80.5%，Tab 进程 idle CPU（Xvfb 软件渲染 1920x1080）8.1%→3.0%。i18n 中文模式 observer 空转已排除（locale zh 时 schedule 不触发）。
+- 验证：新增 tests/r42-clickthrough-fix.test.js 5 项（裸引用门禁/轮询驱动/心跳+通知/app.js 路由/描边成本），全量 517/517，冒烟 24/24，anim-qa 28/28，manifest 74 文件 OK；Xvfb 真实输入：悬停工具箱钮穿透解除、真实点击开面板、面板内真实点击开帮助、壳翻转+轮询自愈、console 零错误。changelog 双处第 29 条，版本戳 20261227-161500，zip au 版。未 push/未发布云端（等 Lance 放行同步，云端 web 更新后现有 EXE 热更新即可恢复，壳通知通道需重打包才有）。

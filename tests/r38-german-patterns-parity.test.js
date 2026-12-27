@@ -57,7 +57,7 @@ test('r38 dynamic strings render German', () => {
 test('r38 docs/changelog state the parity honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 4];
+  const item = items[items.length - 5];
   assert.match(item.zh, /德语动态模式补齐/);
   assert.match(item.zh, /46→100/);
   assert.match(item.zh, /剩余中文仅用户自填内容/);

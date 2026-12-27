@@ -41,7 +41,9 @@
     closeBtn.title = '关闭提示';
     closeBtn.addEventListener('click', () => {
       el.remove();
-      if (IS_ELECTRON && window.desktopPet && window.desktopPet.setIgnoreMouse) {
+      if (engineApi && typeof engineApi.setIgnoreMouse === 'function') {
+        engineApi.setIgnoreMouse(true);
+      } else if (IS_ELECTRON && window.desktopPet && window.desktopPet.setIgnoreMouse) {
         window.desktopPet.setIgnoreMouse(true);
       }
     });
@@ -328,7 +330,9 @@
       showToastBanner('loop-fatal-banner',
         '团子刚才卡住了（已记录诊断信息），点重试即可恢复，存档不受影响。',
         { isError: true, showReload: true });
-      if (IS_ELECTRON && window.desktopPet && window.desktopPet.setIgnoreMouse) {
+      if (engineApi && typeof engineApi.setIgnoreMouse === 'function') {
+        engineApi.setIgnoreMouse(false);
+      } else if (IS_ELECTRON && window.desktopPet && window.desktopPet.setIgnoreMouse) {
         window.desktopPet.setIgnoreMouse(false);
       }
     });

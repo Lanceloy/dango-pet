@@ -57,7 +57,7 @@ test('r36 dictionary integrity: 1175 entries, subset of English', () => {
 test('r36 docs/changelog state the long-tail honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 6]; // R37 appended after
+  const item = items[items.length - 7]; // R37 appended after
   assert.match(item.zh, /德语长尾补全二/);
   assert.match(item.zh, /844→987/);
   assert.match(item.zh, /其余长尾.*仍待补/);

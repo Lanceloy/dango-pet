@@ -131,8 +131,8 @@ test('r30 patterns: shop dynamics with name/title/stamp mapping', () => {
 test('r30 docs/help/changelog state the new German scope honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  assert.equal(items.length, 28); // R41 appended pack-host split // R36 appended German long-tail two
-  const item = items[items.length - 9];
+  assert.equal(items.length, 29); // R42 appended click-through fix // R36 appended German long-tail two
+  const item = items[items.length - 10];
   assert.match(item.zh, /商店与明信片说德语/);
   assert.match(item.zh, /工具箱\/分享与进阶\/Pro 三章仍为中文/);
   const page = read('docs/changelog.html');

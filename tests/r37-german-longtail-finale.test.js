@@ -57,7 +57,7 @@ test('r37 dictionary integrity: 1175 entries, subset of English', () => {
 test('r37 docs/changelog state the finale honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 5]; // R38 appended after
+  const item = items[items.length - 6]; // R38 appended after
   assert.match(item.zh, /德语长尾收尾/);
   assert.match(item.zh, /987→1175/);
   assert.match(item.zh, /仅用户自填内容与未覆盖的动态文本/);

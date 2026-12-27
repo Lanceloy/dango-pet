@@ -472,14 +472,63 @@ window.PetApp = window.PetApp || {};
     const impactRings = [];
 
     // Shared Electron mouse-ignore state (prevents desync between Thunderbolt mode & blur/mousemove)
+    // R42 click-through fix: the shell can flip ignore state on its own
+    // (watchdog / hide / unresponsive), so a deduped renderer cache can
+    // silently desync and every click passes through forever. Defences:
+    // (1) heartbeat resend — same value re-sent if >1.5s since last send;
+    // (2) shell notifies 'ignore-mouse-state', renderer re-syncs at once;
+    // (3) sync is driven by cursor polling, not only forwarded mousemove
+    // (forwarding through the click-through window is unreliable on
+    // Windows — the same root cause that killed desktop gaze earlier).
     let electronIsIgnoring = true;
+    let electronIgnoreSentAt = 0;
+    let electronPointerDown = false;
+    const IGNORE_HEARTBEAT_MS = 1500;
     function setElectronIgnoreMouse(flag, force = false) {
       if (!IS_ELECTRON || !window.desktopPet || !window.desktopPet.setIgnoreMouse) return;
       const next = Boolean(flag);
-      if (force || electronIsIgnoring !== next) {
+      const now = performance.now();
+      if (force || electronIsIgnoring !== next || now - electronIgnoreSentAt > IGNORE_HEARTBEAT_MS) {
         electronIsIgnoring = next;
+        electronIgnoreSentAt = now;
         window.desktopPet.setIgnoreMouse(next);
       }
+    }
+
+    // Interactive-point test for click-through toggling. Hoisted to
+    // engine scope so cursor polling can drive it. NOTE: the update
+    // banner lives in hot-update.js (R32 split) — look it up by id;
+    // a bare `updateBanner` reference here threw ReferenceError on
+    // every mousemove and froze the window in click-through (R42).
+    function isInteractivePoint(mx, my) {
+      if (thunderboltMode) return true;
+      const uiNodes = [
+        pillBtn, panel, ctxMenu, thunderboltHud,
+        document.getElementById('update-banner'),
+        document.getElementById('storage-error-toast'),
+        document.getElementById('startup-error-banner'),
+        document.getElementById('loop-fatal-banner')
+      ];
+      for (const node of uiNodes) {
+        if (!node || node.classList.contains('hidden')) continue;
+        const r = node.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (mx >= r.left - 4 && mx <= r.right + 4 && my >= r.top - 4 && my <= r.bottom + 4) return true;
+      }
+      if (hitTestPet(mx, my) || hitTestCompanion(mx, my)) return true;
+      for (const f of foods) {
+        if (Math.hypot(mx - f.x, my - f.y) < 28) return true;
+      }
+      return false;
+    }
+
+    function syncMouseIgnoreFromPoint(mx, my) {
+      if (thunderboltMode) {
+        setElectronIgnoreMouse(false);
+        return;
+      }
+      if (electronPointerDown) return;
+      setElectronIgnoreMouse(!isInteractivePoint(mx, my));
     }
 
     // Create floating pixel HUD banner for Thunderbolt aim mode
@@ -5935,39 +5984,10 @@ window.PetApp = window.PetApp || {};
       }
     }
 
-    // Electron Smart Mouse Passthrough
+    // Electron Smart Mouse Passthrough (sync logic hoisted above;
+    // driven by cursor polling + forwarded mousemove fallback)
     if (IS_ELECTRON) {
-      let pointerDown = false;
       let lastCheck = 0;
-
-      const isInteractivePoint = (mx, my) => {
-        if (thunderboltMode) return true;
-        const extraToasts = [
-          document.getElementById('storage-error-toast'),
-          document.getElementById('startup-error-banner')
-        ];
-        const uiNodes = [pillBtn, panel, ctxMenu, thunderboltHud, updateBanner, ...extraToasts];
-        for (const node of uiNodes) {
-          if (!node || node.classList.contains('hidden')) continue;
-          const r = node.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) continue;
-          if (mx >= r.left - 4 && mx <= r.right + 4 && my >= r.top - 4 && my <= r.bottom + 4) return true;
-        }
-        if (hitTestPet(mx, my) || hitTestCompanion(mx, my)) return true;
-        for (const f of foods) {
-          if (Math.hypot(mx - f.x, my - f.y) < 28) return true;
-        }
-        return false;
-      };
-
-      const syncMouseIgnore = (mx, my) => {
-        if (thunderboltMode) {
-          setElectronIgnoreMouse(false);
-          return;
-        }
-        if (pointerDown) return;
-        setElectronIgnoreMouse(!isInteractivePoint(mx, my));
-      };
 
       // Sync initial click-through state explicitly on startup
       setElectronIgnoreMouse(true, true);
@@ -5975,26 +5995,26 @@ window.PetApp = window.PetApp || {};
       window.addEventListener('mousedown', (e) => {
         pointerX = e.clientX;
         pointerY = e.clientY;
-        pointerDown = true;
+        electronPointerDown = true;
         setElectronIgnoreMouse(false);
       }, true);
       window.addEventListener('mouseup', (e) => {
         pointerX = e.clientX;
         pointerY = e.clientY;
-        pointerDown = false;
-        syncMouseIgnore(e.clientX, e.clientY);
+        electronPointerDown = false;
+        syncMouseIgnoreFromPoint(e.clientX, e.clientY);
       }, true);
       // Re-evaluate after click handlers close menus/panels so cursor over empty space doesn't stay stuck blocking
       window.addEventListener('click', (e) => {
         pointerX = e.clientX;
         pointerY = e.clientY;
-        setTimeout(() => syncMouseIgnore(pointerX, pointerY), 0);
+        setTimeout(() => syncMouseIgnoreFromPoint(pointerX, pointerY), 0);
       });
       document.documentElement.addEventListener('mouseleave', () => {
-        if (!pointerDown && !thunderboltMode) setElectronIgnoreMouse(true);
+        if (!electronPointerDown && !thunderboltMode) setElectronIgnoreMouse(true);
       });
       window.addEventListener('blur', () => {
-        pointerDown = false;
+        electronPointerDown = false;
         // Never restore mouse passthrough while Thunderbolt aiming is active!
         if (!thunderboltMode) {
           setElectronIgnoreMouse(true);
@@ -6003,10 +6023,10 @@ window.PetApp = window.PetApp || {};
         }
       });
       // P1-3: hiding the window (tray) mid-press must clear the captured
-      // pointerDown flag too, else click-through stays disabled on re-show.
+      // electronPointerDown flag too, else click-through stays disabled on re-show.
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
-          pointerDown = false;
+          electronPointerDown = false;
           if (!thunderboltMode) setElectronIgnoreMouse(true);
         }
       });
@@ -6016,15 +6036,30 @@ window.PetApp = window.PetApp || {};
           setElectronIgnoreMouse(false);
           return;
         }
-        if (pointerDown) return;
+        if (electronPointerDown) return;
         const now = performance.now();
         if (now - lastCheck < 25) return;
         lastCheck = now;
-        setElectronIgnoreMouse(!isInteractivePoint(e.clientX, e.clientY));
+        syncMouseIgnoreFromPoint(e.clientX, e.clientY);
       }, { passive: true });
+      // Shell flipped ignore state on its own (watchdog/hide/hang):
+      // adopt it, then immediately re-sync from the last known cursor
+      // point so a cursor resting on the panel/pet regains clicks.
+      if (window.desktopPet && typeof window.desktopPet.onIgnoreMouseState === 'function') {
+        window.desktopPet.onIgnoreMouseState((state) => {
+          if (typeof state !== 'boolean') return;
+          if (state === electronIsIgnoring) return;
+          electronIsIgnoring = state;
+          electronIgnoreSentAt = 0; // force next sync to actually send
+          if (cursorKnown) syncMouseIgnoreFromPoint(pointerX, pointerY);
+        });
+      }
     }
 
     const api = {
+      // R42: app.js banner paths route through here so the ignore
+      // cache never desyncs from direct desktopPet calls.
+      setIgnoreMouse: (flag) => setElectronIgnoreMouse(flag, true),
       storage,
       audio,
       town: townStore,
@@ -6528,6 +6563,11 @@ window.PetApp = window.PetApp || {};
               pointerY = point.y;
               pointerInsideWindow = point.inside;
               cursorKnown = true;
+              // R42: cursor polling is authoritative for click-through
+              // too — forwarded mousemove alone left the window stuck
+              // ignoring clicks when forwarding failed on Windows.
+              if (point.inside) syncMouseIgnoreFromPoint(point.x, point.y);
+              else if (!electronPointerDown && !thunderboltMode) setElectronIgnoreMouse(true);
               if (!changed) return;
               if (!pet.isDragging && !thunderboltMode &&
                   !(director && director.getGestureState() === 'pending')) {

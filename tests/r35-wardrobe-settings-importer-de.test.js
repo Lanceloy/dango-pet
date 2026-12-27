@@ -58,7 +58,7 @@ test('r35 terminology: no Sticker-Rand / Werkzeugkiste drift', () => {
 test('r35 docs/changelog state the long-tail honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 7]; // R36 appended after
+  const item = items[items.length - 8]; // R36 appended after
   assert.match(item.zh, /德语长尾补全一/);
   assert.match(item.zh, /668→844/);
   assert.match(item.zh, /电报站\/搭档\/通缉页长尾仍待补/);

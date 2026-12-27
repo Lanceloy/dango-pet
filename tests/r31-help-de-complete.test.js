@@ -104,8 +104,8 @@ test('r31 dictionary integrity: 1175 entries, subset of English, no CJK values',
 test('r31 docs/help/changelog state the completed German help honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  assert.equal(items.length, 28); // R41 appended pack-host split // R35 +1
-  const item = items[items.length - 8]; // R35 appended after
+  assert.equal(items.length, 29); // R42 appended click-through fix // R35 +1
+  const item = items[items.length - 9]; // R35 appended after
   assert.match(item.zh, /德语帮助补全/);
   assert.match(item.zh, /601→668/);
   assert.match(item.zh, /长尾字符串仍可能回退中文/);

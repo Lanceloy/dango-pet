@@ -162,6 +162,42 @@
    * margin (in src pixels) the outline added on every side; the
    * returned canvas is scratch space — draw it before the next call.
    */
+  var washCache = { key: '', canvas: null };
+  function washCanvas(w, h, longSide) {
+    var key = w + 'x' + h;
+    if (washCache.key === key && washCache.canvas) return washCache.canvas;
+    var doc = root.document;
+    var c = doc.createElement('canvas');
+    c.width = w; c.height = h;
+    var g = c.getContext('2d');
+    var warm = g.createRadialGradient(
+      w * 0.3, h * 0.22, longSide * 0.08,
+      w * 0.3, h * 0.22, longSide * 0.95);
+    warm.addColorStop(0, SPEC.washWarm);
+    warm.addColorStop(1, 'rgba(255, 183, 102, 0)');
+    g.fillStyle = warm;
+    g.fillRect(0, 0, w, h);
+    var cool = g.createRadialGradient(
+      w * 0.78, h * 0.88, longSide * 0.08,
+      w * 0.78, h * 0.88, longSide * 0.9);
+    cool.addColorStop(0, SPEC.washCool);
+    cool.addColorStop(1, 'rgba(96, 120, 168, 0)');
+    g.fillStyle = cool;
+    g.fillRect(0, 0, w, h);
+    var pts = grainPoints(w, h, SPEC.grainCount, 0x51ab3);
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i];
+      g.fillStyle = p.dark
+        ? 'rgba(90, 58, 34,' + (SPEC.grainAlpha * p.a).toFixed(3) + ')'
+        : 'rgba(255, 252, 244,' + (SPEC.grainAlpha * p.a).toFixed(3) + ')';
+      g.beginPath();
+      g.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      g.fill();
+    }
+    washCache = { key: key, canvas: c };
+    return c;
+  }
+
   function applyFinish(src, w, h, mode) {
     var m = normalizeMode(mode);
     var longSide = Math.max(w, h);
@@ -182,9 +218,16 @@
 
     function stamp(color, radius) {
       var sil = tintedSilhouette(src, w, h, color);
-      var offs = dilationOffsets(radius, SPEC.dilationSteps);
+      // R42 CPU fix: this runs every frame for the procedural pet.
+      // The ink radius is ~2.6px at display size — 8 directions on a
+      // single ring cover it; the old 12x2=24 full-sprite stamps were
+      // the renderer's top CPU cost (drawImage 863ms/5s idle in
+      // profiling). Wider sticker borders keep the denser stamp.
+      var steps = radius <= 3.5 ? 8 : SPEC.dilationSteps;
+      var rings = radius <= 3.5 ? 1 : 2;
+      var offs = dilationOffsets(radius, steps);
       // Two rings (outer + half radius) keep the line solid at corners.
-      for (var ring = 0; ring < 2; ring++) {
+      for (var ring = 0; ring < rings; ring++) {
         var scale = ring === 0 ? 1 : 0.55;
         for (var i = 0; i < offs.length; i++) {
           ctx.drawImage(sil, pad + offs[i].x * scale, pad + offs[i].y * scale, w, h);
@@ -197,31 +240,11 @@
     ctx.drawImage(src, pad, pad, w, h);
 
     // Watercolor wash + paper grain, clipped to sprite alpha.
+    // R42: pre-rendered once per sprite size (gradients + 90 grain
+    // arcs per frame were pure repeat work; the field is seeded and
+    // static), then stamped with a single source-atop drawImage.
     ctx.globalCompositeOperation = 'source-atop';
-    var warm = ctx.createRadialGradient(
-      pad + w * 0.3, pad + h * 0.22, longSide * 0.08,
-      pad + w * 0.3, pad + h * 0.22, longSide * 0.95);
-    warm.addColorStop(0, SPEC.washWarm);
-    warm.addColorStop(1, 'rgba(255, 183, 102, 0)');
-    ctx.fillStyle = warm;
-    ctx.fillRect(pad, pad, w, h);
-    var cool = ctx.createRadialGradient(
-      pad + w * 0.78, pad + h * 0.88, longSide * 0.08,
-      pad + w * 0.78, pad + h * 0.88, longSide * 0.9);
-    cool.addColorStop(0, SPEC.washCool);
-    cool.addColorStop(1, 'rgba(96, 120, 168, 0)');
-    ctx.fillStyle = cool;
-    ctx.fillRect(pad, pad, w, h);
-    var pts = grainPoints(w, h, SPEC.grainCount, 0x51ab3);
-    for (var i = 0; i < pts.length; i++) {
-      var p = pts[i];
-      ctx.fillStyle = p.dark
-        ? 'rgba(90, 58, 34,' + (SPEC.grainAlpha * p.a).toFixed(3) + ')'
-        : 'rgba(255, 252, 244,' + (SPEC.grainAlpha * p.a).toFixed(3) + ')';
-      ctx.beginPath();
-      ctx.arc(pad + p.x, pad + p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    ctx.drawImage(washCanvas(w, h, longSide), pad, pad, w, h);
     ctx.globalCompositeOperation = 'source-over';
     return { canvas: sc.out, pad: pad };
   }
