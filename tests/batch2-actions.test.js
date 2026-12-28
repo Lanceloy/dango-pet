@@ -64,11 +64,10 @@ test('batch2 tool events: P2 start/loop/stop segments, continuous beat, reduced-
     assert.equal(dir.needsFullFrame(), false);
   }
 
-  // Quiet / drag / thunderbolt / pause suppress tool events with NO queued replay
+  // Quiet / drag / pause suppress tool events with NO queued replay
   for (const [onEv, offEv] of [
     ['sys.quiet.on', 'sys.quiet.off'],
     ['pet.drag.start', 'pet.drag.end'],
-    ['sys.thunderbolt.on', 'sys.thunderbolt.off'],
     ['sys.pause.on', 'sys.pause.off']
   ]) {
     const dir = AD.createActionDirector();

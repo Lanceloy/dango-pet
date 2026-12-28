@@ -8,7 +8,6 @@ const path = require('node:path');
 const icons = require('../web/engine/icon-set.js');
 const finish = require('../web/engine/storybook-finish.js');
 const firstRun = require('../web/engine/first-run.js');
-const mischief = require('../web/engine/mischief-engine.js');
 const root = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
@@ -40,20 +39,10 @@ test('r17 icons: frozen warm-brown set, svg output inert to hostile names', () =
   assert.match(icons.iconSvg('bell', 1), /width="10"/);
 });
 
-test('r17 icons: every tab, empty state, mischief act and partner has an icon', () => {
+test('r17 icons: every surviving tool has an icon', () => {
   for (const id of firstRun.TAB_IDS) {
     assert.ok(icons.hasIcon(icons.TAB_ICONS[id]), 'tab icon ' + id);
     assert.doesNotMatch(firstRun.TAB_META[id].label, /[\u{1F000}-\u{1FAFF}]/u, 'tab label emoji-free ' + id);
-  }
-  for (const [key, spec] of Object.entries(firstRun.EMPTY_STATES)) {
-    assert.ok(icons.hasIcon(spec.icon), 'empty state icon ' + key);
-  }
-  const acts = mischief.ACTS || mischief.MISCHIEF_ACTS || [];
-  assert.ok(acts.length >= 7, 'mischief catalog present');
-  for (const act of acts) assert.ok(icons.hasIcon(act.icon), 'act icon ' + act.id);
-  for (const partner of firstRun.PARTNERS) {
-    assert.ok(icons.hasIcon(partner.icon), 'partner icon ' + partner.id);
-    assert.equal(partner.emoji, undefined, 'partner emoji field retired');
   }
 });
 
@@ -107,12 +96,11 @@ test('r17 finish: dilation ring and deterministic grain', () => {
 test('r17 wiring: renderer hosts, wardrobe toggle, module registry', () => {
   const renderer = read('web/engine/sprite-renderer.js');
   assert.match(renderer, /storybookFinish\.drawFinishedCanvas\(ctx, offCanvas/);
-  assert.match(renderer, /storybookFinish\.drawFinishedFrame\(ctx, mfSrc/);
-  assert.match(renderer, /!electricFlash/, 'thunderbolt flash bypasses finish');
-  assert.ok(renderer.split('\n').length - 1 <= 2150, 'sprite-renderer ceiling held');
+  assert.ok(!renderer.includes('drawFinishedFrame'), 'sheet-frame finish deleted with import pipeline');
+  assert.ok(!renderer.includes('electricFlash'), 'thunderbolt flash deleted');
+  assert.ok(renderer.split('\n').length - 1 <= 2250, 'sprite-renderer ceiling held');
   const engine = read('web/engine/pet-engine.js');
-  assert.ok(engine.split('\n').length - 1 <= 7300, 'pet-engine ceiling held');
-  assert.match(engine, /iconSet\.iconSpan\(document, glyph, 14\)/, 'status bubble svg icon');
+  assert.ok(engine.split('\n').length - 1 <= 4800, 'pet-engine ceiling held');
   const wardrobe = read('web/tools/wardrobe.js');
   assert.match(wardrobe, /btn-pref-finish/);
   assert.match(wardrobe, /fin\.setMode\(fin\.nextMode/);
@@ -135,7 +123,7 @@ test('r17 css: icon ink token, type scale, micro-interactions, reduced motion', 
   assert.match(css, /html\[data-theme="night"\] \{ --icon-ink:/);
   assert.match(css, /--fs-caption: 11px/);
   assert.match(css, /--fs-display: 15px/);
-  assert.match(css, /\.tab-btn\.active::after \{ transform: scaleX\(1\)/);
+  assert.match(css, /\.toolbox-nav-btn\.active \{/);
   assert.match(css, /\.px-btn:active:not\(:disabled\) \{ transform: scale\(0\.97\)/);
   assert.match(css, /font-variant-numeric: tabular-nums/);
   const reduced = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'));

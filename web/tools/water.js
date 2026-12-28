@@ -8,12 +8,8 @@ window.PetApp.tools.register({
   mount(container, api) {
     container.innerHTML = `
       <div class="section-label water-header">
-        <span>酒馆喝水打卡</span>
+        <span>喝水</span>
         <strong id="water-count-text">0 / 8 杯</strong>
-      </div>
-      <div class="town-meta-row water-town-meta" id="water-town-meta" style="display:none;">
-        <span class="town-stars" id="water-stars"></span>
-        <span class="water-rewarded" id="water-rewarded"></span>
       </div>
       <div class="water-cups" id="water-cups"></div>
       <div class="btn-row">
@@ -27,15 +23,8 @@ window.PetApp.tools.register({
     // running; only alarm, notification and sfx are gated). Default: full
     // suppression, no pomodoro exception (Lance may revisit).
     const isQuiet = () => typeof api.getQuietMode === 'function' && api.getQuietMode();
-    const town = (api && api.town && typeof api.town === 'object') ? api.town : null;
 
     const getLocalDateKey = () => {
-      // Cups follow the town logical day (04:00 rollover) so the cup UI
-      // and the reward cap reset together.
-      const eng = (window.PetApp && window.PetApp.townEngine) || null;
-      if (eng && typeof eng.getLogicalDate === 'function') {
-        return eng.getLogicalDate(new Date());
-      }
       const now = new Date();
       const y = now.getFullYear();
       const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -69,79 +58,12 @@ window.PetApp.tools.register({
 
     const cupsEl = container.querySelector('#water-cups');
     const countText = container.querySelector('#water-count-text');
-    const townMetaEl = container.querySelector('#water-town-meta');
-    const starsEl = container.querySelector('#water-stars');
-    const rewardedEl = container.querySelector('#water-rewarded');
     const btnDrink = container.querySelector('#btn-drink-one');
     const btnRemind = container.querySelector('#btn-water-remind');
     let remindTimer = null;
 
-    const getRewardedCount = (snap) => {
-      const st = snap && snap.state;
-      if (!st || typeof st !== 'object') return 0;
-      const candidates = [
-        st.waterRewardedToday,
-        st.waterRewardsToday,
-        st.waterCupsRewarded,
-        st.waterRewarded,
-        st.todayWaterRewards,
-        st.dailyWaterRewards,
-        st.today && st.today.waterRewarded,
-        st.daily && st.daily.waterRewarded,
-        st.water && st.water.rewardedToday,
-        st.water && st.water.countToday
-      ];
-      for (let i = 0; i < candidates.length; i++) {
-        if (candidates[i] !== undefined && candidates[i] !== null && Number.isFinite(Number(candidates[i]))) {
-          return Math.max(0, Math.floor(Number(candidates[i])));
-        }
-      }
-      return 0;
-    };
-
-    const updateTownMeta = () => {
-      if (!town || typeof town.getSnapshot !== 'function') {
-        if (townMetaEl && townMetaEl.style) townMetaEl.style.display = 'none';
-        return;
-      }
-      const snap = town.getSnapshot();
-      const stars = snap && snap.wallet && Number.isFinite(Number(snap.wallet.stars))
-        ? Math.floor(Number(snap.wallet.stars))
-        : 0;
-      const rewarded = getRewardedCount(snap);
-      if (townMetaEl && townMetaEl.style) townMetaEl.style.display = '';
-      if (starsEl) starsEl.textContent = `★${stars}`;
-      if (rewardedEl) rewardedEl.textContent = `今日已领赏 ${rewarded}/${MAX_CUPS}`;
-    };
-
     const handleCupIncrease = (useHappySound) => {
-      const restingNow = typeof api.townResting === 'function'
-        ? Boolean(api.townResting())
-        : Boolean(api.townResting);
-      const source = restingNow ? 'pomodoro_rest' : 'manual';
-      const settlement = (town && typeof town.settleWater === 'function')
-        ? town.settleWater({ source })
-        : null;
-      const granted = (settlement && Number.isFinite(Number(settlement.granted)))
-        ? Number(settlement.granted)
-        : 0;
-      const restBonus = Boolean(settlement && settlement.restBonus);
-      const restBonusStars = (typeof (settlement && settlement.restBonus) === 'number' && settlement.restBonus > 0)
-        ? settlement.restBonus
-        : 3;
-
-      let line = `干杯！今日已喝第 ${data.cups} 杯水`;
-      if (granted > 0) {
-        line = `干杯！今日已喝第 ${data.cups} 杯水  +${granted}★`;
-        if (restBonus) {
-          line += `（酒馆联动+${restBonusStars}★）`;
-        }
-      } else if (settlement && settlement.blockedReason) {
-        line = `干杯！今日已喝第 ${data.cups} 杯水，慢慢润润喉`;
-      }
-
-      updateTownMeta();
-      if (settlement && typeof api.townAnnounce === 'function') api.townAnnounce(settlement);
+      const line = `干杯！今日已喝第 ${data.cups} 杯水`;
 
       if (!isQuiet() && api.audio) {
         if (useHappySound && typeof api.audio.happy === 'function') api.audio.happy();
@@ -153,8 +75,6 @@ window.PetApp.tools.register({
           waterCount: data.cups,
           line,
           duration: 2600,
-          grantedStars: granted,
-          restBonus
         });
       } else {
         if (typeof api.spawnParticles === 'function') api.spawnParticles('star', 4);
@@ -165,7 +85,6 @@ window.PetApp.tools.register({
     const render = () => {
       ensureTodayData();
       if (countText) countText.textContent = `${data.cups} / ${MAX_CUPS} 杯`;
-      updateTownMeta();
       if (!cupsEl) return;
       cupsEl.innerHTML = '';
       for (let i = 0; i < MAX_CUPS; i++) {
@@ -198,7 +117,7 @@ window.PetApp.tools.register({
         if (data.cups === prevCups) {
           // Already at the daily cap: no new cup, so no celebration reaction.
           if (typeof api.say === 'function') {
-            api.say(`今日 ${MAX_CUPS} 杯已满啦，搭档水分充足`, 2600);
+            api.say(`今日 ${MAX_CUPS} 杯已满啦，水分充足`, 2600);
           }
           return;
         }
@@ -221,11 +140,11 @@ window.PetApp.tools.register({
             if (typeof api.emitEvent === 'function') {
               api.emitEvent('tool.water.remind', {
                 waterCount: data.cups,
-                line: '搭档，45分钟啦，快喝一口水吧！',
+                line: '45 分钟啦，喝一口水吧',
                 duration: 5000
               });
             } else if (typeof api.say === 'function') {
-              api.say('搭档，45分钟啦，快喝一口水吧！', 5000);
+              api.say('45 分钟啦，喝一口水吧', 5000);
             }
             if (!isQuiet()) api.notify('该喝水啦', '已经工作 45 分钟，快补充一点水分吧~');
           }, 45 * 60 * 1000);
@@ -234,13 +153,6 @@ window.PetApp.tools.register({
             api.say('好嘞！我每 45 分钟提醒你喝水~', 2500);
           }
         }
-      });
-    }
-
-    let unsubTown = null;
-    if (town && typeof town.subscribe === 'function') {
-      unsubTown = town.subscribe(() => {
-        updateTownMeta();
       });
     }
 
@@ -262,8 +174,6 @@ window.PetApp.tools.register({
       clearInterval(remindTimer);
       clearInterval(midnightTimer);
       remindTimer = null;
-      if (typeof unsubTown === 'function') unsubTown();
-      unsubTown = null;
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }

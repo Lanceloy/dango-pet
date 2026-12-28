@@ -2,59 +2,15 @@ window.PetApp = window.PetApp || {};
 
 window.PetApp.tools.register({
   id: 'wardrobe',
-  tabLabel: '换装',
+  tabLabel: '设置',
   order: 4,
 
   mount(container, api) {
     container.innerHTML = `
-      <div class="section-label"><span>切换桌宠角色</span><span id="char-count"></span></div>
-      <div id="wardrobe-undo-bar" class="wardrobe-undo-bar hidden">
-        <span id="wardrobe-undo-text">已删除角色</span>
-        <span style="display:flex;gap:4px;">
-          <button class="icon-btn" id="btn-wardrobe-undo">↩ 撤销</button>
-          <button class="icon-btn" id="btn-wardrobe-undo-close">×</button>
-        </span>
-      </div>
+      <div class="section-label"><span>角色</span><span id="char-count"></span></div>
       <div class="char-list" id="char-list"></div>
 
-      <div id="acc-section">
-        <div class="section-label"><span>当前角色配件</span></div>
-        <div class="acc-grid" id="acc-grid"></div>
-
-        <div id="acc-tune-box" class="acc-tune-box" style="display:none;">
-          <div class="acc-tune-head">
-            <div class="acc-tune-tabs">
-              <button class="acc-tune-tab selected" id="tune-tab-shades" data-group="shades">墨镜对齐</button>
-              <button class="acc-tune-tab" id="tune-tab-headgear" data-group="headgear">头饰对齐</button>
-            </div>
-            <button class="icon-btn" id="btn-tune-reset" title="恢复智能自动对齐">↺ 复位</button>
-          </div>
-          <div class="acc-tune-stage-wrap">
-            <canvas id="acc-tune-canvas" class="acc-tune-canvas" width="108" height="108" title="直接点击或拖动到眼睛/帽顶位置即可精准对齐"></canvas>
-            <div class="acc-tune-sliders">
-              <div class="acc-tune-tip" id="acc-tune-tip">直接点击或拖动左图到眼睛位置</div>
-              <div class="acc-tune-row">
-                <span class="acc-tune-lbl">左右</span>
-                <input type="range" id="tune-dx" class="acc-slider" min="-90" max="90" step="1" value="0" />
-                <span class="acc-tune-val" id="tune-dx-val">0</span>
-              </div>
-              <div class="acc-tune-row">
-                <span class="acc-tune-lbl">上下</span>
-                <input type="range" id="tune-dy" class="acc-slider" min="-90" max="90" step="1" value="0" />
-                <span class="acc-tune-val" id="tune-dy-val">0</span>
-              </div>
-              <div class="acc-tune-row">
-                <span class="acc-tune-lbl">大小</span>
-                <input type="range" id="tune-scale" class="acc-slider" min="40" max="200" step="2" value="100" />
-                <span class="acc-tune-val" id="tune-scale-val">100%</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-
-      <div class="section-label"><span>宠物缩放大小</span><span id="scale-label">100%</span></div>
+      <div class="section-label"><span>大小</span><span id="scale-label">100%</span></div>
       <div class="preset-row" id="scale-row">
         <button class="preset-btn" data-scale="0.75">75%</button>
         <button class="preset-btn" data-scale="1">100%</button>
@@ -66,31 +22,17 @@ window.PetApp.tools.register({
         <button class="acc-toggle" id="btn-pref-quiet" title="开启后宠物原地安静陪伴，不乱走、不主动弹窗">安静勿扰</button>
         <button class="acc-toggle" id="btn-pref-sfx" title="程序化像素音效，默认关；开启后互动/完成/落地有轻量像素声，安静勿扰时仍静音">像素音效: 关</button>
         <button class="acc-toggle" id="btn-pref-follow" title="默认关闭；开启后团子会走到光标附近待着，不遮挡点击位置">跟随光标: 关</button>
-        <button class="acc-toggle" id="btn-pref-lang" title="切换界面语言（中文 / English / Deutsch），英文含台词与内容，德语含核心界面、商店/明信片/帮助中心、换装/设置/导入页与全内容台词">语言: 中文</button>
+        <button class="acc-toggle" id="btn-pref-lang" title="切换界面语言（中文 / English / Deutsch）">语言: 中文</button>
       </div>
       <details class="imp-advanced" id="wardrobe-advanced">
-        <summary class="imp-advanced-summary">高级（偏好 / 契约 / 技能 / 存档 / Pro）</summary>
+        <summary class="imp-advanced-summary">高级</summary>
+      <div id="acc-section">
+        <div class="section-label"><span>当前角色配件</span></div>
+        <div class="acc-grid" id="acc-grid"></div>
+
+      </div>
+
       <div id="settings-search-mount"></div>
-      <div id="bond-section" class="bond-box" style="display:none;">
-        <div class="bond-head">
-          <span id="bond-title">心动契约 · Lv.1</span>
-          <span id="bond-value">15 / 100</span>
-        </div>
-        <div class="bond-bar-track">
-          <div class="bond-bar-fill" id="bond-bar-fill" style="width:15%;"></div>
-        </div>
-        <div class="bond-hint" id="bond-hint">单击 / 连点3次 / 摸头 / 投喂 / 右键互动可提升心动值</div>
-      </div>
-
-      <div id="skill-section" class="skill-box" style="display:none;">
-        <div class="skill-head">
-          <span>专属技能 · 十万伏特</span>
-          <span id="skill-state-tag">待命</span>
-        </div>
-        <button class="px-btn thunder-btn" id="btn-thunderbolt-toggle" style="width:100%;">开启十万伏特（点哪电哪）</button>
-        <div class="skill-hint">开启后左键点击或按住拖动屏幕任意位置放电，右键或按 ESC 退出</div>
-      </div>
-
       <div class="section-label"><span>桌面体验偏好</span></div>
       <div class="acc-grid" style="margin-bottom:8px;">
         <button class="acc-toggle" id="btn-pref-shadow" title="开启或关闭脚底的柔和椭圆形阴影">脚底阴影</button>
@@ -99,53 +41,16 @@ window.PetApp.tools.register({
         <button class="acc-toggle" id="btn-pref-globalinput" title="默认开启；团子数你打字/点击/滚轮的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应），本地处理，不联网不保存">全局输入反应: 开</button>
         <button class="acc-toggle" id="btn-pref-hook-replay" title="重看首次启动时那句全局输入反应说明（只计数、不读键位、本地处理）">重看输入反应说明</button>
         <button class="acc-toggle" id="btn-pref-autostart" title="默认关；开启后开机自动在桌面等你。托盘右键也能开关；安静在右键宠物，退出在右键和托盘里">开机自启: 关</button>
-        <button class="acc-toggle" id="btn-pref-daynight" title="开启后工具箱与气泡随时间切换奶油纸昼色与夜巡蓝灯火色；关闭则常驻昼色">昼夜色温: 开</button>
-        <button class="acc-toggle" id="btn-pref-season" title="四季环境粒子（春花瓣/夏萤火/秋落叶/冬雪）、节日小道具与夜间马灯；安静勿扰与减少动态效果时自动抑制">季节环境: 开</button>
-        <button class="acc-toggle" id="btn-pref-weather" title="小镇天气：自动=按季节与日期本地推导（非实时天气、不联网），也可手动指定晴/多云/雨/雪">小镇天气: 自动</button>
-        <button class="acc-toggle" id="btn-pref-seasonpick" title="季节：自动=按本地日期，也可手动锁定春/夏/秋/冬看对应环境">季节: 自动</button>
+        <button class="acc-toggle" id="btn-pref-daynight" title="开启后工具箱与气泡随时间切换昼色与夜色；关闭则常驻昼色">昼夜色温: 开</button>
         <button class="acc-toggle" id="btn-pref-finish" title="角色本体绘本化：暖棕描边+水彩纸纹 / 贴纸白边 / 原像素，帽子尾环橘子识别不变">绘本描边: 绘本</button>
+        <button class="acc-toggle" id="btn-pref-sticker">橘子贴纸白边: 开</button>
         <button class="acc-toggle" id="btn-pref-sfxvol" title="像素音效音量档位；开启音量键反应后系统音量键也会同步调整">音效音量: 70%</button>
         <button class="acc-toggle full-span" id="btn-pref-autoupd" title="后台每30分钟静默检测云端热更新；开启时会在你空闲时自动无感升级，关闭则仅弹条提醒">空闲自动热更: 开</button>
-        <button class="acc-toggle" id="btn-pref-announce" title="开启后用 aria-live 播报宠物状态变化（心情/精力/亲密度/休息/任务提醒），默认关；安静勿扰时只播重要提醒">屏幕阅读器播报: 关</button>
+        <button class="acc-toggle" id="btn-pref-announce" title="开启后用 aria-live 播报宠物状态变化，默认关；安静勿扰时只播重要提醒">屏幕阅读器播报: 关</button>
       </div>
       <div id="cursor-diagnostics" style="font-size:11px;opacity:.75;margin:2px 0 8px;cursor:pointer;" title="点击刷新光标轮询自检">光标自检：点击刷新</div>
 
       <div id="settings-care-mount"></div>
-
-      <div class="license-box" id="license-box">
-        <div class="license-head">
-          <span id="lic-badge">免费版</span>
-          <button class="icon-btn" id="btn-toggle-lic">Pro 价值页</button>
-        </div>
-        <div class="license-form hidden" id="lic-form">
-          <p class="lic-promise" id="lic-promise"></p>
-          <div class="lic-compare">
-            <div class="lic-col">
-              <div class="lic-col-title">免费版</div>
-              <ul class="lic-list" id="lic-free-list"></ul>
-            </div>
-            <div class="lic-col pro">
-              <div class="lic-col-title">Pro</div>
-              <ul class="lic-list" id="lic-pro-list"></ul>
-            </div>
-          </div>
-          <div class="lic-price" id="lic-price"></div>
-          <div class="lic-trial-row">
-            <button class="px-btn" id="btn-lic-trial" type="button">免费试用 Pro 7 天</button>
-            <span class="lic-trial-status" id="lic-trial-status" role="status"></span>
-          </div>
-          <div class="todo-input-row" style="margin:6px 0 4px;">
-            <input type="text" class="px-input" id="lic-input" placeholder="粘贴 Pro 激活码（带空格也没关系）" autocomplete="off" spellcheck="false" aria-label="Pro 激活码" />
-            <button class="px-btn primary" style="flex:0 0 auto;" id="btn-lic-activate">激活</button>
-          </div>
-          <div class="lic-device-row">
-            <span>本机设备标识 <code id="lic-device">—</code></span>
-            <button class="icon-btn" id="btn-lic-copy-device" type="button" title="复制设备标识，联系支持时用">复制</button>
-          </div>
-          <p class="lic-note">激活只联网校验激活码与设备标识；之后离线有 14 天宽限期，联网时自动复验。解绑后这台设备回到免费版，陪伴与已导入角色都不受影响。</p>
-          <div class="imp-status" id="lic-msg" role="status" aria-live="polite"></div>
-        </div>
-      </div>
 
       <div class="shell-footer">
         <span id="shell-status" style="cursor:default;">浏览器预览模式</span>
@@ -154,42 +59,108 @@ window.PetApp.tools.register({
       </details>
     `;
 
-    // R21: settings search (top) + backup/shortcuts block (above Pro).
+    // R21: settings search (top) + backup/shortcuts block.
     // Optional host: if the module failed to load the wardrobe still works.
     if (window.PetApp.settingsCare) {
       window.PetApp.settingsCare.mountSearch(container.querySelector('#settings-search-mount'), api);
       window.PetApp.settingsCare.mountCare(container.querySelector('#settings-care-mount'), api);
     }
 
+
+    // R65: toolbox IA is two entries only — 设置 (this first screen)
+    // and 高级 (single-column list). The registry tab bar is hidden by
+    // CSS; activateTab deep links (Alt+T, guide, shortcuts) still work
+    // and the observer below keeps the nav in sync with them.
+    const navAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const navOpts = navAbort ? { signal: navAbort.signal } : undefined;
+    const NAV_LABELS = {
+      zh: { settings: '设置', advanced: '高级', pomodoro: '专注计时', water: '喝水提醒', todo: '待办', accessories: '配件', preferences: '偏好与技能', search: '搜索设置', care: '存档与快捷键' },
+      en: { settings: 'Settings', advanced: 'More', pomodoro: 'Focus timer', water: 'Water reminder', todo: 'Todos', accessories: 'Accessories', preferences: 'Preferences & skill', search: 'Search settings', care: 'Save & shortcuts' },
+      de: { settings: 'Einstellungen', advanced: 'Mehr', pomodoro: 'Fokus-Timer', water: 'Wasser-Erinnerung', todo: 'Aufgaben', accessories: 'Accessoires', preferences: 'Vorlieben & Fähigkeit', search: 'Einstellungen suchen', care: 'Spielstand & Kürzel' }
+    };
+    const navSettingsBtn = document.getElementById('nav-settings');
+    const navAdvancedBtn = document.getElementById('nav-advanced');
+    const advListEl = document.getElementById('toolbox-advanced-list');
+    const panelEl = document.getElementById('toolbox-panel');
+    const advFoldEl = container.querySelector('#wardrobe-advanced');
+    const syncNavLabels = () => {
+      const loc = window.PetApp.getUiLocale ? window.PetApp.getUiLocale() : 'zh';
+      const L = NAV_LABELS[loc] || NAV_LABELS.zh;
+      if (navSettingsBtn) navSettingsBtn.textContent = L.settings;
+      if (navAdvancedBtn) navAdvancedBtn.textContent = L.advanced;
+      if (advListEl) advListEl.querySelectorAll('.adv-item').forEach((b) => {
+        const key = b.dataset.advTab || b.dataset.advWardrobe;
+        if (key && L[key]) b.textContent = L[key];
+      });
+    };
+    const setAdvListOpen = (open) => {
+      if (advListEl) advListEl.classList.toggle('hidden', !open);
+      if (panelEl) panelEl.classList.toggle('adv-list-open', open);
+      if (navAdvancedBtn) navAdvancedBtn.setAttribute('aria-expanded', String(open));
+      syncNavActive();
+    };
+    const syncNavActive = () => {
+      const tools = window.PetApp.tools;
+      const activeId = tools && tools.getActiveTabId ? tools.getActiveTabId() : 'wardrobe';
+      const listOpen = advListEl && !advListEl.classList.contains('hidden');
+      const onSettings = !listOpen && activeId === 'wardrobe' && !(advFoldEl && advFoldEl.open);
+      if (navSettingsBtn) navSettingsBtn.classList.toggle('active', onSettings);
+      if (navAdvancedBtn) navAdvancedBtn.classList.toggle('active', !onSettings);
+    };
+    const goSettings = () => {
+      setAdvListOpen(false);
+      if (advFoldEl) advFoldEl.open = false;
+      const tools = window.PetApp.tools;
+      if (tools && tools.activateTab) tools.activateTab('wardrobe');
+      container.scrollTop = 0;
+      syncNavActive();
+    };
+    if (navSettingsBtn) navSettingsBtn.addEventListener('click', goSettings, navOpts);
+    if (navAdvancedBtn) navAdvancedBtn.addEventListener('click', () => {
+      setAdvListOpen(advListEl && advListEl.classList.contains('hidden'));
+    }, navOpts);
+    if (advListEl) advListEl.querySelectorAll('.adv-item').forEach((b) => {
+      b.addEventListener('click', () => {
+        setAdvListOpen(false);
+        const tools = window.PetApp.tools;
+        if (b.dataset.advTab) {
+          if (tools && tools.activateTab) tools.activateTab(b.dataset.advTab);
+        } else if (b.dataset.advWardrobe) {
+          if (tools && tools.activateTab) tools.activateTab('wardrobe');
+          if (advFoldEl) advFoldEl.open = true;
+          const targetSel = { accessories: '#acc-section', preferences: '#acc-section', search: '#settings-search-mount', care: '#settings-care-mount' }[b.dataset.advWardrobe];
+          const target = targetSel ? container.querySelector(targetSel) : null;
+          if (target && target.scrollIntoView) target.scrollIntoView({ block: 'start' });
+          if (b.dataset.advWardrobe === 'search') {
+            const input = container.querySelector('.settings-search-input');
+            if (input) input.focus();
+          }
+        }
+        syncNavActive();
+      }, navOpts);
+    });
+    // Deep links (Alt+F search, guide, menu) switch bodies directly;
+    // close the advanced list and re-sync nav when that happens.
+    let navObserver = null;
+    const bodiesEl = document.getElementById('toolbox-bodies');
+    if (bodiesEl && typeof MutationObserver === 'function') {
+      navObserver = new MutationObserver(() => {
+        if (advListEl && !advListEl.classList.contains('hidden')) setAdvListOpen(false);
+        else syncNavActive();
+      });
+      navObserver.observe(bodiesEl, { attributes: true, subtree: true, attributeFilter: ['class'] });
+    }
+    if (advFoldEl) advFoldEl.addEventListener('toggle', syncNavActive, navOpts);
+    const headerLangBtn = document.getElementById('btn-lang');
+    if (headerLangBtn) headerLangBtn.addEventListener('click', () => setTimeout(syncNavLabels, 0), navOpts);
+    window.addEventListener('dango-locale-changed', syncNavLabels, navOpts);
+    syncNavLabels();
+    syncNavActive();
+
     const charListEl = container.querySelector('#char-list');
     const charCountEl = container.querySelector('#char-count');
-    const undoBarEl = container.querySelector('#wardrobe-undo-bar');
-    const undoTextEl = container.querySelector('#wardrobe-undo-text');
-    const btnUndo = container.querySelector('#btn-wardrobe-undo');
-    const btnUndoClose = container.querySelector('#btn-wardrobe-undo-close');
-    const bondSectionEl = container.querySelector('#bond-section');
-    const bondTitleEl = container.querySelector('#bond-title');
-    const bondValueEl = container.querySelector('#bond-value');
-    const bondBarFillEl = container.querySelector('#bond-bar-fill');
-    const bondHintEl = container.querySelector('#bond-hint');
-    const skillSectionEl = container.querySelector('#skill-section');
-    const skillStateTagEl = container.querySelector('#skill-state-tag');
-    const btnThunderboltToggle = container.querySelector('#btn-thunderbolt-toggle');
     const accSectionEl = container.querySelector('#acc-section');
     const accGridEl = container.querySelector('#acc-grid');
-    const accTuneBoxEl = container.querySelector('#acc-tune-box');
-    const tuneTabShades = container.querySelector('#tune-tab-shades');
-    const tuneTabHeadgear = container.querySelector('#tune-tab-headgear');
-    const btnTuneReset = container.querySelector('#btn-tune-reset');
-    const tuneCanvasEl = container.querySelector('#acc-tune-canvas');
-    const tuneTipEl = container.querySelector('#acc-tune-tip');
-    const tuneDxEl = container.querySelector('#tune-dx');
-    const tuneDyEl = container.querySelector('#tune-dy');
-    const tuneScaleEl = container.querySelector('#tune-scale');
-    const tuneDxValEl = container.querySelector('#tune-dx-val');
-    const tuneDyValEl = container.querySelector('#tune-dy-val');
-    const tuneScaleValEl = container.querySelector('#tune-scale-val');
-    let activeTuneGroup = 'shades';
     const scaleLabelEl = container.querySelector('#scale-label');
     const scaleBtns = container.querySelectorAll('#scale-row .preset-btn');
     const btnPrefShadow = container.querySelector('#btn-pref-shadow');
@@ -203,10 +174,8 @@ window.PetApp.tools.register({
     const cursorDiagEl = container.querySelector('#cursor-diagnostics');
     const btnPrefAutoUpd = container.querySelector('#btn-pref-autoupd');
     const btnPrefDayNight = container.querySelector('#btn-pref-daynight');
-    const btnPrefSeason = container.querySelector('#btn-pref-season');
-    const btnPrefWeather = container.querySelector('#btn-pref-weather');
-    const btnPrefSeasonPick = container.querySelector('#btn-pref-seasonpick');
     const btnPrefFinish = container.querySelector('#btn-pref-finish');
+    const btnPrefSticker = container.querySelector('#btn-pref-sticker');
     const btnPrefSfx = container.querySelector('#btn-pref-sfx');
     const btnPrefSfxVol = container.querySelector('#btn-pref-sfxvol');
     const btnPrefLang = container.querySelector('#btn-pref-lang');
@@ -214,22 +183,6 @@ window.PetApp.tools.register({
     const shellStatusEl = container.querySelector('#shell-status');
     const hotReloadBtn = container.querySelector('#btn-hot-reload');
 
-    const licBadge = container.querySelector('#lic-badge');
-    const btnToggleLic = container.querySelector('#btn-toggle-lic');
-    const licForm = container.querySelector('#lic-form');
-    const licInput = container.querySelector('#lic-input');
-    const btnLicActivate = container.querySelector('#btn-lic-activate');
-    const licMsg = container.querySelector('#lic-msg');
-    const licPromise = container.querySelector('#lic-promise');
-    const licFreeList = container.querySelector('#lic-free-list');
-    const licProList = container.querySelector('#lic-pro-list');
-    const licPrice = container.querySelector('#lic-price');
-    const btnLicTrial = container.querySelector('#btn-lic-trial');
-    const licTrialStatus = container.querySelector('#lic-trial-status');
-    const licDevice = container.querySelector('#lic-device');
-    const btnLicCopyDevice = container.querySelector('#btn-lic-copy-device');
-    let licDeactivateArmed = false;
-    let licDeactivateTimer = null;
 
 
     // Bounded LRU thumbnail cache (34x34 offscreen canvases) + incremental card map
@@ -238,27 +191,9 @@ window.PetApp.tools.register({
     const cardMap = new Map();
     let renderedIdsKey = '';
 
-    let secretClicks = 0;
-    let secretTimer = null;
-    let confirmDeleteId = null;
-    let confirmDeleteTimer = null;
-    let pendingUndo = null;
-    let undoTimer = null;
-
-    function shortHash(str) {
-      const s = String(str || '');
-      let h = 2166136261;
-      const step = s.length > 1024 ? Math.floor(s.length / 256) : 1;
-      for (let i = 0; i < s.length; i += step) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return `${s.length.toString(36)}_${(h >>> 0).toString(36)}`;
-    }
 
     function computeThumbKey(ch, acc, adj) {
-      const sheetSig = ch.type === 'spritesheet' ? `${shortHash(ch.sheetUrl)}:${ch.facing || 'right'}` : ch.type;
-      return `${ch.id}|${sheetSig}|${JSON.stringify(acc || {})}|${JSON.stringify(adj || null)}`;
+      return `${ch.id}|${ch.type}|${JSON.stringify(acc || {})}|${JSON.stringify(adj || null)}`;
     }
 
     function drawAvatarCached(avatar, ch, acc, adj, key) {
@@ -286,129 +221,6 @@ window.PetApp.tools.register({
       }
     }
 
-    function evictThumbCacheFor(charId) {
-      const prefix = `${charId}|`;
-      for (const k of Array.from(thumbCache.keys())) {
-        if (k.startsWith(prefix)) thumbCache.delete(k);
-      }
-    }
-
-    function hideUndoBar() {
-      clearTimeout(undoTimer);
-      undoTimer = null;
-      pendingUndo = null;
-      undoBarEl.classList.add('hidden');
-    }
-
-    function clearDeleteConfirm() {
-      clearTimeout(confirmDeleteTimer);
-      clearTimeout(licDeactivateTimer);
-      confirmDeleteTimer = null;
-      if (confirmDeleteId && cardMap.has(confirmDeleteId)) {
-        const entry = cardMap.get(confirmDeleteId);
-        if (entry.delBtn) {
-          entry.delBtn.classList.remove('confirming');
-          entry.delBtn.textContent = '×';
-        }
-      }
-      confirmDeleteId = null;
-    }
-
-    const deleteCustomCharacter = (charId) => {
-      clearDeleteConfirm();
-      const saved = api.storage.get('customCharacters', []);
-      const list = Array.isArray(saved) ? saved : [];
-      const idx = list.findIndex((c) => c && c.id === charId);
-      const rawCustom = idx >= 0 ? Object.assign({}, list[idx]) : null;
-      const filtered = list.filter((c) => c && c.id !== charId);
-
-      const wasActive = api.getCharacter() && api.getCharacter().id === charId;
-      const charDef = window.PetApp.characters.get(charId, true);
-      const charName = (rawCustom && rawCustom.name) || (charDef && charDef.name) || '自定义角色';
-
-      api.storage.set('customCharacters', filtered);
-      const orphanSnap = typeof api.purgeCharacterData === 'function' ? api.purgeCharacterData(charId) : null;
-      window.PetApp.characters.unregister(charId);
-      evictThumbCacheFor(charId);
-
-      if (wasActive) {
-        api.setCharacter('cowboy-panda');
-      }
-
-      if (rawCustom) {
-        clearTimeout(undoTimer);
-        pendingUndo = { rawCustom, index: idx, orphanSnap, wasActive, charId, charName };
-        undoTextEl.textContent = `已删除「${charName}」`;
-        undoBarEl.classList.remove('hidden');
-        undoTimer = setTimeout(hideUndoBar, 7000);
-      }
-
-      renderWardrobe();
-    };
-
-    const undoDeleteCharacter = () => {
-      if (!pendingUndo) return;
-      const snap = pendingUndo;
-      hideUndoBar();
-      try {
-        window.PetApp.characters.registerCustom(snap.rawCustom);
-        const saved = api.storage.get('customCharacters', []);
-        const list = Array.isArray(saved) ? saved.slice() : [];
-        const insertAt = Math.max(0, Math.min(list.length, snap.index));
-        list.splice(insertAt, 0, snap.rawCustom);
-        api.storage.set('customCharacters', list);
-        if (snap.orphanSnap && typeof api.restoreCharacterData === 'function') {
-          api.restoreCharacterData(snap.charId, snap.orphanSnap);
-        }
-        if (snap.wasActive) {
-          api.setCharacter(snap.charId);
-        }
-        api.audio.pop();
-        api.say(`↩ 已恢复「${snap.charName}」！`, 2200, true);
-      } catch (err) {
-        console.warn('[Wardrobe] Undo delete failed:', err);
-      }
-      renderWardrobe();
-    };
-
-    btnUndo.addEventListener('click', undoDeleteCharacter);
-    btnUndoClose.addEventListener('click', hideUndoBar);
-
-    const renderBond = () => {
-      const activeChar = api.getCharacter();
-      if (!activeChar || typeof activeChar.getAffection !== 'function') {
-        bondSectionEl.style.display = 'none';
-        return;
-      }
-      const info = activeChar.getAffection(api.storage);
-      bondSectionEl.style.display = 'block';
-      bondTitleEl.textContent = `心动契约 · ${info.title}`;
-      bondValueEl.textContent = `${info.value} / ${info.max}`;
-      const pct = info.max > 0 ? (info.value / info.max) * 100 : 0;
-      bondBarFillEl.style.width = `${Math.max(4, Math.min(100, pct))}%`;
-      if (info.level >= 3) {
-        bondHintEl.textContent = '契约已达最高阶：解锁专属偏爱台词与高频魅惑互动！';
-      } else {
-        const need = Math.max(1, info.next - info.value);
-        bondHintEl.textContent = `再提升 ${need} 点解锁下一阶段（连点3次有隐藏施法彩蛋）`;
-      }
-    };
-
-    const renderThunderbolt = () => {
-      const activeChar = api.getCharacter();
-      if (activeChar && activeChar.hasThunderbolt && typeof api.getThunderboltMode === 'function') {
-        const tbOn = api.getThunderboltMode();
-        skillSectionEl.style.display = 'block';
-        skillStateTagEl.textContent = tbOn ? '瞄准中' : '待命';
-        btnThunderboltToggle.classList.toggle('active', tbOn);
-        btnThunderboltToggle.textContent = tbOn
-          ? '× 退出十万伏特瞄准模式'
-          : '开启十万伏特（点哪电哪）';
-      } else {
-        skillSectionEl.style.display = 'none';
-      }
-    };
-
     const renderScale = () => {
       const curScale = api.getScale();
       scaleLabelEl.textContent = `${Math.round(curScale * 100)}%`;
@@ -417,56 +229,6 @@ window.PetApp.tools.register({
       });
     };
 
-    const renderLicense = () => {
-      if (!window.PetApp.license) return;
-      const st = window.PetApp.license.getState();
-      const commerce = window.PetApp.commerce || null;
-      const trial = st.trial || { status: 'available', daysLeft: 0 };
-      if (st.isPro) {
-        licBadge.textContent = `Pro (${st.keyMask || '已激活'})`;
-        btnToggleLic.textContent = licDeactivateArmed ? '再点一次确认解绑' : '解绑这台设备';
-      } else if (trial.status === 'active') {
-        licBadge.textContent = `Pro 试用中 · 还剩 ${trial.daysLeft} 天`;
-        btnToggleLic.textContent = 'Pro 价值页';
-      } else {
-        licBadge.textContent = `免费版 (可导入 ${st.freeCustomCharLimit} 个)`;
-        btnToggleLic.textContent = 'Pro 价值页';
-      }
-      // Value page content comes from commerce.js, the same catalog the
-      // landing page mirrors — one fact source, no drifting promises.
-      if (commerce && licFreeList && !licFreeList.dataset.built) {
-        licFreeList.dataset.built = '1';
-        licPromise.textContent = commerce.COMPANION_PROMISE.zh;
-        commerce.FREE_FEATURES.forEach((f) => {
-          const li = document.createElement('li');
-          li.textContent = f.zh;
-          licFreeList.appendChild(li);
-        });
-        commerce.PRO_FEATURES.forEach((f) => {
-          const li = document.createElement('li');
-          li.textContent = f.zh;
-          licProList.appendChild(li);
-        });
-        licPrice.textContent = `${commerce.PRICING.rangeZh} · ${commerce.PRICING.pendingZh} · ${commerce.PRICING.purchaseZh}`;
-      }
-      if (licTrialStatus) {
-        licTrialStatus.textContent = commerce
-          ? commerce.trialStatusText(trial, 'zh')
-          : '';
-      }
-      if (btnLicTrial) {
-        const canTrial = !st.isPro && trial.status === 'available';
-        btnLicTrial.disabled = !canTrial;
-        btnLicTrial.textContent = st.isPro
-          ? '已是 Pro'
-          : trial.status === 'active'
-            ? `试用中 · 还剩 ${trial.daysLeft} 天`
-            : trial.status === 'expired'
-              ? '试用已结束'
-              : `免费试用 Pro ${commerce ? commerce.TRIAL_DAYS : 7} 天`;
-      }
-      if (licDevice) licDevice.textContent = st.deviceId || '—';
-    };
 
     const setPrefLabel = (btn, icon, text) => {
       if (!btn) return;
@@ -542,37 +304,15 @@ window.PetApp.tools.register({
         btnPrefFollow.classList.toggle('on', followOn);
         setPrefLabel(btnPrefFollow, 'paw', followOn ? '跟随光标: 开' : '跟随光标: 关');
       }
+      if (btnPrefSticker) {
+        const stickerOn = typeof api.getBoneStickerEnabled !== 'function' || api.getBoneStickerEnabled();
+        btnPrefSticker.classList.toggle('on', stickerOn);
+        setPrefLabel(btnPrefSticker, 'palette', stickerOn ? '橘子贴纸白边: 开' : '橘子贴纸白边: 关');
+      }
       if (btnPrefDayNight) {
         const dnOn = typeof api.getDayNightEnabled === 'function' ? api.getDayNightEnabled() : true;
         btnPrefDayNight.classList.toggle('on', dnOn);
         setPrefLabel(btnPrefDayNight, 'sun', dnOn ? '昼夜色温: 开' : '昼夜色温: 关');
-      }
-      if (btnPrefSeason || btnPrefWeather || btnPrefSeasonPick) {
-        const sp = typeof api.getSeasonEnvPrefs === 'function' ? api.getSeasonEnvPrefs() : null;
-        const env = typeof api.getSeasonEnv === 'function' ? api.getSeasonEnv() : null;
-        const SEASON_LABEL = { auto: '自动', spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
-        const WEATHER_LABEL = { auto: '自动', clear: '晴', cloud: '多云', rain: '雨', snow: '雪' };
-        if (btnPrefSeason) {
-          const on = !sp || sp.enabled !== false;
-          btnPrefSeason.classList.toggle('on', on);
-          setPrefLabel(btnPrefSeason, 'leaf', on ? '季节环境: 开' : '季节环境: 关');
-          if (env) {
-            btnPrefSeason.title = '今日小镇：' + SEASON_LABEL[env.season] + '季 · ' +
-              WEATHER_LABEL[env.weather] + (env.weatherManual ? '（手动）' : '（本地推导，非实时）') +
-              (env.holiday ? ' · ' + env.holiday.name : '') +
-              '；安静勿扰与减少动态效果时自动抑制';
-          }
-        }
-        if (btnPrefWeather) {
-          const w = sp ? sp.weather : 'auto';
-          btnPrefWeather.classList.toggle('on', w !== 'auto');
-          setPrefLabel(btnPrefWeather, 'weather', '小镇天气: ' + (WEATHER_LABEL[w] || '自动'));
-        }
-        if (btnPrefSeasonPick) {
-          const sn = sp ? sp.season : 'auto';
-          btnPrefSeasonPick.classList.toggle('on', sn !== 'auto');
-          setPrefLabel(btnPrefSeasonPick, 'calendar', '季节: ' + (SEASON_LABEL[sn] || '自动'));
-        }
       }
       if (btnPrefFinish) {
       const syncFinish = () => {
@@ -615,33 +355,12 @@ window.PetApp.tools.register({
         btn.className = 'acc-toggle' + (isOn ? ' on' : '');
         btn.textContent = item.label;
         btn.addEventListener('click', () => {
-          const turningOn = !isOn;
           api.toggleAccessory(item.id);
-          if (turningOn) {
-            if (item.id === 'shades') activeTuneGroup = 'shades';
-            else if (['crown', 'halo', 'sprout'].includes(item.id)) activeTuneGroup = 'headgear';
-          }
           renderAccessories();
           refreshActiveAvatarThumb();
         });
         accGridEl.appendChild(btn);
       });
-
-      const supportsTune = activeChar.type === 'spritesheet' && typeof api.getAccessoryAdjust === 'function';
-      const shadesOn = Boolean(accState.shades);
-      const headgearOn = Boolean(accState.crown || accState.halo || accState.sprout);
-      if (supportsTune && (shadesOn || headgearOn)) {
-        if (activeTuneGroup === 'shades' && !shadesOn) activeTuneGroup = 'headgear';
-        if (activeTuneGroup === 'headgear' && !headgearOn) activeTuneGroup = 'shades';
-        accTuneBoxEl.style.display = 'block';
-        tuneTabShades.style.display = shadesOn ? 'inline-block' : 'none';
-        tuneTabHeadgear.style.display = headgearOn ? 'inline-block' : 'none';
-        tuneTabShades.classList.toggle('selected', activeTuneGroup === 'shades');
-        tuneTabHeadgear.classList.toggle('selected', activeTuneGroup === 'headgear');
-        syncTuneSliders();
-      } else {
-        accTuneBoxEl.style.display = 'none';
-      }
     };
 
     function createCharCardEntry(ch) {
@@ -664,53 +383,17 @@ window.PetApp.tools.register({
       const rightWrap = document.createElement('span');
       rightWrap.className = 'char-right';
 
-      const badge = document.createElement('span');
-      badge.className = 'char-badge';
-      rightWrap.appendChild(badge);
-
-      let delBtn = null;
-      if (ch.isCustom) {
-        delBtn = document.createElement('button');
-        delBtn.className = 'todo-del';
-        delBtn.title = '删除该自定义角色';
-        delBtn.textContent = '×';
-        delBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (confirmDeleteId === ch.id) {
-            deleteCustomCharacter(ch.id);
-          } else {
-            clearDeleteConfirm();
-            confirmDeleteId = ch.id;
-            delBtn.classList.add('confirming');
-            delBtn.textContent = '确认?';
-            confirmDeleteTimer = setTimeout(clearDeleteConfirm, 3500);
-          }
-        });
-        rightWrap.appendChild(delBtn);
-      }
-
       card.append(leftWrap, rightWrap);
       card.addEventListener('click', () => {
-        const locked = typeof api.isCharacterLocked === 'function' ? api.isCharacterLocked(ch) : false;
-        if (locked) {
-          api.setCharacter(ch.id); // triggers teaser speech
-          licForm.classList.remove('hidden');
-          licMsg.textContent = `激活 Pro 即可永久解锁「${ch.name}」与无限角色导入！`;
-          licMsg.style.color = '#b54218';
-          licInput.focus();
-          return;
-        }
-        clearDeleteConfirm();
         api.setCharacter(ch.id);
         renderWardrobe();
       });
 
-      return { card, avatar, nameSpan, badge, delBtn, thumbKey: '' };
+      return { card, avatar, nameSpan, thumbKey: '' };
     }
 
     const syncCharList = () => {
-      const showHidden = Boolean(api.storage.get('showHiddenChars', false));
-      const chars = window.PetApp.characters.getAll(showHidden);
+      const chars = window.PetApp.characters.getAll();
       const activeChar = api.getCharacter();
       const accMap = api.storage.get('accessories', {});
       charCountEl.textContent = `${chars.length} 位伙伴`;
@@ -739,20 +422,10 @@ window.PetApp.tools.register({
       chars.forEach((ch) => {
         const entry = cardMap.get(ch.id);
         if (!entry) return;
-        const locked = typeof api.isCharacterLocked === 'function' ? api.isCharacterLocked(ch) : false;
         const selected = Boolean(activeChar && ch.id === activeChar.id);
         entry.card.classList.toggle('selected', selected);
-        entry.card.classList.toggle('locked', locked);
         if (entry.nameSpan.textContent !== ch.name) entry.nameSpan.textContent = ch.name;
 
-        entry.badge.className = 'char-badge' + (locked ? ' locked' : (ch.proOnly ? ' pro' : ''));
-        if (locked) {
-          entry.badge.textContent = 'Pro 专属';
-        } else if (ch.proOnly) {
-          entry.badge.textContent = ' ' + (ch.badge || 'Pro');
-        } else {
-          entry.badge.textContent = ch.hidden ? '个人隐藏' : (ch.badge || ch.type);
-        }
 
         const charAcc = (accMap && accMap[ch.id]) || {};
         const charAdj = typeof api.getAccessoryAdjust === 'function' ? api.getAccessoryAdjust(ch.id) : null;
@@ -764,54 +437,6 @@ window.PetApp.tools.register({
       });
     };
 
-    const renderWardrobe = () => {
-      syncCharList();
-      renderBond();
-      renderThunderbolt();
-      renderAccessories();
-      renderScale();
-      renderPrefs();
-      renderLicense();
-    };
-
-    function renderTuneCanvasPreview() {
-      if (!tuneCanvasEl || !window.PetApp.spriteRenderer || !window.PetApp.spriteRenderer.renderTunerPreview) return;
-      const activeChar = api.getCharacter();
-      if (!activeChar) return;
-      const adj = typeof api.getAccessoryAdjust === 'function' ? api.getAccessoryAdjust(activeChar.id) : null;
-      window.PetApp.spriteRenderer.renderTunerPreview(
-        tuneCanvasEl,
-        activeChar,
-        api.getAccessories(),
-        adj,
-        activeTuneGroup
-      );
-    }
-
-    function syncTuneSliders() {
-      if (typeof api.getAccessoryAdjust !== 'function') return;
-      const activeChar = api.getCharacter();
-      if (!activeChar) return;
-      const facingFlip = activeChar.facing === 'left' ? -1 : 1;
-      const adj = api.getAccessoryAdjust(activeChar.id);
-      const g = adj[activeTuneGroup] || { dx: 0, dy: 0, scale: 1 };
-      const uiDx = Math.round((Number(g.dx) || 0) * facingFlip);
-      const uiDy = Math.round(Number(g.dy) || 0);
-      const uiScale = Math.round((g.scale || 1) * 100);
-      tuneDxEl.value = String(uiDx);
-      tuneDyEl.value = String(uiDy);
-      tuneScaleEl.value = String(uiScale);
-      tuneDxValEl.textContent = `${uiDx > 0 ? '+' : ''}${uiDx}`;
-      tuneDyValEl.textContent = `${uiDy > 0 ? '+' : ''}${uiDy}`;
-      tuneScaleValEl.textContent = `${uiScale}%`;
-      if (tuneTipEl) {
-        tuneTipEl.textContent = activeTuneGroup === 'shades'
-          ? '直接点击或拖动左图到眼睛位置'
-          : '直接点击或拖动左图到头顶/帽顶';
-      }
-      renderTuneCanvasPreview();
-    }
-
     function refreshActiveAvatarThumb() {
       const activeChar = api.getCharacter();
       if (!activeChar) return;
@@ -822,124 +447,14 @@ window.PetApp.tools.register({
       const key = computeThumbKey(activeChar, acc, adj);
       entry.thumbKey = key;
       drawAvatarCached(entry.avatar, activeChar, acc, adj, key);
-      renderTuneCanvasPreview();
     }
 
-    // Throttled live tuning: rAF coalesces canvas redraws; storage writes throttled to 100ms + flushed on release
-    let tuneRafId = null;
-    let tunePersistTimer = null;
-    let pendingTunePatch = null;
-
-    function flushTunePersist() {
-      clearTimeout(tunePersistTimer);
-      tunePersistTimer = null;
-      if (!pendingTunePatch || typeof api.setAccessoryAdjust !== 'function') return;
-      const { group, patch } = pendingTunePatch;
-      pendingTunePatch = null;
-      api.setAccessoryAdjust(group, patch, { persist: true });
-      refreshActiveAvatarThumb();
-    }
-
-    function scheduleTuneUpdate(group, patch) {
-      if (typeof api.setAccessoryAdjust !== 'function') return;
-      // Apply immediately to in-memory engine state (no disk write yet) for smooth live feedback
-      api.setAccessoryAdjust(group, patch, { persist: false });
-      pendingTunePatch = { group, patch };
-
-      if (tuneRafId === null) {
-        tuneRafId = requestAnimationFrame(() => {
-          tuneRafId = null;
-          renderTuneCanvasPreview();
-        });
-      }
-      if (!tunePersistTimer) {
-        tunePersistTimer = setTimeout(flushTunePersist, 100);
-      }
-    }
-
-    function handleTuneInput() {
-      const activeChar = api.getCharacter();
-      if (!activeChar) return;
-      const facingFlip = activeChar.facing === 'left' ? -1 : 1;
-      const uiDx = Number(tuneDxEl.value) || 0;
-      const dy = Number(tuneDyEl.value) || 0;
-      const scalePct = Number(tuneScaleEl.value) || 100;
-      tuneDxValEl.textContent = `${uiDx > 0 ? '+' : ''}${uiDx}`;
-      tuneDyValEl.textContent = `${dy > 0 ? '+' : ''}${dy}`;
-      tuneScaleValEl.textContent = `${scalePct}%`;
-      scheduleTuneUpdate(activeTuneGroup, {
-        dx: uiDx * facingFlip,
-        dy,
-        scale: Number((scalePct / 100).toFixed(2))
-      });
-    }
-
-    // Direct click-or-drag alignment on the 108x108 character preview canvas
-    let isDraggingTuneCanvas = false;
-    function applyTuneCanvasPointer(e) {
-      if (!tuneCanvasEl || !window.PetApp.spriteRenderer || !window.PetApp.spriteRenderer.canvasPointToAdjust) return;
-      const activeChar = api.getCharacter();
-      if (!activeChar) return;
-      const rect = tuneCanvasEl.getBoundingClientRect();
-      const mx = (e.clientX - rect.left) * (tuneCanvasEl.width / Math.max(1, rect.width));
-      const my = (e.clientY - rect.top) * (tuneCanvasEl.height / Math.max(1, rect.height));
-      const res = window.PetApp.spriteRenderer.canvasPointToAdjust(tuneCanvasEl, activeChar, activeTuneGroup, mx, my);
-      if (!res) return;
-      const facingFlip = activeChar.facing === 'left' ? -1 : 1;
-      const uiDx = Math.round(res.dx * facingFlip);
-      tuneDxEl.value = String(uiDx);
-      tuneDyEl.value = String(res.dy);
-      tuneDxValEl.textContent = `${uiDx > 0 ? '+' : ''}${uiDx}`;
-      tuneDyValEl.textContent = `${res.dy > 0 ? '+' : ''}${res.dy}`;
-      scheduleTuneUpdate(activeTuneGroup, { dx: res.dx, dy: res.dy });
-    }
-
-    const onWindowMouseMove = (e) => {
-      if (!isDraggingTuneCanvas) return;
-      applyTuneCanvasPointer(e);
+    const renderWardrobe = () => {
+      syncCharList();
+      renderAccessories();
+      renderScale();
+      renderPrefs();
     };
-    const onWindowMouseUp = () => {
-      if (!isDraggingTuneCanvas) return;
-      isDraggingTuneCanvas = false;
-      flushTunePersist();
-    };
-
-    if (tuneCanvasEl) {
-      tuneCanvasEl.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        isDraggingTuneCanvas = true;
-        applyTuneCanvasPointer(e);
-      });
-      window.addEventListener('mousemove', onWindowMouseMove);
-      window.addEventListener('mouseup', onWindowMouseUp);
-    }
-
-    [tuneTabShades, tuneTabHeadgear].forEach((tab) => {
-      tab.addEventListener('click', () => {
-        flushTunePersist();
-        activeTuneGroup = tab.dataset.group;
-        tuneTabShades.classList.toggle('selected', activeTuneGroup === 'shades');
-        tuneTabHeadgear.classList.toggle('selected', activeTuneGroup === 'headgear');
-        syncTuneSliders();
-      });
-    });
-
-    [tuneDxEl, tuneDyEl, tuneScaleEl].forEach((slider) => {
-      slider.addEventListener('input', handleTuneInput);
-      slider.addEventListener('change', flushTunePersist);
-    });
-
-    btnTuneReset.addEventListener('click', () => {
-      if (typeof api.resetAccessoryAdjust !== 'function') return;
-      clearTimeout(tunePersistTimer);
-      tunePersistTimer = null;
-      pendingTunePatch = null;
-      api.resetAccessoryAdjust(activeTuneGroup);
-      syncTuneSliders();
-      refreshActiveAvatarThumb();
-    });
-
 
     btnPrefShadow.addEventListener('click', () => {
       api.setShadowEnabled(!api.getShadowEnabled());
@@ -960,6 +475,14 @@ window.PetApp.tools.register({
       });
     }
 
+    if (btnPrefSticker) {
+      btnPrefSticker.addEventListener('click', () => {
+        if (typeof api.setBoneStickerEnabled !== 'function') return;
+        api.setBoneStickerEnabled(!api.getBoneStickerEnabled());
+        api.audio.pop();
+        renderPrefs();
+      });
+    }
     if (btnPrefFollow) {
       btnPrefFollow.addEventListener('click', () => {
         if (typeof api.setFollowCursorEnabled !== 'function') return;
@@ -1047,34 +570,6 @@ window.PetApp.tools.register({
       });
     }
 
-    if (btnPrefSeason) {
-      btnPrefSeason.addEventListener('click', () => {
-        if (typeof api.setSeasonEnvPrefs !== 'function') return;
-        api.setSeasonEnvPrefs({ enabled: !(api.getSeasonEnvPrefs().enabled !== false) });
-        api.audio.pop();
-        renderPrefs();
-      });
-    }
-    if (btnPrefWeather) {
-      btnPrefWeather.addEventListener('click', () => {
-        if (typeof api.setSeasonEnvPrefs !== 'function') return;
-        const order = ['auto', 'clear', 'cloud', 'rain', 'snow'];
-        const cur = api.getSeasonEnvPrefs().weather;
-        api.setSeasonEnvPrefs({ weather: order[(order.indexOf(cur) + 1) % order.length] });
-        api.audio.pop();
-        renderPrefs();
-      });
-    }
-    if (btnPrefSeasonPick) {
-      btnPrefSeasonPick.addEventListener('click', () => {
-        if (typeof api.setSeasonEnvPrefs !== 'function') return;
-        const order = ['auto', 'spring', 'summer', 'autumn', 'winter'];
-        const cur = api.getSeasonEnvPrefs().season;
-        api.setSeasonEnvPrefs({ season: order[(order.indexOf(cur) + 1) % order.length] });
-        api.audio.pop();
-        renderPrefs();
-      });
-    }
 
     if (btnPrefAutoUpd) {
       btnPrefAutoUpd.addEventListener('click', () => {
@@ -1091,6 +586,7 @@ window.PetApp.tools.register({
         if (!window.PetApp.setUiLocale || !window.PetApp.getUiLocale) return;
         const cur = window.PetApp.getUiLocale();
         window.PetApp.setUiLocale(cur === 'zh' ? 'en' : (cur === 'en' ? 'de' : 'zh'));
+        syncNavLabels();
         api.audio.pop();
         renderPrefs();
       });
@@ -1103,123 +599,6 @@ window.PetApp.tools.register({
         renderPrefs();
       });
     }
-
-    btnThunderboltToggle.addEventListener('click', () => {
-      if (typeof api.toggleThunderboltMode !== 'function') return;
-      const willEnable = !api.getThunderboltMode();
-      api.toggleThunderboltMode();
-      if (willEnable) {
-        const panelEl = document.getElementById('toolbox-panel');
-        if (panelEl) panelEl.classList.add('hidden');
-      }
-      renderThunderbolt();
-    });
-
-    shellStatusEl.addEventListener('click', () => {
-      secretClicks++;
-      clearTimeout(secretTimer);
-      secretTimer = setTimeout(() => { secretClicks = 0; }, 1600);
-      if (secretClicks >= 5) {
-        secretClicks = 0;
-        const nextVal = !Boolean(api.storage.get('showHiddenChars', false));
-        api.storage.set('showHiddenChars', nextVal);
-        api.say(nextVal ? '已显示隐藏的个人角色' : '已重新隐藏个人角色', 2200, true);
-        syncCharList();
-      }
-    });
-
-    btnToggleLic.addEventListener('click', () => {
-      if (!window.PetApp.license) return;
-      if (window.PetApp.license.isPro()) {
-        // Two-step:解绑 is destructive-ish (needs the key again to undo),
-        // so the first click only arms it for a few seconds.
-        if (!licDeactivateArmed) {
-          licDeactivateArmed = true;
-          licForm.classList.remove('hidden');
-          licMsg.textContent = '解绑后这台设备回到免费版（陪伴与已导入角色不受影响）。再点一次「确认解绑」执行，几秒后自动取消。';
-          licMsg.style.color = '';
-          clearTimeout(licDeactivateTimer);
-          licDeactivateTimer = setTimeout(() => {
-            licDeactivateArmed = false;
-            renderLicense();
-          }, 5000);
-          renderLicense();
-          return;
-        }
-        clearTimeout(licDeactivateTimer);
-        licDeactivateArmed = false;
-        window.PetApp.license.deactivate();
-        licMsg.textContent = '已解绑，回到免费版。激活码可以绑到另一台设备。';
-        licMsg.style.color = '';
-        renderWardrobe();
-        return;
-      }
-      licForm.classList.toggle('hidden');
-      renderLicense();
-      if (!licForm.classList.contains('hidden')) licInput.focus();
-    });
-
-    if (btnLicTrial) {
-      btnLicTrial.addEventListener('click', () => {
-        if (!window.PetApp.license || typeof window.PetApp.license.startTrial !== 'function') return;
-        const res = window.PetApp.license.startTrial();
-        licMsg.textContent = res.message;
-        licMsg.style.color = res.ok ? '#4d9a55' : '#d9383a';
-        if (res.ok) {
-          api.audio.happy();
-          api.spawnParticles('star', 4);
-          api.say('Pro 试用开启！7 天内随便多导入几只、导出宠物包分享', 3600, true);
-        }
-        renderWardrobe();
-      });
-    }
-
-    if (btnLicCopyDevice) {
-      btnLicCopyDevice.addEventListener('click', async () => {
-        const id = licDevice ? licDevice.textContent : '';
-        if (!id || id === '—') return;
-        try {
-          await navigator.clipboard.writeText(id);
-          licMsg.textContent = '设备标识已复制，联系支持时发过去即可（它不是激活码，不用保密）。';
-          licMsg.style.color = '';
-        } catch (_) {
-          licMsg.textContent = `复制失败，手动抄一下：${id}`;
-          licMsg.style.color = '';
-        }
-      });
-    }
-
-    licInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        btnLicActivate.click();
-      }
-    });
-
-    btnLicActivate.addEventListener('click', async () => {
-      if (!window.PetApp.license) return;
-      btnLicActivate.disabled = true;
-      btnLicActivate.textContent = '验证中...';
-      try {
-        const res = await window.PetApp.license.activate(licInput.value);
-        licMsg.textContent = res.message;
-        licMsg.style.color = res.ok ? '#4d9a55' : '#d9383a';
-        if (res.ok) {
-          licInput.value = '';
-          api.audio.happy();
-          api.spawnParticles('crimsonHeart', 6);
-          api.spawnParticles('star', 4);
-          api.say('Pro 已解锁！不限量导入与宠物包导出全部开放~', 3400, true);
-          renderWardrobe();
-        }
-      } catch (_) {
-        licMsg.textContent = '验证失败，请稍后重试';
-        licMsg.style.color = '#d9383a';
-      } finally {
-        btnLicActivate.disabled = false;
-        btnLicActivate.textContent = '激活';
-      }
-    });
 
     scaleBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1302,33 +681,16 @@ window.PetApp.tools.register({
     const collect = (fn) => { if (typeof fn === 'function') unsubs.push(fn); };
     collect(api.onScaleChanged(renderScale));
     collect(api.onPrefChanged(renderPrefs));
-    if (api.onAffectionChanged) collect(api.onAffectionChanged(renderBond));
-    if (api.onThunderboltChanged) collect(api.onThunderboltChanged(renderThunderbolt));
     if (api.onUpdateChanged) collect(api.onUpdateChanged(renderUpdateBtn));
-    if (window.PetApp.license) {
-      collect(window.PetApp.license.onChange(() => {
-        renderLicense();
-        syncCharList();
-      }));
-    }
 
     this.onShow = () => { renderWardrobe(); renderUpdateBtn(); refreshShellStatus(); };
     renderWardrobe();
     renderUpdateBtn();
 
     return () => {
-      flushTunePersist();
-      if (tuneRafId !== null) {
-        cancelAnimationFrame(tuneRafId);
-        tuneRafId = null;
-      }
-      clearTimeout(secretTimer);
-      clearTimeout(confirmDeleteTimer);
-      clearTimeout(undoTimer);
-      clearTimeout(tunePersistTimer);
-      window.removeEventListener('mousemove', onWindowMouseMove);
-      window.removeEventListener('mouseup', onWindowMouseUp);
       unsubs.forEach((u) => { try { u(); } catch (_) {} });
+      if (navObserver) navObserver.disconnect();
+      if (navAbort) navAbort.abort();
       cardMap.clear();
       thumbCache.clear();
     };

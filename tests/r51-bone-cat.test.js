@@ -153,18 +153,41 @@ test('r51 walk: legs counter-swing and lift alternately', () => {
   assert.ok(liftL > 0.7 && liftR > 0.7, 'both feet lift in cycle');
 });
 
-test('r51 integration: parallel path only — default app untouched', () => {
+test('r65 integration: bone cat is 橘子, pixel cat deleted', () => {
   const def = bone.characterDef();
   assert.equal(def.type, 'bone');
-  assert.equal(def.hidden, true, 'never the default character');
-  assert.ok(!read('web/index.html').includes('bone-cat'),
-    'index.html does not load bone-cat (switch off by default)');
-  assert.ok(read('web/characters/pixel-cat/character.js').includes("id: 'pixel-cat'"),
-    'pixel-cat registration intact');
+  assert.equal(def.id, 'pixel-cat', 'legacy id keeps saves working');
+  assert.ok(!def.hidden, 'shipped character, not hidden');
+  assert.ok(read('web/index.html').includes('engine/bone-cat.js'),
+    'index.html loads bone-cat');
+  assert.ok(read('web/index.html').includes('characters/orange-cat.js'));
+  assert.ok(!read('web/index.html').includes('pixel-cat/character.js'),
+    'pixel sheet registration gone');
   const demo = read('web/demo-bone-cat.html');
   assert.ok(demo.includes('engine/bone-cat.js'), 'demo loads the module');
   assert.ok(demo.includes("cat.react('type-tap')"), 'demo wires R49 vocabulary');
   // No sprite/IP assets: parts are code-vector only.
   const src = read('web/engine/bone-cat.js');
   assert.ok(!/sheet\.png|drawImage/.test(src), 'no bitmap parts');
+});
+
+test('r65 redraw: streamlined silhouettes, complete tapered tail, paws on belly', () => {
+  const src = read('web/engine/bone-cat.js');
+  // One bezier silhouette per big shape + tapered ribbons for limbs/tail;
+  // the old ringed-segment tail and capsule joints are gone.
+  assert.ok((src.match(/bezierCurveTo/g) || []).length >= 10, 'bezier silhouettes');
+  assert.ok(src.includes('function ribbon'), 'tapered ribbon limbs/tail');
+  assert.ok(!/i % 2 \? PALETTE\.furDark/.test(src), 'no ringed tail segments');
+  assert.ok(!src.includes('function capsule'), 'no capsule-joint limbs');
+  // Rest pose: front paws angle inward onto the belly, not hanging at sides.
+  assert.ok(bone.PARAM_DEFAULTS.armL < 0 && bone.PARAM_DEFAULTS.armR > 0,
+    'rest arms inward');
+  const cat = bone.createBoneCat({ rng: seeded() });
+  run(cat, 1.2);
+  const world = bone.evaluateFK(cat.pose().rotations, 0, 0);
+  assert.ok(Math.abs(world.foreL.x) < Math.abs(world.armL.x), 'left paw tucks in');
+  assert.ok(Math.abs(world.foreR.x) < Math.abs(world.armR.x), 'right paw tucks in');
+  // Tail chain reaches well clear of the body with a complete tip segment.
+  assert.ok(world.tail4.x > 45, 'tail extends beyond hip');
+  assert.ok(world.tail4.y < world.tail1.y - 20, 'tail curls up, tip present');
 });

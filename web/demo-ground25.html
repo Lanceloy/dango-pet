@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>2.5D 地面纵深 demo — ground25</title>
+<style>
+  body { margin:0; font-family:system-ui,sans-serif; background:#1c2430; color:#e8eef4; }
+  header { padding:10px 16px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  button { padding:6px 14px; border-radius:8px; border:1px solid #4a5a6a; background:#2a3644; color:#e8eef4; cursor:pointer; }
+  #hud { font-variant-numeric:tabular-nums; opacity:.85; }
+  canvas { display:block; width:100vw; height:calc(100vh - 52px); background:linear-gradient(#2e4256 0 40%, #47603f 40%, #5d7d4c 100%); cursor:crosshair; }
+</style>
+</head>
+<body>
+<header>
+  <strong>2.5D 地面纵深</strong>
+  <span>点击地面任意处走过去（远小近大）· 空格跳跃看影子分离</span>
+  <button id="jump">跳跃</button>
+  <button id="swap">切换 小熊猫 / 小橘猫</button>
+  <span id="hud"></span>
+</header>
+<canvas id="cv" width="1280" height="720"></canvas>
+<script src="engine/ground25.js"></script>
+<script>
+(function () {
+  var G = window.PetApp.ground25;
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  var hud = document.getElementById('hud');
+  var pet = { x: 880, depth: G.CONFIG.homeDepth, dir: -1, depthDir: 0 };
+  var target = null, jumpT = -1, cat = false;
+  var params = new URLSearchParams(location.search);
+  if (params.get('depth')) pet.depth = G.clampDepth(parseFloat(params.get('depth')));
+  if (params.get('char') === 'cat') cat = true;
+  if (params.get('jump')) jumpT = 0.5;
+  if (params.get('x')) pet.x = parseFloat(params.get('x'));
+
+  function plane() { return G.planeFor(cv.height, true); }
+  function drawPet(x, feetY, scale, isCat) {
+    var s = 150 * scale;
+    ctx.save(); ctx.translate(x, feetY); ctx.scale(pet.dir, 1);
+    if (isCat) { // orange cat, vector sticker style
+      ctx.fillStyle = '#e8862e';
+      ctx.beginPath(); ctx.ellipse(0, -s*0.32, s*0.34, s*0.3, 0, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(s*0.3, -s*0.62, s*0.24, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(s*0.14,-s*0.8); ctx.lineTo(s*0.2,-s*1.02); ctx.lineTo(s*0.34,-s*0.84); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(s*0.36,-s*0.84); ctx.lineTo(s*0.5,-s*1.0); ctx.lineTo(s*0.54,-s*0.76); ctx.fill();
+      ctx.strokeStyle = '#e8862e'; ctx.lineWidth = s*0.09; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-s*0.32,-s*0.4); ctx.quadraticCurveTo(-s*0.62,-s*0.7,-s*0.5,-s*0.95); ctx.stroke();
+      ctx.fillStyle = '#fff3e0';
+      ctx.beginPath(); ctx.ellipse(s*0.36,-s*0.56,s*0.13,s*0.1,0,0,7); ctx.fill();
+      ctx.fillStyle = '#26221f';
+      ctx.beginPath(); ctx.arc(s*0.38,-s*0.66,s*0.035,0,7); ctx.fill();
+    } else { // red panda, pixel blocks
+      var u = s / 16;
+      function px(gx, gy, w, h, c) { ctx.fillStyle = c; ctx.fillRect(gx*u, -gy*u, w*u, h*u); }
+      px(-5, 9, 10, 7, '#a34a24');            // body
+      px(-5, 4, 3, 4, '#7c3418'); px(2, 4, 3, 4, '#7c3418'); // legs
+      px(1, 15, 8, 7, '#b5562a');            // head
+      px(1, 16, 2, 2, '#5d2a12'); px(7, 16, 2, 2, '#5d2a12'); // ears
+      px(3, 11, 5, 3, '#f3e2c8');            // muzzle
+      px(6, 13, 1.4, 1.4, '#26221f');        // eye
+      px(-9, 12, 4, 3, '#c96a35'); px(-9, 12, 1.4, 3, '#7c3418'); // striped tail
+      px(-4, 9, 8, 2, '#f3e2c8');            // belly
+    }
+    ctx.restore();
+  }
+  function frame(ts) {
+    var pl = plane(), dt = 1 / 60;
+    if (target) {
+      var st = G.stepToward(pet, target, G.speedAt(pet.depth, 150), dt, pl);
+      pet.x = st.x; pet.depth = st.depth; pet.dir = st.dir; pet.depthDir = st.depthDir;
+      if (st.arrived) target = null;
+    }
+    var heightAbove = 0;
+    if (jumpT >= 0) {
+      heightAbove = G.jumpHeightAt(jumpT, 150 * G.scaleAt(pet.depth));
+      if (!params.get('jump')) { jumpT += dt / 0.72; if (jumpT > 1) jumpT = -1; }
+    }
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    // floor grid: rows compress toward horizon (same depth law)
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1;
+    for (var i = 0; i <= 10; i++) {
+      var y = G.groundYAt(i / 10, pl);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(cv.width, y); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillText('depth ' + (i / 10).toFixed(1) + '  scale ' + G.scaleAt(i / 10).toFixed(2), 12, y - 4);
+    }
+    for (var gx = 0; gx <= 8; gx++) {
+      ctx.beginPath();
+      ctx.moveTo(cv.width / 2 + (gx - 4) * 60, pl.horizonY);
+      ctx.lineTo(cv.width / 2 + (gx - 4) * 260, pl.nearY);
+      ctx.stroke();
+    }
+    var groundY = G.groundYAt(pet.depth, pl);
+    var sh = G.shadowAt(pet.depth, heightAbove, 160);
+    ctx.save();
+    ctx.globalAlpha = 0.35 * sh.alpha; ctx.fillStyle = '#14100c';
+    ctx.beginPath(); ctx.ellipse(pet.x, groundY - sh.ry * 0.7, sh.rx, sh.ry, 0, 0, 7); ctx.fill();
+    ctx.restore();
+    drawPet(pet.x, groundY - heightAbove, G.scaleAt(pet.depth), cat);
+    hud.textContent = (cat ? '小橘猫' : '小熊猫') + ' depth=' + pet.depth.toFixed(2) +
+      ' scale=' + G.scaleAt(pet.depth).toFixed(2) + ' groundY=' + Math.round(groundY) +
+      (heightAbove > 1 ? ' 跳高=' + Math.round(heightAbove) + 'px（影子贴地）' : '');
+    requestAnimationFrame(frame);
+  }
+  cv.addEventListener('click', function (e) {
+    var r = cv.getBoundingClientRect();
+    var x = (e.clientX - r.left) * cv.width / r.width;
+    var y = (e.clientY - r.top) * cv.height / r.height;
+    target = { x: x, depth: G.depthAtY(y, plane()) };
+  });
+  function doJump() { if (jumpT < 0) jumpT = 0; }
+  document.getElementById('jump').addEventListener('click', doJump);
+  document.getElementById('swap').addEventListener('click', function () { cat = !cat; });
+  window.addEventListener('keydown', function (e) { if (e.code === 'Space') { e.preventDefault(); doJump(); } });
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

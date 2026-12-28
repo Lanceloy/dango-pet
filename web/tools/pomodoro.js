@@ -8,22 +8,21 @@ window.PetApp.tools.register({
   mount(container, api) {
     container.innerHTML = `
       <div class="section-label pomo-header">
-        <span id="pomo-phase-label">小镇巡逻</span>
-        <strong class="town-stars" id="pomo-stars"></strong>
+        <span id="pomo-phase-label">专注计时</span>
       </div>
       <div class="timer-display" id="timer-display">25:00</div>
       <div class="btn-row">
-        <button class="px-btn primary" id="btn-pomo-toggle">开始巡逻</button>
+        <button class="px-btn primary" id="btn-pomo-toggle">开始专注</button>
         <button class="px-btn" id="btn-pomo-abort" style="display:none;">提前收队</button>
         <button class="px-btn" id="btn-pomo-reset">重置</button>
       </div>
       <div class="preset-row">
-        <button class="preset-btn" data-sec="900">15分钟巡逻</button>
-        <button class="preset-btn selected" data-sec="1500">25分钟巡逻</button>
-        <button class="preset-btn" data-sec="2700">45分钟巡逻</button>
+        <button class="preset-btn" data-sec="900">15分钟</button>
+        <button class="preset-btn selected" data-sec="1500">25分钟</button>
+        <button class="preset-btn" data-sec="2700">45分钟</button>
       </div>
       <div class="pomo-custom-row">
-        <input type="number" class="px-input pomo-custom-input" id="pomo-custom-min" min="10" max="90" step="1" placeholder="自定义巡逻 (10-90分钟)" aria-label="自定义巡逻分钟数" />
+        <input type="number" class="px-input pomo-custom-input" id="pomo-custom-min" min="10" max="90" step="1" placeholder="自定义专注 (10-90分钟)" aria-label="自定义专注分钟数" />
         <button class="px-btn pomo-custom-btn" id="btn-pomo-custom">设定</button>
       </div>
     `;
@@ -33,7 +32,6 @@ window.PetApp.tools.register({
     // running; only alarm, notification and sfx are gated). Default: full
     // suppression, no pomodoro exception (Lance may revisit).
     const isQuiet = () => typeof api.getQuietMode === 'function' && api.getQuietMode();
-    const town = (api && api.town && typeof api.town === 'object') ? api.town : null;
 
     const MIN_PATROL_MIN = 10;
     const MAX_PATROL_MIN = 90;
@@ -60,12 +58,10 @@ window.PetApp.tools.register({
       claimableSince: 0
     };
     let lastFocusSent = null;
-    let lastRestingSent = null;
     let lastPillText = '';
     let lastPillActive = null;
 
     const phaseLabelEl = container.querySelector('#pomo-phase-label');
-    const starsEl = container.querySelector('#pomo-stars');
     const displayEl = container.querySelector('#timer-display');
     const toggleBtn = container.querySelector('#btn-pomo-toggle');
     const abortBtn = container.querySelector('#btn-pomo-abort');
@@ -92,27 +88,7 @@ window.PetApp.tools.register({
       return `${m}:${s}`;
     };
 
-    const syncResting = (flag) => {
-      const next = Boolean(flag);
-      if (lastRestingSent === next) return;
-      lastRestingSent = next;
-      if (town && typeof town.setResting === 'function') {
-        town.setResting(next);
-      }
-    };
 
-    const updateStars = () => {
-      if (!starsEl) return;
-      if (town && typeof town.getSnapshot === 'function') {
-        const snap = town.getSnapshot();
-        const stars = snap && snap.wallet && Number.isFinite(Number(snap.wallet.stars))
-          ? Math.floor(Number(snap.wallet.stars))
-          : 0;
-        starsEl.textContent = `★${stars}`;
-      } else {
-        starsEl.textContent = '';
-      }
-    };
 
     const persist = () => {
       api.storage.set(STORAGE_KEY, {
@@ -155,28 +131,28 @@ window.PetApp.tools.register({
 
       if (displayEl) {
         if (isClaimable) {
-          displayEl.textContent = '巡逻归来·待盖章';
+          displayEl.textContent = '专注完成';
         } else if (isResting) {
-          displayEl.textContent = `酒馆歇脚 ${formatMMSS(state.restSec)}`;
+          displayEl.textContent = `休息 ${formatMMSS(state.restSec)}`;
         } else {
           displayEl.textContent = str;
         }
       }
 
       if (phaseLabelEl) {
-        if (isPatrolling) phaseLabelEl.textContent = '巡逻执勤中';
-        else if (isPaused) phaseLabelEl.textContent = '巡逻小憩中';
-        else if (isClaimable) phaseLabelEl.textContent = '巡逻归来';
-        else if (isResting) phaseLabelEl.textContent = '酒馆歇脚';
-        else phaseLabelEl.textContent = '小镇巡逻';
+        if (isPatrolling) phaseLabelEl.textContent = '专注中';
+        else if (isPaused) phaseLabelEl.textContent = '已暂停';
+        else if (isClaimable) phaseLabelEl.textContent = '专注完成';
+        else if (isResting) phaseLabelEl.textContent = '休息中';
+        else phaseLabelEl.textContent = '专注计时';
       }
 
       if (toggleBtn) {
-        if (isPatrolling) toggleBtn.textContent = '暂停巡逻';
-        else if (isPaused) toggleBtn.textContent = '继续巡逻';
-        else if (isClaimable) toggleBtn.textContent = '盖章领赏 ★';
+        if (isPatrolling) toggleBtn.textContent = '暂停';
+        else if (isPaused) toggleBtn.textContent = '继续';
+        else if (isClaimable) toggleBtn.textContent = '完成，休息一下';
         else if (isResting) toggleBtn.textContent = '结束休息';
-        else toggleBtn.textContent = '开始巡逻';
+        else toggleBtn.textContent = '开始专注';
       }
 
       if (abortBtn && abortBtn.style) {
@@ -200,7 +176,6 @@ window.PetApp.tools.register({
         api.setFocusMode(shouldFocus);
       }
 
-      syncResting(isResting);
 
       let nextPillText = '工具箱';
       let nextPillActive = false;
@@ -208,7 +183,7 @@ window.PetApp.tools.register({
         nextPillText = `${str}`;
         nextPillActive = true;
       } else if (isClaimable) {
-        nextPillText = '★待盖章';
+        nextPillText = '专注完成';
         nextPillActive = true;
       }
       if (nextPillText !== lastPillText || nextPillActive !== lastPillActive) {
@@ -260,43 +235,14 @@ window.PetApp.tools.register({
       persist();
       render();
       if (!skipped && typeof api.say === 'function') {
-        api.say('歇脚结束，精神满满，随时可以再出发巡逻~', 2600);
+        api.say('休息结束，随时可以再来一轮', 2600);
       }
     };
 
     const claimReward = () => {
       if (state.phase !== 'claimable') return;
       const elapsedMinutes = Math.max(1, Math.round(state.totalSec / 60));
-      const hour = new Date().getHours();
-      const settlement = (town && typeof town.settlePomodoro === 'function')
-        ? town.settlePomodoro({ elapsedMinutes, completed: true, hour })
-        : null;
-
-      let line = '叮铃铃！专注完成！太棒了搭档！';
-      if (settlement) {
-        const notes = [];
-        const granted = Number.isFinite(Number(settlement.granted)) ? Number(settlement.granted) : 0;
-        if (granted > 0) notes.push(`+${granted}★`);
-        if (settlement.shardGranted) {
-          const shardCount = typeof settlement.shardGranted === 'number' && settlement.shardGranted > 1
-            ? settlement.shardGranted
-            : 1;
-          notes.push(`来信碎片+${shardCount}`);
-        }
-        if (settlement.postcard) {
-          const pcName = typeof settlement.postcard === 'object'
-            ? (settlement.postcard.title || settlement.postcard.name || '新明信片')
-            : (typeof settlement.postcard === 'string' ? settlement.postcard : '新明信片');
-          notes.push(`收到明信片「${pcName}」`);
-        }
-        if (settlement.leveledUpTo) {
-          notes.push(`小镇升至 Lv.${settlement.leveledUpTo}`);
-        }
-        line = notes.length > 0
-          ? `巡逻盖章完成！${notes.join(' · ')}`
-          : '巡逻盖章完成！辛苦啦搭档';
-      }
-
+      const line = '专注完成，太棒了';
       if (!isQuiet() && api.audio && typeof api.audio.happy === 'function') {
         api.audio.happy();
       }
@@ -305,16 +251,12 @@ window.PetApp.tools.register({
           line,
           duration: 4500,
           durationMin: elapsedMinutes,
-          grantedStars: (settlement && Number(settlement.granted)) || 0,
-          shardGranted: Boolean(settlement && settlement.shardGranted),
-          postcard: (settlement && settlement.postcard) || null
         });
       } else {
         if (typeof api.triggerAction === 'function') api.triggerAction('salute', 2.0, 'star');
         if (typeof api.say === 'function') api.say(line, 4500);
       }
-      if (!isQuiet()) api.notify('专注时间到！', '巡逻盖章完成，去酒馆歇歇脚、喝口水吧~');
-      if (settlement && typeof api.townAnnounce === 'function') api.townAnnounce(settlement);
+      if (!isQuiet()) api.notify('专注时间到！', '这一轮完成了，休息一下、喝口水吧');
 
       // Transition to tavern rest
       state.phase = 'resting';
@@ -324,7 +266,6 @@ window.PetApp.tools.register({
       state.endAt = Date.now() + state.restSec * 1000;
       state.lastTickAt = Date.now();
       persist();
-      updateStars();
       render();
       startTicker();
     };
@@ -337,7 +278,7 @@ window.PetApp.tools.register({
       state.lastTickAt = 0;
       persist();
       render();
-      const sleepLine = '刚才像是睡着了，巡逻先暂停，醒来继续。';
+      const sleepLine = '刚才像是睡着了，专注先暂停，醒来继续。';
       if (typeof api.emitEvent === 'function') {
         api.emitEvent('tool.pomodoro.pause', {
           line: sleepLine,
@@ -418,14 +359,6 @@ window.PetApp.tools.register({
       if (state.phase === 'patrolling' && state.running && state.endAt) {
         state.remainSec = Math.max(0, Math.min(state.totalSec, Math.ceil((state.endAt - Date.now()) / 1000)));
       }
-      const elapsedMinutes = Math.max(0, Math.floor((state.totalSec - state.remainSec) / 60));
-      const settlement = (town && typeof town.abortPomodoro === 'function')
-        ? town.abortPomodoro({ elapsedMinutes })
-        : null;
-      const granted = (settlement && Number.isFinite(Number(settlement.granted)))
-        ? Number(settlement.granted)
-        : 0;
-
       clearTicker();
       state.phase = 'idle';
       state.running = false;
@@ -434,13 +367,9 @@ window.PetApp.tools.register({
       state.remainSec = state.totalSec;
       state.lastTickAt = 0;
       persist();
-      updateStars();
       render();
 
-      if (settlement && typeof api.townAnnounce === 'function') api.townAnnounce(settlement);
-      const line = granted > 0
-        ? `先收队歇会儿吧，这一趟也辛苦啦 +${granted}★`
-        : '先收队歇会儿吧，状态好了随时再出发~';
+      const line = '先歇会儿吧，状态好了随时再来一轮';
       if (!isQuiet() && api.audio && typeof api.audio.pop === 'function') api.audio.pop();
       if (typeof api.say === 'function') api.say(line, 2800);
     };
@@ -535,13 +464,13 @@ window.PetApp.tools.register({
           pausePatrol();
           if (typeof api.emitEvent === 'function') {
             api.emitEvent('tool.pomodoro.pause', {
-              line: '暂停巡逻，稍微喘口气~',
+              line: '暂停，稍微喘口气~',
               duration: 2200,
               durationMin: Math.round(state.totalSec / 60),
               focusElapsedMin: Math.max(0, Math.round((state.totalSec - state.remainSec) / 60))
             });
           } else if (typeof api.say === 'function') {
-            api.say('暂停巡逻，稍微喘口气~', 2200);
+            api.say('暂停，稍微喘口气~', 2200);
           }
           return;
         }
@@ -557,14 +486,14 @@ window.PetApp.tools.register({
         if (!isQuiet() && api.audio && typeof api.audio.pop === 'function') api.audio.pop();
         if (typeof api.emitEvent === 'function') {
           api.emitEvent('tool.pomodoro.start', {
-            line: isResume ? '继续巡逻！一口气搞定它~' : '进入巡逻模式！我陪你一起守好这段时间~',
+            line: isResume ? '继续！一口气搞定它~' : '开始专注，我陪你守好这段时间~',
             duration: 2600,
             durationMin: Math.round(state.totalSec / 60),
             focusElapsedMin: Math.max(0, Math.round((state.totalSec - state.remainSec) / 60)),
             resumed: isResume
           });
         } else if (typeof api.say === 'function') {
-          api.say(isResume ? '继续巡逻！一口气搞定它~' : '进入巡逻模式！我陪你一起守好这段时间~', 2600);
+          api.say(isResume ? '继续！一口气搞定它~' : '开始专注，我陪你守好这段时间~', 2600);
         }
         render();
         startTicker();
@@ -608,7 +537,7 @@ window.PetApp.tools.register({
       applyDurationSec(clampedMin * 60);
       if (!isQuiet() && api.audio && typeof api.audio.pop === 'function') api.audio.pop();
       if (typeof api.say === 'function') {
-        api.say(`已设定巡逻时长：${clampedMin} 分钟`, 2000);
+        api.say(`已设定专注时长：${clampedMin} 分钟`, 2000);
       }
     };
 
@@ -619,29 +548,18 @@ window.PetApp.tools.register({
       });
     }
 
-    let unsubTown = null;
-    if (town && typeof town.subscribe === 'function') {
-      unsubTown = town.subscribe(() => {
-        updateStars();
-      });
-    }
-
     const onVisibility = () => {
       if (document.visibilityState === 'visible') syncFromClock();
     };
     document.addEventListener('visibilitychange', onVisibility);
 
     this.onShow = () => {
-      updateStars();
       syncFromClock();
     };
-    updateStars();
     render();
 
     return () => {
       clearTicker();
-      if (typeof unsubTown === 'function') unsubTown();
-      unsubTown = null;
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }

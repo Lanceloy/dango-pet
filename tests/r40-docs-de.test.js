@@ -15,16 +15,16 @@ function attrs(html, name) {
 test('R40 landing page: every data-zh/data-en string has a German twin', () => {
   const page = read('docs/index.html');
   const zh = attrs(page, 'data-zh'); const en = attrs(page, 'data-en'); const de = attrs(page, 'data-de');
-  assert.ok(zh.length >= 100, `landing strings harvested (${zh.length})`);
+  assert.ok(zh.length >= 80, `landing strings harvested (${zh.length})`); // import/price sections cut
   assert.equal(en.length, zh.length);
   assert.equal(de.length, zh.length, 'German coverage is complete, not a subset');
   for (const v of de) {
     assert.ok(v.trim().length > 0, 'no empty German string');
     assert.ok(!/[\u4e00-\u9fff]/.test(v), `no CJK left in German: ${v.slice(0, 40)}`);
   }
-  // Fact anchors survive translation: price band, trial, version, placeholders.
+  // Fact anchors survive translation: free, version, placeholders.
   const all = de.join('\n');
-  for (const anchor of ['¥18–30', '7 Tage', 'v1.2.0', 'SHA-256', 'SmartScreen', 'Taskleiste', 'noch nicht im Verkauf', 'bald verfügbar']) {
+  for (const anchor of ['Alles kostenlos', 'v1.2.0', 'SHA-256', 'SmartScreen', 'Taskleiste', 'bald verfügbar']) {
     assert.ok(all.includes(anchor), `German page keeps ${anchor}`);
   }
   // Numbers per-string match the English source (no fact drift in translation).
@@ -45,12 +45,12 @@ test('R40 site.js: de locale, English fallback, German toasts; DE button on all 
   }
 });
 
-test('R40 changelog states the German landing page honestly', () => {
-  const commerce = require('../web/engine/commerce.js');
+
+test('R40 changelog mirrors in-app entries verbatim', () => {
+  const commerce = require('../web/engine/release-info.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 7]; // R41 appended after
-  assert.match(item.zh, /德语落地页/);
-  assert.match(item.zh, /更新日志\/隐私\/演示墙.*英文|英文回退/, 'untranslated pages disclosed');
   const page = read('docs/changelog.html');
-  assert.ok(page.includes(item.zh) && page.includes(item.en), 'docs changelog mirrors verbatim');
+  for (const item of items) {
+    assert.ok(page.includes(item.zh) && page.includes(item.en), 'docs mirrors: ' + item.zh.slice(0, 20));
+  }
 });

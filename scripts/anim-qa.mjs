@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto';
 const require = createRequire(import.meta.url);
 const AD = require('../web/engine/action-director.js');
 const SM = require('../web/engine/secondary-motion.js');
-const PR = require('../web/engine/pseudo-rig.js');
+const PR = require('../web/engine/gait.js');
 const EX = require('../web/engine/expression.js');
 
 const checks = [];

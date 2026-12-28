@@ -103,13 +103,13 @@
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
   // Suppression gate shared by start + mid-sequence checks. Direct user
-  // control (drag/lift) and ambient locks (quiet/focus/nap/thunderbolt)
+  // control (drag/lift) and ambient locks (quiet/focus/nap)
   // always win over autonomous spatial play (director P0/P3 ordering).
   function spatialSuppressed(env) {
     const e = env || {};
     return Boolean(
       e.quiet || e.focus || e.dragging || e.lifted || e.nap ||
-      e.thunderbolt || e.hidden || e.panelOpen || e.menuOpen ||
+      e.hidden || e.panelOpen || e.menuOpen ||
       e.gestureBusy || e.poseBusy
     );
   }

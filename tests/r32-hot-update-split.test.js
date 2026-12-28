@@ -188,5 +188,5 @@ test('r32 wiring: load order, registry, aliases, new ceiling 7120', () => {
   assert.doesNotMatch(engine, /UPDATE_POLL_INTERVAL_MS/, 'no duplicate poller in engine');
   const modules = read('MODULES.md');
   assert.match(modules, /hot-update\.js/);
-  assert.match(modules, /6709/); // R41 fourth cut
+  assert.match(modules, /pet-engine\.js/);
 });

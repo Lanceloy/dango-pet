@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="app-version" content="20261228-093000" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://dango-pet-license.hongtaoyu94.workers.dev https://dango-pet.hongtaoyu94.workers.dev; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';" />
+  <meta name="app-version" content="20261228-115334" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://dango-pet.hongtaoyu94.workers.dev; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';" />
   <title>像素桌宠 · 团子</title>
-  <link rel="stylesheet" href="css/style.css?v=20261228-093000" />
+  <link rel="stylesheet" href="css/style.css?v=20261228-115334" />
 </head>
 <body>
   <noscript>
@@ -16,7 +16,6 @@
   </noscript>
   <canvas id="stage" role="img" aria-label="像素桌宠，右键打开操作菜单"></canvas>
   <div id="speech-bubble" role="status" aria-live="polite" aria-atomic="true"></div>
-  <div id="duo-bubble" class="duo-bubble" role="status" aria-live="polite" aria-atomic="true"></div>
   <!-- R26: optional screen-reader pet-state announcements (opt-in,
        wardrobe pref; polite for state, assertive only for agent
        waiting/error). Visually hidden, never a click target. -->
@@ -30,7 +29,7 @@
 
   <div id="toolbox-panel" class="hidden" role="region" aria-label="桌宠随身工具箱">
     <div class="panel-header" id="panel-drag-handle" title="可拖动位置，双击复位到右上角">
-      <span id="panel-title">团子随身工具箱</span>
+      <span id="panel-title">团子</span>
       <div class="header-actions">
         <button class="icon-btn" id="btn-help" title="查看玩法指南" aria-label="查看玩法指南">?</button>
         <button class="icon-btn lang-btn" id="btn-lang" title="切换界面语言（中文 / English / Deutsch）" aria-label="切换界面语言 Switch interface language">EN</button>
@@ -46,120 +45,98 @@
         <li><strong>单击宠物</strong>：打招呼与随机互动台词</li>
         <li><strong>头顶来回搓</strong>：摸头互动，冒出像素小爱心</li>
         <li><strong>左键拖拽抛起</strong>：体验重力与 Q 弹落地</li>
-        <li><strong>右键宠物</strong>：投喂零食、触发专属动作或开启安静勿扰</li>
-        <li><strong>空间玩法</strong>：它会自己爬墙、挂顶、坐边晃腿，右键还能召唤风滚草追逐</li>
-        <li><strong>西部小镇</strong>：巡逻盖章、撕通缉令、酒馆喝水都能攒星星，去「小镇」买食物饰品、读来信</li>
-        <li><strong>「导入」</strong>：点击、拖入或 Ctrl+V 粘贴自己的图片/精灵图上桌</li>
-        <li><strong>双宠搭档</strong>：右键「摇铃叫搭档」或工具箱「搭档」召唤橘子/团子同屏（常驻免费），两只会追逐、贴贴、抢食、偷帽子；亲密度越高解锁越多双人戏</li>
-        <li><strong>通缉模式</strong>：工具箱「通缉」可开启低强度恶作剧（默认关）：叼橘子、叼通缉令、马蹄印、藏帽子；绝不抢真光标/动你的窗口，安静与专注时全停，点它一下就赶走，右键一键全关</li>
-        <li><strong>邮局</strong>：工具箱「邮局」寄明信片（小红书/横版/方形+通缉令版式，免费）、寄动图 GIF（本地合成）、给伙伴写台词包、导入朋友的宠物包/分享码；导出宠物包为 Pro</li>
-        <li><strong>电报站</strong>：工具箱里可开启本地状态入口（默认关），让你的脚本/AI 助手推「构建完成/等你审批」，宠物戴帽举牌报信，不抢焦点</li>
-        <li><strong>季节环境</strong>：春花瓣/夏萤火/秋落叶/冬雪、节日小道具（春节灯笼/圣诞松树/万圣南瓜…）与夜间马灯随本地日期自动换；衣柜「桌面体验偏好」可关、可手动指定季节与小镇天气（本地推导，不联网）</li>
-        <li><strong>Pro 与试用</strong>：陪伴层永不收费；Pro 只解锁不限量导入与导出宠物包，可在「换装」免费试用 7 天（不用注册绑卡，到期不锁陪伴）</li>
-        <li><strong>像素音效</strong>：默认关，工具箱右上角喇叭或换装页开启；开启音量键反应后，系统音量键同步调音效音量</li>
-        <li><strong>周报与图鉴</strong>：「小镇」底部成就图鉴看收集进度，「邮局」可生成绘本风小镇周报分享图（免费，本地合成）；「换装」可切绘本描边/贴纸白边/原像素画风</li>
-        <li><strong>存档与快捷键</strong>：「换装」顶部可搜设置；底部可一键导出全存档备份（带校验，恢复前预览）与自定义全局快捷键（默认只开 Alt+T 工具箱、Alt+Q 安静、Alt+M 音效，其余逐个打开；网页版仅聚焦时可用）</li>
+        <li><strong>右键宠物</strong>：投喂、安静勿扰、设置、退出，就这四样</li>
+        <li><strong>平时不用管它</strong>：它会自己走动、爬墙、坐边晃腿；你打字点击时它会跟着拍爪（只计数、不读键位，设置里可关）</li>
+        <li><strong>设置</strong>：换角色、大小、安静、音效、跟随光标、语言，一屏搞定</li>
+        <li><strong>高级</strong>：专注计时、喝水提醒、待办、配件、偏好、存档备份与快捷键都在这里</li>
+        <li><strong>像素音效</strong>：默认关，设置里开启</li>
+        <li><strong>存档与快捷键</strong>：高级里可一键导出全存档备份（带校验，恢复前预览）与自定义全局快捷键（默认只开 Alt+T 工具箱、Alt+Q 安静、Alt+M 音效）</li>
         <li><strong>系统托盘右键</strong>：切换置顶、缩放、开机自启与检查热更新</li>
-        <li><strong>语言与无障碍</strong>：工具箱右上角语言按钮循环切换中文 / English / Deutsch；英文含台词与内容（双人戏/恶作剧/来信/商店），德语含核心界面、商店/明信片/帮助中心七章与快捷指南、全内容台词、分享卡绘字三语。屏幕阅读器播报默认关，换装偏好开启后三语播报心情/精力/亲密度/休息与任务提醒</li>
+        <li><strong>语言</strong>：设置里循环切换中文 / English / Deutsch</li>
       </ul>
       <button class="px-btn primary" id="btn-close-help" style="width:100%;margin-top:8px;">我知道啦</button>
     </div>
 
-    <div class="tabs" id="toolbox-tabs"></div>
+    <nav id="toolbox-nav" aria-label="工具箱" data-i18n-skip>
+      <button id="nav-settings" class="toolbox-nav-btn active" type="button">设置</button>
+      <button id="nav-advanced" class="toolbox-nav-btn" type="button" aria-expanded="false" aria-controls="toolbox-advanced-list">高级</button>
+    </nav>
+    <div id="toolbox-advanced-list" class="hidden" role="menu" aria-label="高级功能" data-i18n-skip>
+      <button class="adv-item" type="button" data-adv-tab="pomodoro">专注计时</button>
+      <button class="adv-item" type="button" data-adv-tab="water">喝水提醒</button>
+      <button class="adv-item" type="button" data-adv-tab="todo">待办</button>
+      <button class="adv-item" type="button" data-adv-wardrobe="accessories">配件</button>
+      <button class="adv-item" type="button" data-adv-wardrobe="preferences">偏好与技能</button>
+      <button class="adv-item" type="button" data-adv-wardrobe="search">搜索设置</button>
+      <button class="adv-item" type="button" data-adv-wardrobe="care">存档与快捷键</button>
+    </div>
+    <div class="tabs" id="toolbox-tabs" aria-hidden="true"></div>
     <div id="toolbox-bodies"></div>
   </div>
-
-  <div id="ceremony-overlay" class="ceremony-overlay hidden" role="dialog" aria-label="西部小镇入镇仪式"></div>
 
   <div id="context-menu" class="hidden" role="menu" aria-label="桌宠操作菜单"></div>
 
   <div id="browser-taskbar">
     <span>浏览器预览模式（在 Electron 中自动全透明并贴合系统任务栏）</span>
-    <span>右键互动 · 拖拽抛起 · 右上角换装与自定义导入</span>
+    <span>右键互动 · 拖拽抛起 · 右上角换装</span>
   </div>
 
   <!-- Core Engine (health-log first: window error handlers must exist
        before any other module can throw; R25 crash recovery) -->
-  <script src="engine/health-log.js?v=20261228-093000"></script>
-  <script src="engine/i18n.js?v=20261228-093000"></script>
-  <script src="engine/a11y-announcer.js?v=20261228-093000"></script>
-  <script src="data/i18n-en.js?v=20261228-093000"></script>
-  <script src="data/i18n-de.js?v=20261228-093000"></script>
-  <script src="engine/storage.js?v=20261228-093000"></script>
-  <script src="engine/commerce.js?v=20261228-093000"></script>
-  <script src="engine/icon-set.js?v=20261228-093000"></script>
-  <script src="engine/storybook-finish.js?v=20261228-093000"></script>
-  <script src="engine/license.js?v=20261228-093000"></script>
-  <script src="engine/audio.js?v=20261228-093000"></script>
-  <script src="engine/perf-budget.js?v=20261228-093000"></script>
-  <script src="engine/display-layout.js?v=20261228-093000"></script>
-  <script src="engine/first-run.js?v=20261228-093000"></script>
-  <script src="engine/save-vault.js?v=20261228-093000"></script>
-  <script src="engine/sprite-anchors.js?v=20261228-093000"></script>
-  <script src="engine/pseudo-rig.js?v=20261228-093000"></script>
-  <script src="engine/sprite-maps.js?v=20261228-093000"></script>
-  <script src="engine/sprite-renderer.js?v=20261228-093000"></script>
+  <script src="engine/health-log.js?v=20261228-115334"></script>
+  <script src="engine/i18n.js?v=20261228-115334"></script>
+  <script src="engine/a11y-announcer.js?v=20261228-115334"></script>
+  <script src="data/i18n-en.js?v=20261228-115334"></script>
+  <script src="data/i18n-de.js?v=20261228-115334"></script>
+  <script src="engine/storage.js?v=20261228-115334"></script>
+  <script src="engine/release-info.js?v=20261228-115334"></script>
+  <script src="engine/icon-set.js?v=20261228-115334"></script>
+  <script src="engine/storybook-finish.js?v=20261228-115334"></script>
+  <script src="engine/audio.js?v=20261228-115334"></script>
+  <script src="engine/perf-budget.js?v=20261228-115334"></script>
+  <script src="engine/display-layout.js?v=20261228-115334"></script>
+  <script src="engine/first-run.js?v=20261228-115334"></script>
+  <script src="engine/save-vault.js?v=20261228-115334"></script>
+  <script src="engine/gait.js?v=20261228-115334"></script>
+  <script src="engine/sprite-maps.js?v=20261228-115334"></script>
+  <script src="engine/sprite-renderer.js?v=20261228-115334"></script>
+  <script src="engine/bone-cat.js?v=20261228-115334"></script>
 
   <!-- Official Original Characters Only (Zero Copyright Risk) -->
-  <script src="characters/registry.js?v=20261228-093000"></script>
-  <script src="characters/cowboy-panda.js?v=20261228-093000"></script>
-  <script src="characters/pixel-cat/character.js?v=20261228-093000"></script>
-  <!-- Optional self-use character (lilith) is loaded by app.js only when
-       present; release builds/deployments exclude it (P0-5). -->
+  <script src="characters/registry.js?v=20261228-115334"></script>
+  <script src="characters/cowboy-panda.js?v=20261228-115334"></script>
+  <script src="characters/orange-cat.js?v=20261228-115334"></script>
 
   <!-- Tool Plugins -->
-  <script src="tools/registry.js?v=20261228-093000"></script>
-  <script src="tools/pomodoro.js?v=20261228-093000"></script>
-  <script src="tools/water.js?v=20261228-093000"></script>
-  <script src="tools/todo.js?v=20261228-093000"></script>
-  <script src="tools/wardrobe.js?v=20261228-093000"></script>
-  <script src="tools/town.js?v=20261228-093000"></script>
-  <script src="tools/status-hook.js?v=20261228-093000"></script>
-  <script src="tools/duo-station.js?v=20261228-093000"></script>
-  <script src="tools/mischief.js?v=20261228-093000"></script>
-  <script src="tools/post-office.js?v=20261228-093000"></script>
-  <script src="tools/importer.js?v=20261228-093000"></script>
-  <script src="tools/guide-ui.js?v=20261228-093000"></script>
-  <script src="tools/settings-care.js?v=20261228-093000"></script>
+  <script src="tools/registry.js?v=20261228-115334"></script>
+  <script src="tools/pomodoro.js?v=20261228-115334"></script>
+  <script src="tools/water.js?v=20261228-115334"></script>
+  <script src="tools/todo.js?v=20261228-115334"></script>
+  <script src="tools/wardrobe.js?v=20261228-115334"></script>
+  <script src="tools/settings-care.js?v=20261228-115334"></script>
 
   <!-- Pet Engine & App Entry -->
-  <script src="engine/input-events.js?v=20261228-093000"></script>
-  <script src="engine/cursor-follow.js?v=20261228-093000"></script>
-  <script src="engine/secondary-motion.js?v=20261228-093000"></script>
-  <script src="engine/spatial-play.js?v=20261228-093000"></script>
-  <script src="engine/expression.js?v=20261228-093000"></script>
-  <script src="engine/action-director.js?v=20261228-093000"></script>
-  <script src="engine/condition-dsl.js?v=20261228-093000"></script>
-  <script src="engine/behavior-validator.js?v=20261228-093000"></script>
-  <script src="engine/behavior-engine.js?v=20261228-093000"></script>
-  <script src="data/dialogue-pools.js?v=20261228-093000"></script>
-  <script src="data/behaviors-base.js?v=20261228-093000"></script>
-  <script src="engine/town-catalog.js?v=20261228-093000"></script>
-  <script src="engine/town-journal.js?v=20261228-093000"></script>
-  <script src="engine/town-engine.js?v=20261228-093000"></script>
-  <script src="engine/status-state-machine.js?v=20261228-093000"></script>
-  <script src="data/duo-scripts.js?v=20261228-093000"></script>
-  <script src="data/duo-dialogue.js?v=20261228-093000"></script>
-  <script src="engine/duo-engine.js?v=20261228-093000"></script>
-  <script src="engine/season-env.js?v=20261228-093000"></script>
-  <script src="data/season-dialogue.js?v=20261228-093000"></script>
-  <script src="data/dialogue-expansion.js?v=20261228-093000"></script>
-  <script src="data/dialogue-en.js?v=20261228-093000"></script>
-  <script src="data/dialogue-de.js?v=20261228-093000"></script>
-  <script src="data/content-en.js?v=20261228-093000"></script>
-  <script src="data/content-de.js?v=20261228-093000"></script>
-  <script src="data/mischief-dialogue.js?v=20261228-093000"></script>
-  <script src="engine/mischief-engine.js?v=20261228-093000"></script>
-  <script src="engine/pet-pack.js?v=20261228-093000"></script>
-  <script src="engine/share-card.js?v=20261228-093000"></script>
-  <script src="engine/gif-encoder.js?v=20261228-093000"></script>
-  <script src="engine/pet-helpers.js?v=20261228-093000"></script>
-  <script src="engine/fx-sprites.js?v=20261228-093000"></script>
-  <script src="engine/default-prefs.js?v=20261228-093000"></script>
-  <script src="engine/menu-bubble.js?v=20261228-093000"></script>
-  <script src="engine/hot-update.js?v=20261228-093000"></script>
-  <script src="engine/pack-host.js?v=20261228-093000"></script>
-  <script src="engine/pet-engine.js?v=20261228-093000"></script>
-  <script src="app.js?v=20261228-093000"></script>
+  <script src="engine/input-events.js?v=20261228-115334"></script>
+  <script src="engine/cursor-follow.js?v=20261228-115334"></script>
+  <script src="engine/ground25.js?v=20261228-115334"></script>
+  <script src="engine/secondary-motion.js?v=20261228-115334"></script>
+  <script src="engine/spatial-play.js?v=20261228-115334"></script>
+  <script src="engine/expression.js?v=20261228-115334"></script>
+  <script src="engine/action-director.js?v=20261228-115334"></script>
+  <script src="engine/condition-dsl.js?v=20261228-115334"></script>
+  <script src="engine/behavior-validator.js?v=20261228-115334"></script>
+  <script src="engine/behavior-engine.js?v=20261228-115334"></script>
+  <script src="data/dialogue-pools.js?v=20261228-115334"></script>
+  <script src="data/behaviors-base.js?v=20261228-115334"></script>
+  <script src="data/dialogue-expansion.js?v=20261228-115334"></script>
+  <script src="data/dialogue-en.js?v=20261228-115334"></script>
+  <script src="data/dialogue-de.js?v=20261228-115334"></script>
+  <script src="engine/pet-helpers.js?v=20261228-115334"></script>
+  <script src="engine/fx-sprites.js?v=20261228-115334"></script>
+  <script src="engine/default-prefs.js?v=20261228-115334"></script>
+  <script src="engine/menu-bubble.js?v=20261228-115334"></script>
+  <script src="engine/hot-update.js?v=20261228-115334"></script>
+  <script src="engine/pet-engine.js?v=20261228-115334"></script>
+  <script src="app.js?v=20261228-115334"></script>
 </body>
 </html>

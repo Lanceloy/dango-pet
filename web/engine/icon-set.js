@@ -110,13 +110,7 @@
     pomodoro: 'timer',
     water: 'droplet',
     todo: 'note',
-    wardrobe: 'palette',
-    town: 'town',
-    'duo-station': 'bell',
-    mischief: 'cactus',
-    importer: 'plus',
-    'status-hook': 'radio',
-    'post-office': 'mailbox'
+    wardrobe: 'palette'
   });
 
   function hasIcon(name) {

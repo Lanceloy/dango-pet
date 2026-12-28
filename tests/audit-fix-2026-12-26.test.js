@@ -148,136 +148,7 @@ function pngDataUrl(width, height) {
 }
 
 // ---------- P1-5 character pack validation ----------
-test('P1-5 registry: oversized sheet header rejected, display-size product clamped', () => {
-  const win = loadModule('web/characters/registry.js');
-  const reg = win.PetApp.characters;
-
-  const bomb = reg.sanitizeCustomChar({
-    id: 'bomb-1', name: 'bomb', rows: 1, cols: 1,
-    frameWidth: 160, frameHeight: 160, baseScale: 1,
-    sheetDataUrl: pngDataUrl(8192, 8192) // 67M pixels > 25M cap
-  });
-  assert.equal(bomb.ok, false, 'decompression bomb rejected by header pixels');
-
-  const wide = reg.sanitizeCustomChar({
-    id: 'wide-1', name: 'wide', rows: 1, cols: 1,
-    frameWidth: 160, frameHeight: 160, baseScale: 1,
-    sheetDataUrl: pngDataUrl(9000, 100)
-  });
-  assert.equal(wide.ok, false, 'single side > 8192 rejected');
-
-  const garbage = reg.sanitizeCustomChar({
-    id: 'garbage-1', name: 'x', rows: 1, cols: 1,
-    frameWidth: 160, frameHeight: 160,
-    sheetDataUrl: 'data:image/png;base64,' + Buffer.from('not a png at all, really').toString('base64')
-  });
-  assert.equal(garbage.ok, false, 'unparseable header rejected');
-
-  const mismatch = reg.sanitizeCustomChar({
-    id: 'mismatch-1', name: 'x', rows: 1, cols: 1,
-    frameWidth: 160, frameHeight: 160,
-    sheetDataUrl: pngDataUrl(64, 64).replace('image/png', 'image/jpeg')
-  });
-  assert.equal(mismatch.ok, false, 'MIME/header mismatch rejected');
-
-  const giant = reg.sanitizeCustomChar({
-    id: 'giant-1', name: 'giant', rows: 1, cols: 1,
-    frameWidth: 1280, frameHeight: 1280, baseScale: 8,
-    sheetDataUrl: pngDataUrl(1280, 1280)
-  });
-  assert.equal(giant.ok, true);
-  assert.ok(giant.value.frameWidth * giant.value.baseScale <= 400 + 1e-9,
-    `display product clamped: ${giant.value.frameWidth} x ${giant.value.baseScale}`);
-
-  const normal = reg.sanitizeCustomChar({
-    id: 'normal-1', name: 'ok', rows: 1, cols: 1,
-    frameWidth: 128, frameHeight: 128, baseScale: 1.188,
-    sheetDataUrl: pngDataUrl(128, 128)
-  });
-  assert.equal(normal.ok, true);
-  assert.equal(normal.value.baseScale, 1.188, 'normal scale untouched');
-});
-
-test('P1-5 parseSheetDimensions: jpeg + webp headers', () => {
-  const win = loadModule('web/characters/registry.js');
-  const parse = win.PetApp.characters.parseSheetDimensions;
-  // JPEG: SOI, APP0 segment, SOF0 with height=480 width=640
-  const jpg = Buffer.from([
-    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
-    0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01
-  ]);
-  const jpgDims = parse('data:image/jpeg;base64,' + jpg.toString('base64'));
-  assert.deepEqual([jpgDims.width, jpgDims.height, jpgDims.format], [640, 480, 'jpeg']);
-  // WebP VP8X: canvas 300x200 stored as (w-1, h-1) 24-bit LE at 24/27
-  const webp = Buffer.alloc(30);
-  webp.write('RIFF', 0, 'ascii'); webp.write('WEBP', 8, 'ascii'); webp.write('VP8X', 12, 'ascii');
-  webp.writeUIntLE(299, 24, 3); webp.writeUIntLE(199, 27, 3);
-  const webpDims = parse('data:image/webp;base64,' + webp.toString('base64'));
-  assert.deepEqual([webpDims.width, webpDims.height, webpDims.format], [300, 200, 'webp']);
-});
-
-// ---------- P0-6 license grace enforcement ----------
-test('P0-6 license: isPro enforces offline grace continuously (long-open expiry)', async () => {
-  let now = Date.now();
-  class FakeDate extends Date {
-    static now() { return now; }
-  }
-  const win = loadModule('web/engine/license.js', { Date: FakeDate });
-  const lic = win.PetApp.license;
-  const store = new Map();
-  const storage = {
-    get: (k, d) => (store.has(k) ? store.get(k) : d),
-    set: (k, v) => store.set(k, v),
-    flush() {}
-  };
-  store.set('license', {
-    deviceId: 'DP-AAAA-BBBB-CCCC',
-    isPro: true,
-    keyMask: 'DANGO****TEST',
-    activatedAt: new Date(now - 13 * 86400000).toISOString(),
-    verifiedAt: now - 13 * 86400000, // inside 14d grace at startup
-    expiresAt: null,
-    token: 'opaque-token-123456',
-    provider: 'cloud'
-  });
-  lic.init(storage);
-  assert.equal(lic.isPro(), true, 'inside grace at startup');
-  now += 2 * 86400000; // app left open; grace now exceeded, no restart
-  assert.equal(lic.isPro(), false, 'grace expiry enforced without restart');
-  assert.equal(lic.getState().isPro, false);
-});
-
-test('P0-6 license: forged isPro without token scrubbed; token structure parser', () => {
-  const win = loadModule('web/engine/license.js');
-  const lic = win.PetApp.license;
-  const store = new Map();
-  const storage = {
-    get: (k, d) => (store.has(k) ? store.get(k) : d),
-    set: (k, v) => store.set(k, v),
-    flush() {}
-  };
-  store.set('license', {
-    deviceId: 'DP-AAAA-BBBB-CCCC', isPro: true, token: null,
-    verifiedAt: Date.now(), provider: 'cloud'
-  });
-  lic.init(storage);
-  assert.equal(lic.isPro(), false);
-
-  const b64url = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
-  const good = `${b64url({ alg: 'EdDSA' })}.${b64url({ deviceId: 'DP-AAAA-BBBB-CCCC', expiresAt: Date.now() + 86400000 })}.${'A'.repeat(86)}`;
-  const parsed = lic._internals.parseTokenStructure(good);
-  assert.ok(parsed && parsed.payload.deviceId === 'DP-AAAA-BBBB-CCCC');
-  assert.equal(lic._internals.parseTokenStructure('opaque-token-123456'), null);
-  assert.equal(lic._internals.parseTokenStructure('a.b.c'), null);
-  // Signing not yet configured: skeleton reports not-configured, not valid.
-  return lic._internals.verifySignedToken(good).then((res) => {
-    assert.equal(res.checked, false);
-    assert.equal(res.reason, 'not-configured');
-  });
-});
-
-// ---------- release engineering static checks ----------
-test('release config: versions synced, IP excluded, CSP narrowed, cache-bust unified', () => {
+test('release config: versions synced, self-use IP deleted, CSP narrowed, cache-bust unified', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
   const shell = JSON.parse(fs.readFileSync(path.join(ROOT, 'shell-config.json'), 'utf-8'));
   const ver = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/version.json'), 'utf-8'));
@@ -285,8 +156,9 @@ test('release config: versions synced, IP excluded, CSP narrowed, cache-bust uni
 
   assert.equal(pkg.version, '1.2.0');
   assert.equal(shell.shellVersion, pkg.version, 'shell/package version synced');
-  assert.ok(pkg.build.files.includes('!web/characters/reborn/**'));
-  assert.ok(pkg.build.files.includes('!web/characters/lilith/**'));
+  assert.ok(!fs.existsSync(path.join(ROOT, 'web/characters/reborn')), 'reborn deleted');
+  assert.ok(!fs.existsSync(path.join(ROOT, 'web/characters/lilith')), 'lilith deleted');
+  assert.ok(!JSON.stringify(pkg.build.files).includes('reborn'), 'no stale IP exclusion');
   assert.ok(ver.minShellVersion, 'version.json carries minShellVersion');
 
   const meta = /<meta name="app-version" content="([^"]+)"/.exec(index)[1];
@@ -296,7 +168,7 @@ test('release config: versions synced, IP excluded, CSP narrowed, cache-bust uni
   assert.ok(busts.every((v) => v === ver.version), 'all ?v= match web version');
 
   assert.ok(!/connect-src[^;]*\bhttps:;/.test(index), 'CSP connect-src has no https: wildcard');
-  assert.ok(index.includes('https://dango-pet-license.hongtaoyu94.workers.dev'));
+  assert.ok(!index.includes('dango-pet-license'), 'license host gone from CSP');
   assert.ok(!index.includes('characters/lilith/character.js"></script>'), 'lilith not hard-loaded');
   assert.ok(!index.includes('characters/reborn'), 'reborn not referenced');
 });
@@ -307,7 +179,7 @@ test('release config: CI gates + publish script full-commit', () => {
   assert.ok(build.includes('sha256sum'), 'CI emits SHA256');
   const pages = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy-pages.yml'), 'utf-8');
   assert.ok(!/^\s+push:/m.test(pages), 'Pages mirror is manual-only (single channel)');
-  assert.ok(pages.includes('rm -rf _site/characters/reborn _site/characters/lilith'), 'deploy excludes IP');
+  assert.ok(pages.includes('test ! -e _site/characters/reborn'), 'deploy asserts IP absent');
   const bat = fs.readFileSync(path.join(ROOT, '3_publish_update.bat'), 'utf-8');
   assert.ok(bat.includes('git add -A'), 'publish script stages everything');
   assert.ok(!bat.includes('git add web/'), 'publish script no longer stages only web/');

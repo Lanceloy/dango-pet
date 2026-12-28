@@ -81,32 +81,5 @@ contextBridge.exposeInMainWorld('desktopPet', {
   },
   // R61 autostart login item (Settings toggle; tray shares it).
   getAutoLaunch: () => ipcRenderer.invoke('get-auto-launch'),
-  setAutoLaunch: (enabled) => ipcRenderer.invoke('set-auto-launch', Boolean(enabled)),
-  // R5 local status hook: token never crosses to the renderer; copy
-  // actions are performed by the main process clipboard handlers.
-  statusGetRuntime: () => ipcRenderer.invoke('status-get-runtime'),
-  statusSetHttpEnabled: (enabled) => ipcRenderer.invoke('status-set-http-enabled', Boolean(enabled)),
-  statusRotateToken: () => ipcRenderer.invoke('status-rotate-token'),
-  statusCopyToken: () => ipcRenderer.invoke('status-copy-token'),
-  statusCopyCurlExample: () => ipcRenderer.invoke('status-copy-curl-example'),
-  statusSyncEnvFlags: (flags) => ipcRenderer.send('status-sync-env-flags', {
-    quietMode: Boolean(flags && flags.quietMode),
-    focusMode: Boolean(flags && flags.focusMode)
-  }),
-  statusSetTrayDot: (color) => ipcRenderer.send('status-set-tray-dot', typeof color === 'string' ? color : null),
-  onStatusEvent: (cb) => {
-    const listener = (_e, event) => cb(event);
-    ipcRenderer.on('status-incoming-event', listener);
-    return () => ipcRenderer.removeListener('status-incoming-event', listener);
-  },
-  onStatusAgentCleared: (cb) => {
-    const listener = (_e, payload) => cb(payload);
-    ipcRenderer.on('status-agent-cleared', listener);
-    return () => ipcRenderer.removeListener('status-agent-cleared', listener);
-  },
-  onStatusSystemSignal: (cb) => {
-    const listener = (_e, signal) => cb(signal);
-    ipcRenderer.on('status-system-signal', listener);
-    return () => ipcRenderer.removeListener('status-system-signal', listener);
-  }
+  setAutoLaunch: (enabled) => ipcRenderer.invoke('set-auto-launch', Boolean(enabled))
 });

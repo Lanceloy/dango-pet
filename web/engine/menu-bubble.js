@@ -6,11 +6,11 @@
  * focus restore, menu activation, show-positioning and menu keyboard
  * navigation. The only textual change is host free variables becoming
  * host.<name>: pet-engine passes live getters, so every read (quietMode,
- * townSnap, activeChar, ...) sees current host state exactly as the
+ * activeChar, ...) sees current host state exactly as the
  * closure did, and aliases keep pet-engine call sites unchanged.
  * Bubble timer / position cache and menu previous-focus state moved here
  * with the code that owns them; clearBubbleTimer/resetBubblePositionCache
- * are the two seams the status-bubble and resize paths use.
+ * are the two seams the resize path uses.
  * Node tests drive the factory with a fake DOM + recording host.
  */
 (function (root, factory) {
@@ -77,10 +77,6 @@
           lastAmbientSayAt = nowMs;
         }
       }
-      // R5: a status bubble owns the bubble slot briefly; ordinary chatter
-      // waits, forceShow (user/system feedback) dismisses it cleanly.
-      if (host.statusBubbleEventId && !forceShow) return;
-      if (host.statusBubbleEventId && forceShow) host.statusInteraction({ type: 'DISMISS' });
       bubbleEl.className = '';
       bubbleEl.textContent = text;
       bubbleEl.classList.add('visible');
@@ -124,17 +120,13 @@
       };
 
       // R57 UX 再砍: right-click is four items, one glance —
-      // feed / quiet / settings / quit. Custom actions, duo bell,
-      // nap and follow live in settings/tabs/auto behaviour now
-      // (handlers below stay reachable, nothing deleted).
+      // feed / quiet / settings / quit. R65: the bone cat adds one
+      // play item (毛线球 toggle); the panda menu stays at four.
       addItem({ label: '投喂零食', action: 'feed-apple' });
-      addItem({ label: `安静勿扰：${host.quietMode ? '开' : '关'}`, action: 'quiet' });
-      if (host.mischiefDirector) {
-        const mSt = host.mischiefDirector.getState();
-        if (mSt.intensity !== 'off' || mSt.active) {
-          addItem({ label: '停下恶作剧（一键全关）', action: 'mischief-stop' });
-        }
+      if (host.activeChar && host.activeChar.type === 'bone') {
+        addItem({ label: '毛线球', action: 'yarn-ball' });
       }
+      addItem({ label: `安静勿扰：${host.quietMode ? '开' : '关'}`, action: 'quiet' });
       addSep();
       addItem({ label: '设置…', action: 'toolbox' });
       if (host.isElectron) {
@@ -183,25 +175,12 @@
         return;
       }
 
-      if (action === 'feed-apple') {
+      if (action === 'yarn-ball') {
+        if (typeof host.toggleYarnBall === 'function') host.toggleYarnBall();
+      } else if (action === 'feed-apple') {
         host.spawnFood('apple', host.pet.x + (host.pet.x > host.W / 2 ? -150 : 150), host.pet.y - 140);
       } else if (action === 'feed-bamboo') {
         host.spawnFood('bamboo', host.pet.x + (host.pet.x > host.W / 2 ? -150 : 150), host.pet.y - 140);
-      } else if (action === 'town-status') {
-        if (host.townSnap) {
-          say(`★${host.townSnap.wallet.stars} · 心情${Math.round(host.townSnap.state.mood)} · 精力${Math.round(host.townSnap.state.energy)} · 亲密度 Lv.${host.townSnap.bondLevel}「${host.townSnap.bondTitle}」。去工具箱「小镇」逛逛杂货铺吧~`, 4200, true);
-        }
-      } else if (action === 'duo-toggle') {
-        const snap = host.getDuoSnapshot();
-        if (snap.active) host.duoDismiss();
-        else if (!snap.askedMode) {
-          // First summon asks resident-vs-visit in the station (no modal).
-          say('第一次摇铃：去工具箱「搭档」选常驻还是串门30分钟（都免费）~', 4200, true);
-          if (typeof host.window.PetApp.toggleToolbox === 'function' &&
-              panel.classList.contains('hidden')) host.window.PetApp.toggleToolbox();
-          const tabBtn = host.document.querySelector('[data-tab="duo-station"]');
-          if (tabBtn) tabBtn.click();
-        } else host.duoSummon();
       } else if (action === 'spatial-climb') {
         host.startSpatial('climb', true);
       } else if (action === 'spatial-sit') {
@@ -216,9 +195,6 @@
         }
       } else if (action === 'quiet') {
         host.api.setQuietMode(!host.quietMode);
-      } else if (action === 'mischief-stop') {
-        host.mischiefStopAll();
-        say('通缉模式已全关，小镇恢复太平。', 2400, true);
       } else if (action === 'follow-cursor') {
         host.api.setFollowCursorEnabled(!host.followCursorEnabled);
       } else if (action === 'toolbox') {
@@ -226,7 +202,7 @@
         // R60: the toolbox is a deep link from this one menu item,
         // not a parallel interface — 设置… always lands on the
         // wardrobe/settings first screen, never on whatever tab
-        // (town/post-office/…) was left open last time. Already
+        // was left open last time. Already
         // open: switch tab instead of closing the panel.
         const tools = host.window.PetApp && host.window.PetApp.tools;
         if (panel && !panel.classList.contains('hidden')) {
@@ -239,8 +215,6 @@
             pillBtn.setAttribute('aria-expanded', String(!panel.classList.contains('hidden')));
           }
         }
-      } else if (action === 'share-card') {
-        host.generateShareCard();
       } else if (action === 'reset') {
         host.resetPetPosition();
       } else if (action === 'quit' && host.window.desktopPet) {

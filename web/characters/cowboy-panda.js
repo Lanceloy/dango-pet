@@ -12,36 +12,26 @@ window.PetApp = window.PetApp || {};
     eye: '#1c100b',
     blush: '#ff8da1',
     hat: '#8e5329',
-    hatHi: '#b97440',
     hatDk: '#5f3416',
     band: '#3d2111',
     gold: '#f6c945',
     glass: '#374c63',
     glassLens: '#c6f0ff',
     santaRed: '#d9383a',
-    santaHi: '#f56262',
     water: '#53b7ff',
     waterHi: '#a6e1ff',
-    // R45 detail shades: cel clusters at quarter-grid (1 display px)
-    furMid: '#e56c31',
-    creamSh: '#f3ddba',
     pink: '#e88a7d',
-    pinkDk: '#c96a5e',
-    iris: '#5a3220',
     vest: '#4a3428',
-    vestHi: '#63463a',
-    vestDk: '#2e1f18',
     shirt: '#f7e8c8',
     boot: '#6b3d1e',
-    bootHi: '#96602f',
-    bootDk: '#3d2210',
-    pawHi: '#5d4030',
-    claw: '#f7ead2',
-    tailStripeDk: '#d99a52',
-    stitch: '#e8c98f'
+    bootDk: '#3d2210'
   };
-  const PAL_RED_SCARF = Object.assign({ scarf: '#d9383a', scarfHi: '#f25e56', scarfDk: '#981f24', scarfPat: '#ffe3c2', scarfPatDk: '#e89a8a' }, BASE_COLORS);
-  const PAL_BLUE_SCARF = Object.assign({ scarf: '#3973b5', scarfHi: '#639ee0', scarfDk: '#224a7a', scarfPat: '#dceeff', scarfPatDk: '#9db9d9' }, BASE_COLORS);
+  // R66: the scarf is ONE flat colour. Highlight/dark shade strips
+  // stacked on every scarf part read as muddy rectangles at desktop
+  // size (owner feedback 2026-12-28), so the palette carries no
+  // scarf highlight/dark entries at all — cleanliness over detail density.
+  const PAL_RED_SCARF = Object.assign({ scarf: '#d9383a' }, BASE_COLORS);
+  const PAL_BLUE_SCARF = Object.assign({ scarf: '#3973b5' }, BASE_COLORS);
 
   window.PetApp.characters.register({
     id: 'cowboy-panda',
@@ -171,31 +161,23 @@ window.PetApp = window.PetApp || {};
           Math.max(1 / PU, snap(w)), Math.max(1 / PU, snap(h)));
       };
       const px = rect;
-      // R45 detail layer: authored shapes stay on the 40-grid (anchors /
-      // pose math untouched); texture is drawn at quarter-grid = 1 display
-      // px (effective detail density 160, 4x the shape grid). Cel clusters
-      // only — no 1px checker dither (shimmers at desktop size).
+      // R65/R66 clean pass (owner feedback 2026-12-28: stacked small
+      // rects read as mud at desktop size): shapes stay on the 40-grid
+      // and every part is ONE flat colour block inside its outline.
+      // No paisley dots, stitch dashes, claw ticks, fur ticks or
+      // highlight/shade strips stacked on top of a fill.
       const d = rect;
-      // dashed stitch line, horizontal or vertical, 0.5-grid dashes
-      const stitchH = (x, y, len, color) => {
-        for (let i = 0; i < len; i += 1) d(x + i, y, color, 0.5, 0.25);
-      };
-      const stitchV = (x, y, len, color) => {
-        for (let i = 0; i < len; i += 1) d(x, y + i, color, 0.25, 0.5);
-      };
-      // Western arm+paw inside the authored bbox: fur upper arm, dark paw
-      // with 3 toe separations + pale claw ticks. pawAt: 'bottom' (hanging /
-      // planted), 'top' (raised / gripping), 'right' (reaching forward).
+      // Western arm+paw inside the authored bbox: solid fur upper arm,
+      // solid dark paw, nothing stacked on either (R66: paw/fur
+      // highlight strips removed).
+      // pawAt: 'bottom' (hanging / planted), 'top' (raised / gripping),
+      // 'right' (reaching forward).
       const drawArm = (x, y, w, h, pawAt) => {
         px(x, y, C.out, w, h);
         const ix = x + 0.5, iw = Math.max(1, w - 1);
         if (pawAt === 'right') {
           px(ix, y + 0.5, C.fur, iw - 1.5, h - 1);
           px(x + w - 2, y + 0.5, C.dark, 1.5, h - 1);
-          d(x + w - 2, y + 0.5, C.pawHi, 1.5, 0.5);
-          const rows = Math.max(2, Math.round(h - 1));
-          for (let i = 1; i < rows; i++) d(x + w - 2, y + 0.5 + i, C.out, 1.5, 0.25);
-          for (let i = 0; i < rows; i++) d(x + w - 0.5, y + 0.75 + i, C.claw, 0.5, 0.25);
           return;
         }
         const pawH = Math.min(2.25, h * 0.45);
@@ -203,42 +185,19 @@ window.PetApp = window.PetApp || {};
         if (pawAt === 'top') {
           px(ix, y + 0.5, C.dark, iw, pawH);
           px(ix, y + 0.5 + pawH, C.fur, iw, furH);
-          d(ix, y + 0.5 + pawH, C.furHi, iw, 0.5);
-          // toe separations + claws pointing up
-          d(ix + iw / 3, y + 0.5, C.out, 0.25, pawH - 0.5);
-          d(ix + (iw * 2) / 3, y + 0.5, C.out, 0.25, pawH - 0.5);
-          d(ix + 0.25, y, C.claw, 0.5, 0.5);
-          d(ix + iw / 2 - 0.25, y, C.claw, 0.5, 0.5);
-          d(ix + iw - 0.75, y, C.claw, 0.5, 0.5);
-          d(ix, y + 0.5 + pawH - 0.5, C.pawHi, iw, 0.25);
         } else {
           px(ix, y + 0.5, C.fur, iw, furH);
-          d(ix, y + 0.5, C.furHi, iw, 0.5);
-          d(ix + iw - 0.5, y + 0.5, C.furDk, 0.5, furH);
           const py = y + h - 0.5 - pawH;
           px(ix, py, C.dark, iw, pawH);
-          d(ix, py, C.pawHi, iw, 0.5);
-          d(ix + iw / 3, py + 0.5, C.out, 0.25, pawH - 0.5);
-          d(ix + (iw * 2) / 3, py + 0.5, C.out, 0.25, pawH - 0.5);
-          // claw ticks at the toe tips
-          d(ix + 0.25, y + h - 0.25, C.claw, 0.5, 0.25);
-          d(ix + iw / 2 - 0.25, y + h - 0.25, C.claw, 0.5, 0.25);
-          d(ix + iw - 0.75, y + h - 0.25, C.claw, 0.5, 0.25);
         }
       };
-      // Cowboy boot inside the authored leg bbox (5x5): shaft, toe cap
-      // shine, sole + heel notch, spur glint on the outer side.
+      // Cowboy boot inside the authored leg bbox (5x5): dark leg, solid
+      // shaft, dark sole. No highlight strip (R66).
       const drawBoot = (x, y, outer) => {
         px(x, y, C.out, 5, 5);
         px(x + 0.5, y, C.dark, 4, 2); // dark leg above boot
-        d(x + 0.5, y + 1.75, C.bootDk, 4, 0.5); // shaft collar V shadow
         px(x + 0.5, y + 2, C.boot, 4, 2.25);
-        d(x + 0.5, y + 2, C.bootHi, 4, 0.5);
-        d(x + (outer < 0 ? 0.75 : 2.75), y + 3.25, C.bootHi, 1.5, 0.5); // toe shine
-        stitchH(x + 0.75, y + 2.75, 3.5, C.stitch);
         px(x, y + 4.25, C.bootDk, 5, 0.75); // sole
-        d(x + (outer < 0 ? 3.5 : 0.5), y + 4.25, C.out, 1, 0.75); // heel notch
-        d(x + (outer < 0 ? 0 : 4.5), y + 3.5, C.gold, 0.5, 0.5); // spur
       };
 
       const t = pet.animTime;
@@ -402,54 +361,34 @@ window.PetApp = window.PetApp || {};
 
       function drawHat(hatX, hatY) {
         if (acc.santaHat) {
+          // R66: one flat red body (all outlines first, then one fill
+          // union — no highlight block stacked on the crown), white
+          // brim band, white pompom.
+          px(hatX + 16, hatY + 2, C.out, 10, 4);
+          px(hatX + 18, hatY + 1, C.out, 7, 3);
+          px(hatX + 25, hatY + 2, C.out, 4, 3);
+          px(hatX + 17, hatY + 3, C.santaRed, 8, 3);
+          px(hatX + 19, hatY + 2, C.santaRed, 5, 2);
+          px(hatX + 25, hatY + 3, C.santaRed, 3, 1);
           px(hatX + 14, hatY + 5, C.out, 14, 4);
           px(hatX + 15, hatY + 6, C.white, 12, 2);
-          px(hatX + 16, hatY + 2, C.out, 10, 4);
-          px(hatX + 17, hatY + 3, C.santaRed, 8, 3);
-          px(hatX + 18, hatY + 1, C.out, 7, 3);
-          px(hatX + 19, hatY + 2, C.santaHi, 5, 2);
-          px(hatX + 25, hatY + 2, C.out, 4, 3);
-          px(hatX + 25, hatY + 3, C.santaRed, 3, 1);
           px(hatX + 28, hatY + 3, C.out, 4, 4);
           px(hatX + 29, hatY + 4, C.white, 2, 2);
-          // R45 santa detail: trim texture, fold shading, pompom shade
-          d(hatX + 16, hatY + 7.5, C.creamSh, 10, 0.5);
-          stitchH(hatX + 15.5, hatY + 6.25, 11, C.creamSh);
-          d(hatX + 17, hatY + 5, C.santaHi, 8, 0.5);
-          d(hatX + 24, hatY + 3, C.santaRed, 1, 2);
-          d(hatX + 29, hatY + 5.5, C.creamSh, 2, 0.5);
-          d(hatX + 30.5, hatY + 4, C.creamSh, 0.5, 1.5);
         } else {
+          // R66 clean hat: solid crown (no highlight block, no centre
+          // crease), solid band with a single solid gold buckle (no
+          // punched hole), solid brim + dark underside.
           px(hatX + 15, hatY + 1, C.out, 5, 5);
           px(hatX + 22, hatY + 1, C.out, 5, 5);
           px(hatX + 19, hatY + 2, C.out, 4, 4);
           px(hatX + 16, hatY + 2, C.hat, 10, 4);
-          px(hatX + 16, hatY + 2, C.hatHi, 3, 2);
-          px(hatX + 23, hatY + 2, C.hatHi, 3, 2);
-          px(hatX + 19, hatY + 3, C.hatDk, 4, 1);
           px(hatX + 15, hatY + 5, C.band, 12, 2);
-          px(hatX + 21, hatY + 5, C.gold, 2, 2);
+          px(hatX + 20.5, hatY + 5, C.gold, 3, 2); // buckle
           px(hatX + 10, hatY + 6, C.out, 22, 3);
           px(hatX + 9, hatY + 5, C.out, 3, 3);
           px(hatX + 30, hatY + 5, C.out, 3, 3);
           px(hatX + 11, hatY + 7, C.hat, 20, 1);
-          px(hatX + 10, hatY + 6, C.hatHi, 2, 1);
-          px(hatX + 30, hatY + 6, C.hatHi, 2, 1);
-          px(hatX + 14, hatY + 7, C.hatDk, 14, 1);
-          // R45 cowboy-hat detail: crown crease shading, felt highlight,
-          // hatband studs, brim top stitch + underside shadow line
-          d(hatX + 19, hatY + 2, C.hatDk, 4, 0.5);
-          d(hatX + 16.5, hatY + 2, C.hatHi, 2.5, 0.5);
-          d(hatX + 23, hatY + 2, C.hatHi, 2.5, 0.5);
-          d(hatX + 16, hatY + 4.5, C.hatDk, 10, 0.5);
-          d(hatX + 17, hatY + 5.75, C.gold, 0.5, 0.5);
-          d(hatX + 19, hatY + 5.75, C.gold, 0.5, 0.5);
-          d(hatX + 24.5, hatY + 5.75, C.gold, 0.5, 0.5);
-          d(hatX + 21.25, hatY + 5.25, C.white, 0.5, 0.5); // buckle glint
-          stitchH(hatX + 11.5, hatY + 6.25, 19, C.stitch);
-          d(hatX + 11, hatY + 7.75, C.hatDk, 20, 0.25);
-          d(hatX + 9.5, hatY + 5.5, C.hatHi, 1, 0.5); // upturned brim tips
-          d(hatX + 31.5, hatY + 5.5, C.hatHi, 1, 0.5);
+          px(hatX + 14, hatY + 8, C.hatDk, 14, 1); // brim underside
         }
       }
 
@@ -461,27 +400,12 @@ window.PetApp = window.PetApp || {};
         px(3, ty + 2, C.out, 2, 4);
         px(6, ty, C.out, 8, 1);
         px(5, ty + 7, C.out, 9, 1);
+        // R66: solid fur + two wide ring bands + dark tip. The furHi
+        // top band and furDk bottom band stacked on the fur are gone.
         px(4, ty + 2, C.fur, 11, 4);
-        px(6, ty + 1, C.furHi, 8, 2);
-        px(5, ty + 5, C.furDk, 9, 2);
         px(6, ty + 1, C.tailStripe, 2, 5);
         px(10, ty + 1, C.tailStripe, 2, 5);
         px(4, ty + 2, C.dark, 2, 4);
-        // R45 tail detail: rings arc with the cylinder (mid rows bow
-        // toward the body), top light / belly shade run across all rings,
-        // fur ticks break the top silhouette
-        d(5.5, ty + 3, C.tailStripe, 0.5, 2);
-        d(9.5, ty + 3, C.tailStripe, 0.5, 2);
-        d(6, ty + 1, C.tailStripeDk, 2, 0.5);
-        d(10, ty + 1, C.tailStripeDk, 2, 0.5);
-        d(5, ty + 5.5, C.furDk, 9, 0.5);
-        d(6, ty + 5.5, C.tailStripeDk, 2, 0.5);
-        d(10, ty + 5.5, C.tailStripeDk, 2, 0.5);
-        d(4, ty + 2, C.pawHi, 1, 0.5); // dark tip highlight
-        d(8, ty + 0.5, C.furHi, 1, 0.5);
-        d(12, ty + 0.5, C.furHi, 1, 0.5);
-        d(8.5, ty + 2.5, C.furDk, 0.5, 1);
-        d(12.5, ty + 2.5, C.furDk, 0.5, 1);
       } else {
         const tuck = Math.max(0, Math.min(3, Number(pose.tailTuck) || 0));
         const tipHook = Math.max(-2, Math.min(2, Number(pose.tailTipHook) || 0));
@@ -492,41 +416,27 @@ window.PetApp = window.PetApp || {};
         const y2 = Math.max(18, Math.min(31, baseY + (Number(pose.tailSeg2Y) || 0)));
         const segX = [Number(pose.tailSeg0X) || 0, Number(pose.tailSeg1X) || 0, Number(pose.tailSeg2X) || 0];
 
-        // Root segment (nearest body, x = 11..14 + tuck)
-        const rx = 11 + Math.min(1, tuck) + segX[0] * 0.4;
-        px(rx, y0, C.out, 4, 8);
-        px(rx, y0 + 1, C.furHi, 4, 2);
-        px(rx, y0 + 2, C.fur, 4, 3);
-        px(rx, y0 + 5, C.furDk, 4, 2);
-        px(rx - 1, y0 + 1, C.tailStripe, 2, 5);
-        d(rx - 1, y0 + 1, C.tailStripeDk, 2, 0.5);
-        d(rx - 1, y0 + 5.5, C.tailStripeDk, 2, 0.5);
-        d(rx + 2.5, y0 + 2.5, C.furDk, 0.5, 1);
-
-        // Mid segment (x = 7..10 + tuck)
-        const mx = 7 + tuck + segX[1] * 0.6;
-        px(mx, y1, C.out, 5, 8);
-        px(mx, y1 + 1, C.furHi, 4, 2);
-        px(mx, y1 + 2, C.fur, 5, 3);
-        px(mx, y1 + 5, C.furDk, 4, 2);
-        px(mx + 2, y1 + 1, C.tailStripe, 2, 5);
-        d(mx + 2, y1 + 1, C.tailStripeDk, 2, 0.5);
-        d(mx + 2, y1 + 5.5, C.tailStripeDk, 2, 0.5);
-        d(mx + 1.5, y1 + 3, C.tailStripe, 0.5, 2); // ring arc bow
-        d(mx + 0.5, y1 + 2.5, C.furDk, 0.5, 1);
-
-        // Tip segment (x = 3..6 + tuck, hooks upward when curious)
-        const tx = 3 + tuck + segX[2] * 0.8;
+        // R66 clean tail: all segment outlines first, then ONE solid
+        // fur fill per segment, then the wide ring bands + dark tip.
+        // Drawing outline+fill per segment left a visible outline seam
+        // where segments overlap, and furHi/furDk bands stacked on
+        // every segment banded the tail into mud. Union silhouette +
+        // flat fur + rings only.
+        const rx = 11 + Math.min(1, tuck) + segX[0] * 0.4; // root, x = 11..14 + tuck
+        const mx = 7 + tuck + segX[1] * 0.6; // mid, x = 7..10 + tuck
+        const tx = 3 + tuck + segX[2] * 0.8; // tip, x = 3..6 + tuck
         const tipY = Math.max(17, Math.min(31, y2 + (tipHook < 0 ? Math.max(-1, tipHook) : 0)));
+        px(rx, y0, C.out, 4, 8);
+        px(mx, y1, C.out, 5, 8);
         px(tx + 1, tipY + 1, C.out, 4, 6);
         px(tx, tipY + 2, C.out, 2, 4);
+        px(rx, y0 + 1, C.fur, 4, 6);
+        px(mx, y1 + 1, C.fur, 5, 6);
         px(tx + 1, tipY + 2, C.fur, 4, 3);
+        px(rx - 1, y0 + 1, C.tailStripe, 2, 5);
+        px(mx + 2, y1 + 1, C.tailStripe, 2, 5);
         px(tx + 3, tipY + 1, C.tailStripe, 2, 5);
         px(tx + 1, tipY + 2, C.dark, 2, 4);
-        d(tx + 3, tipY + 1, C.tailStripeDk, 2, 0.5);
-        d(tx + 3, tipY + 5.5, C.tailStripeDk, 2, 0.5);
-        d(tx + 1, tipY + 2, C.pawHi, 1.5, 0.5); // tip highlight
-        d(tx + 2.5, tipY + 3, C.tailStripe, 0.5, 2); // ring arc bow
         // Curious hooked tail-tip accent (fades in with hook amount)
         if (tipHook <= -0.5) {
           px(tx, tipY, C.out, 3, 2);
@@ -585,10 +495,6 @@ window.PetApp = window.PetApp || {};
         px(15, 35, C.out, 14, 3);
         px(16, 36, C.boot, 4, 1);
         px(24, 36, C.boot, 4, 1);
-        d(16.5, 36, C.bootHi, 1.5, 0.5);
-        d(26, 36, C.bootHi, 1.5, 0.5);
-        stitchH(16.5, 37.25, 3, C.stitch);
-        stitchH(24.5, 37.25, 3, C.stitch);
       }
 
       px(14, by + 1, C.out, 15, 12);
@@ -597,53 +503,17 @@ window.PetApp = window.PetApp || {};
       px(16, by + 2, C.furHi, 10, 4);
       px(17, by + 7, C.dark, 10, 6);
       px(18, by + 6, C.dark, 8, 2);
-      // R45 western vest over the dark belly: open front, cream shirt V,
-      // lapel trim + stitch, brass buttons, belt + buckle, welt pockets,
-      // fringe hem. Drawn before arms/scarf so they overlap naturally.
+      // R66 clean western vest: two solid panels, plain cream shirt
+      // column, belt + solid buckle. (Top highlight strips, 0.5-wide
+      // lapel lines, belt highlight strip and the punched buckle hole
+      // removed — thin stacked lines read as mud at desktop size.)
       px(15, by + 4, C.vest, 4.5, 8);
       px(23.5, by + 4, C.vest, 4.5, 8);
-      d(15, by + 4, C.vestHi, 4.5, 0.5);
-      d(23.5, by + 4, C.vestHi, 4.5, 0.5);
-      d(15, by + 11.5, C.vestDk, 4.5, 0.5);
-      d(23.5, by + 11.5, C.vestDk, 4.5, 0.5);
-      // shirt V widening upward under the scarf knot
-      px(20.5, by + 4, C.shirt, 2, 7);
-      px(19.75, by + 4, C.shirt, 3.5, 2.5);
-      d(21.25, by + 6.5, C.creamSh, 0.5, 4.5);
-      d(21.25, by + 5, C.bootDk, 0.5, 0.5); // shirt button
-      d(21.25, by + 7, C.bootDk, 0.5, 0.5);
-      d(21.25, by + 9, C.bootDk, 0.5, 0.5);
-      // lapels: angled trim steps + stitch dashes
-      d(19.25, by + 4, C.vestHi, 0.5, 2.5);
-      d(19.75, by + 6.5, C.vestHi, 0.5, 4.5);
-      d(23.25, by + 4, C.vestHi, 0.5, 2.5);
-      d(22.75, by + 6.5, C.vestHi, 0.5, 4.5);
-      stitchV(18.75, by + 4.5, 6, C.stitch);
-      stitchV(24, by + 4.5, 6, C.stitch);
-      // brass vest buttons (left placket) with shadow
-      d(18, by + 6, C.gold, 0.75, 0.75);
-      d(18, by + 6.75, C.vestDk, 0.75, 0.25);
-      d(18, by + 8.5, C.gold, 0.75, 0.75);
-      d(18, by + 9.25, C.vestDk, 0.75, 0.25);
-      // sheriff star on the right chest
-      d(25.75, by + 5.25, C.gold, 0.5, 1.5);
-      d(25.25, by + 5.75, C.gold, 1.5, 0.5);
-      d(25.75, by + 5.75, C.white, 0.5, 0.5);
-      // welt pockets
-      d(15.75, by + 10, C.vestHi, 2.5, 0.5);
-      d(24.75, by + 10, C.vestHi, 2.5, 0.5);
-      stitchH(15.75, by + 10.75, 2.5, C.stitch);
-      stitchH(24.75, by + 10.75, 2.5, C.stitch);
+      // cream shirt column between the panels, under the scarf knot
+      px(19.5, by + 4, C.shirt, 4, 7);
       // belt + buckle across the belly bottom
       px(15, by + 12, C.bootDk, 13, 1.5);
-      d(15, by + 12, C.boot, 13, 0.5);
       px(20.25, by + 11.75, C.gold, 2.5, 2);
-      px(20.75, by + 12.25, C.bootDk, 1.5, 1);
-      d(20.25, by + 11.75, C.white, 0.5, 0.5);
-      d(17, by + 12.5, C.gold, 0.5, 0.5); // belt studs
-      d(25.5, by + 12.5, C.gold, 0.5, 0.5);
-      // (vest fringe hem cut in R45 QA: belt + pocket stitch already
-      // carry the hem; a third dotted row read as noise at 160px)
 
       // Sleeping hat-as-pillow drawn tucked under chin/cheek before head
       if (hatAsPillow) {
@@ -770,56 +640,37 @@ window.PetApp = window.PetApp || {};
       }
 
       // 3. Bandana / Scarf + trailing spring-chain tail (R2 follow-through)
+      // R66 clean scarf (owner feedback 2026-12-28: "several rectangles
+      // stacked together, very muddy — clean visual first"): the whole
+      // scarf is ONE flat colour. Every part's outline is drawn first,
+      // then every fill, so overlapping parts merge into a single
+      // silhouette with one clean edge — no outline seams between the
+      // trailing segments, no highlight/dark strips, no paisley. Only
+      // the three fringe teeth break the silhouette. The scarfLag
+      // spring interface is unchanged.
       const sy = by;
       // Trailing tail behind the knot: segments lag body accel/velocity,
-      // tip arrives last. Drawn first so the knot overlaps the root.
+      // tip arrives last. Drawn first so the wrap overlaps the root.
+      const trail = [];
       for (let i = 2; i >= 0; i--) {
-        const segX = 17 - i * 3 + scarfLag[i][0] * (0.5 + i * 0.35);
-        const segY = sy + 3 + i * 1.6 + scarfLag[i][1] * (0.5 + i * 0.3);
-        px(segX, segY, C.out, 5, 3.5);
-        px(segX + 0.5, segY + 0.5, i === 2 ? C.scarfDk : C.scarf, 4, 2);
-        if (i === 0) px(segX + 0.5, segY + 0.5, C.scarfHi, 2.5, 1);
-        // R45 trailing-tail detail: paisley dot, fold shade, tip fringe
-        d(segX + 1.75, segY + 1, i === 2 ? C.scarfPatDk : C.scarfPat, 0.75, 0.75);
-        d(segX + 0.5, segY + 2, C.scarfDk, 4, 0.5);
-        if (i === 2) {
-          for (let f = 0; f < 4; f++) d(segX + 0.5 + f, segY + 3.5, C.scarfDk, 0.5, 0.75);
-        }
+        trail.push([
+          17 - i * 3 + scarfLag[i][0] * (0.5 + i * 0.35),
+          sy + 3 + i * 1.6 + scarfLag[i][1] * (0.5 + i * 0.3)
+        ]);
       }
-      px(14, sy, C.out, 15, 4);
+      for (const [segX, segY] of trail) px(segX, segY, C.out, 5, 3.5);
+      for (const [segX, segY] of trail) px(segX + 0.5, segY + 0.5, C.scarf, 4, 2.5);
+      // Wrap + knot + hanging tail: outlines first, then one fill pass.
+      px(14, sy, C.out, 15, 4); // neck wrap
+      px(20, sy + 3, C.out, 6, 3); // knot
+      px(19.5, sy + 5.5, C.out, 3.5, 4.5); // hanging tail
       px(15, sy + 1, C.scarf, 13, 2);
-      px(16, sy + 1, C.scarfHi, 9, 1);
-      // R45 bandana wrap: fold creases radiating from the knot, paisley
-      // diamond dots (dimmed in shadow), hem stitch line
-      d(15, sy + 2.5, C.scarfDk, 13, 0.5);
-      d(17.5, sy + 1, C.scarfDk, 0.5, 2);
-      d(25, sy + 1, C.scarfDk, 0.5, 2);
-      d(16.25, sy + 1.75, C.scarfPat, 0.75, 0.75);
-      d(19.25, sy + 1.25, C.scarfPat, 0.75, 0.75);
-      d(23.5, sy + 1.75, C.scarfPatDk, 0.75, 0.75);
-      d(26.25, sy + 1.25, C.scarfPatDk, 0.75, 0.75);
-      stitchH(15.5, sy + 3.25, 12, C.scarfPatDk);
-      // knot: sculpted pillow with crease + highlight
-      px(20, sy + 3, C.out, 6, 3);
       px(21, sy + 3, C.scarf, 4, 2);
-      px(22, sy + 5, C.out, 2, 1);
-      px(21, sy + 4, C.scarfDk, 3, 1);
-      d(21.25, sy + 3.25, C.scarfHi, 1.5, 0.75);
-      d(23.5, sy + 3.25, C.scarfDk, 0.5, 1.5);
-      d(22.25, sy + 3.75, C.scarfPat, 0.5, 0.5);
-      // two hanging bandana tails over the vest, fringed tips
-      px(19.5, sy + 5.5, C.out, 3, 4);
-      px(20, sy + 5.5, C.scarf, 2, 3.5);
-      d(20, sy + 5.5, C.scarfHi, 2, 0.5);
-      d(20.75, sy + 7, C.scarfPat, 0.5, 0.5);
-      d(20, sy + 9, C.scarfDk, 0.5, 0.75);
-      d(21, sy + 9, C.scarfDk, 0.5, 0.75);
-      px(23, sy + 5.5, C.out, 2.5, 3);
-      px(23.5, sy + 5.5, C.scarfDk, 1.5, 2.5);
-      d(23.5, sy + 5.5, C.scarf, 1.5, 0.5);
-      d(24, sy + 6.75, C.scarfPatDk, 0.5, 0.5);
-      d(23.5, sy + 8, C.scarfDk, 0.5, 0.75);
-      d(24.5, sy + 8, C.scarfDk, 0.5, 0.75);
+      px(20, sy + 5.5, C.scarf, 2.5, 4);
+      // Fringe: three teeth in the scarf colour itself.
+      d(20, sy + 10, C.scarf, 0.5, 1);
+      d(21, sy + 10, C.scarf, 0.5, 1);
+      d(22, sy + 10, C.scarf, 0.5, 1);
 
       // 4. Head & Ears (1px pixel-aligned horizontal headTilt via hx; never rotates sprite)
       const headShakeX = (isNapWaking && !reducedMotion) ? hatOffsetX : 0;
@@ -839,17 +690,12 @@ window.PetApp = window.PetApp || {};
       const earYR = Math.max(0, hy - 1 + earLiftR);
       px(headX + 13 + earLagX * 0.5, earYL, C.out, 5, 5);
       px(headX + 14 + earLagX * 0.5, earYL + 1, C.white, 3, 3);
-      px(headX + 15 + earLagX * 0.5, earYL + 2, C.furDk, 2, 2);
       px(headX + 25 + earLagX * 0.5, earYR, C.out, 5, 5);
       px(headX + 26 + earLagX * 0.5, earYR + 1, C.white, 3, 3);
-      px(headX + 26 + earLagX * 0.5, earYR + 2, C.furDk, 2, 2);
-      // R45 ear detail: pink inner ear, cream tuft ticks, rim light
-      d(headX + 15.25 + earLagX * 0.5, earYL + 2.25, C.pink, 1.25, 1.25);
-      d(headX + 26.5 + earLagX * 0.5, earYR + 2.25, C.pink, 1.25, 1.25);
-      d(headX + 14.25 + earLagX * 0.5, earYL + 1.25, C.creamSh, 0.5, 1.5);
-      d(headX + 28.25 + earLagX * 0.5, earYR + 1.25, C.creamSh, 0.5, 1.5);
-      d(headX + 13.5 + earLagX * 0.5, earYL + 0.5, C.furHi, 1, 0.5);
-      d(headX + 28.5 + earLagX * 0.5, earYR + 0.5, C.furHi, 1, 0.5);
+      // R66: one solid pink inner-ear block per ear (the furDk block
+      // stacked under it is gone — 4 layers in a 5x5 ear read as mud).
+      d(headX + 15 + earLagX * 0.5, earYL + 2, C.pink, 1.5, 1.5);
+      d(headX + 26.5 + earLagX * 0.5, earYR + 2, C.pink, 1.5, 1.5);
 
       px(headX + 14, hy + 1, C.out, 15, 11);
       px(headX + 13, hy + 3, C.out, 17, 7);
@@ -861,29 +707,8 @@ window.PetApp = window.PetApp || {};
       px(headX + 14, hy + 9, C.white, 3, 1);
       px(headX + 26, hy + 6, C.white, 4, 3);
       px(headX + 26, hy + 9, C.white, 3, 1);
-      // R45 face detail: forehead fur ticks, cheek zigzag edge, cheek
-      // shade, temple marking taper
-      d(headX + 18, hy + 2.5, C.furDk, 0.5, 1);
-      d(headX + 21.75, hy + 2.5, C.furDk, 0.5, 1);
-      d(headX + 25, hy + 2.5, C.furDk, 0.5, 1);
-      d(headX + 13, hy + 8.5, C.creamSh, 4, 0.5);
-      d(headX + 26, hy + 8.5, C.creamSh, 4, 0.5);
-      d(headX + 16.5, hy + 6.5, C.creamSh, 0.5, 1);
-      d(headX + 26, hy + 6.5, C.creamSh, 0.5, 1);
-      d(headX + 15, hy + 3.5, C.furMid, 1, 2.5);
-      d(headX + 27, hy + 3.5, C.furMid, 1, 2.5);
-      // R51 detail density: forehead fur-cluster ticks + cheek edge steps
-      // (quarter-grid cel clusters; now integer-snapped, so they read as
-      // crisp pixel texture instead of AA smear at every scale preset).
-      d(headX + 19.25, hy + 2.25, C.furMid, 0.5, 0.75);
-      d(headX + 20.5, hy + 2.25, C.fur, 0.5, 0.75);
-      d(headX + 22.75, hy + 2.25, C.furMid, 0.5, 0.75);
-      d(headX + 24, hy + 2.25, C.fur, 0.5, 0.75);
-      d(headX + 16.25, hy + 4.75, C.furDk, 0.75, 0.25);
-      d(headX + 26, hy + 4.75, C.furDk, 0.75, 0.25);
-      d(headX + 13.25, hy + 7.75, C.creamSh, 0.75, 0.25);
-      d(headX + 29, hy + 7.75, C.creamSh, 0.75, 0.25);
-      d(headX + 21.25, hy + 5.25, C.furMid, 0.5, 0.5);
+      // R65: forehead fur ticks / cheek shade steps removed; the
+      // white cheek blocks and furHi forehead carry the face.
 
       const isHappyReaction = reaction === 'pomodoro-done' || reaction === 'water-done' || reaction === 'todo-done' || reaction === 'hourly-chime';
       const isAlertReaction = reaction === 'volume-change' || reaction === 'dodge';
@@ -957,12 +782,9 @@ window.PetApp = window.PetApp || {};
 
       px(headX + 19, hy + 7, C.white, 6, 4);
       px(headX + 20, hy + 6, C.white, 4, 1);
-      d(headX + 19, hy + 10.5, C.creamSh, 6, 0.5); // muzzle shade
-      d(headX + 19.25, hy + 8, C.creamSh, 0.5, 0.5); // whisker dots
-      d(headX + 23.25, hy + 8, C.creamSh, 0.5, 0.5);
+      // R66: muzzle shade strip + 0.5 nose shine removed (stacked
+      // sub-grid detail); solid muzzle, solid nose.
       px(headX + 21, hy + 7, C.eye, 2, 1);
-      d(headX + 21.25, hy + 7, C.white, 0.5, 0.5); // nose shine
-      d(headX + 21.75, hy + 8, C.creamSh, 0.5, 0.75); // philtrum
       if (isGulping) {
         // Cheek puff & throat gulp rhythm (authored prop beat)
         px(headX + 16, hy + 8, C.blush, 2, 1);
@@ -1011,16 +833,10 @@ window.PetApp = window.PetApp || {};
         if (blink01 < 0.6 && fEyeOpen > 0.35) {
           const cx = Math.max(0, eyeGX) * 0.75;
           const cy = Math.max(0, eyeGY) * 0.75;
-          // R45 eye detail: brown iris ring around the pupil, main +
-          // secondary catchlight, upper lid line
-          d(headX + 17 + eyeGX, ey + eyeH - 0.5, C.iris, 2, 0.5);
-          d(headX + 24 + eyeGX, ey + eyeH - 0.5, C.iris, 2, 0.5);
+          // R65: one solid catchlight per eye (iris strip, secondary
+          // catchlight and lid line removed).
           px(headX + 17 + eyeGX + cx, ey + cy, C.white, 1, 1);
           px(headX + 24 + eyeGX + cx, ey + cy, C.white, 1, 1);
-          d(headX + 18.25 + eyeGX + cx, ey + cy + 1.25, C.white, 0.5, 0.5);
-          d(headX + 25.25 + eyeGX + cx, ey + cy + 1.25, C.white, 0.5, 0.5);
-          d(headX + 17 + eyeGX - (eyeW - 2) / 2, ey - 0.25, C.out, eyeW, 0.25);
-          d(headX + 24 + eyeGX - (eyeW - 2) / 2, ey - 0.25, C.out, eyeW, 0.25);
         }
         pctx.globalAlpha = 1;
       }
@@ -1050,16 +866,9 @@ window.PetApp = window.PetApp || {};
         px(headX + 20, hy + 5, '#19191f', 3, 1);
         px(headX + 23, hy + 5, '#19191f', 5, 3);
         px(headX + 16, hy + 5, '#ffffff', 1, 1);
-        px(headX + 17, hy + 6, '#90a4ae', 1, 1);
         px(headX + 24, hy + 5, '#ffffff', 1, 1);
-        px(headX + 25, hy + 6, '#90a4ae', 1, 1);
-        // R45 shades detail: diagonal lens shine, gold temple rivets
-        d(headX + 18, hy + 5.5, '#90a4ae', 0.5, 0.5);
-        d(headX + 26, hy + 5.5, '#90a4ae', 0.5, 0.5);
-        d(headX + 15.25, hy + 5.25, C.gold, 0.5, 0.5);
-        d(headX + 27.25, hy + 5.25, C.gold, 0.5, 0.5);
-        d(headX + 15, hy + 7.5, '#374c63', 5, 0.5);
-        d(headX + 23, hy + 7.5, '#374c63', 5, 0.5);
+        // R66: solid lenses + one shine block per lens only (grey
+        // second shine + bottom shade strips removed).
       } else if (isFocus && !isNap) {
         px(headX + 16, hy + 4, C.glass, 4, 1);
         px(headX + 16, hy + 7, C.glass, 4, 1);

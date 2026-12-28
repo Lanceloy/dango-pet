@@ -77,42 +77,15 @@ test('r11 hero and playground share one live stage implementation', () => {
   }
   const stageSrc = read('docs/assets/stage.js');
   assert.ok(stageSrc.includes("get('cowboy-panda')"));
-  assert.ok(stageSrc.includes('pixel-cat/sheet.png'));
+  assert.ok(stageSrc.includes('boneCat.draw'), 'stage cat is the bone cat (R65)');
+  assert.ok(!stageSrc.includes('pixel-cat/sheet.png'), 'pixel sheet gone');
 });
 
-test('r11 flood-fill white removal: border-connected white cleared, enclosed kept', () => {
-  const w = 6, h = 6;
-  const data = new Uint8ClampedArray(w * h * 4).fill(255);
-  // dark outline ring at 1..4, white fur enclosed at 2..3
-  for (let y = 1; y <= 4; y++) for (let x = 1; x <= 4; x++) {
-    if (x === 1 || x === 4 || y === 1 || y === 4) {
-      const o = (y * w + x) * 4;
-      data[o] = 60; data[o + 1] = 40; data[o + 2] = 30;
-    }
-  }
-  const cleared = stage.floodFillWhiteRemoval({ data, width: w, height: h }, 28);
-  assert.equal(cleared, w * h - 16); // only outside the ring
-  assert.equal(data[(2 * w + 2) * 4 + 3], 255); // enclosed white fur survives
-  assert.equal(data[3], 0); // corner cleared
-  // tolerance clamps and non-white image clears nothing
-  const dark = { data: new Uint8ClampedArray(16).fill(10), width: 2, height: 2 };
-  assert.equal(stage.floodFillWhiteRemoval(dark, 9999), 0);
-});
-
-test('r11 cutout demo is local-only with tolerance + 5MB guard', () => {
-  const site = read('docs/assets/site.js');
-  assert.ok(site.includes('floodFillWhiteRemoval'));
-  assert.ok(site.includes('data-cutout-tol'));
-  assert.ok(site.includes('5 * 1024 * 1024'));
-  assert.ok(site.includes('URL.createObjectURL'));
-  assert.ok(read('docs/index.html').includes('data-cutout-canvas'));
-});
-
-test('r11 landing collapses to 5 sections (canonical ruling, not 9)', () => {
+test('r11 landing collapses to 4 blocks (hero + play / privacy / faq)', () => {
   const html = read('docs/index.html');
   const sections = (html.match(/<section/g) || []).length;
-  assert.equal(sections, 4); // play / import / price / faq + hero div = 5 blocks
-  for (const id of ['id="play"', 'id="import"', 'id="price"', 'id="faq"']) {
+  assert.equal(sections, 3); // play / price(privacy) / faq + hero div = 4 blocks; import section deleted 2026-12-28
+  for (const id of ['id="play"', 'id="price"', 'id="faq"']) {
     assert.ok(html.includes(id), id);
   }
   assert.ok(html.includes('hero-grid'));
@@ -124,26 +97,23 @@ test('r11 landing collapses to 5 sections (canonical ruling, not 9)', () => {
 test('r11 copy fact gates: pending items stated plainly, no bracket placeholders (R58)', () => {
   const html = read('docs/index.html');
   assert.ok(!/需核实|\[TBD\]|\[待拍板\]/.test(html), 'no placeholder brackets left');
-  assert.ok(html.includes('¥18–30'));
-  assert.ok(/最终定价待拍板/.test(html) && /尚未开售/.test(html));
+  assert.ok(!html.includes('¥18'), 'no fake price left');
+  assert.ok(html.includes('全部免费'), 'everything-free stated');
   assert.ok(/SHA-256/.test(html) && /随正式安装包一同公布/.test(html));
-  assert.ok(/下载尚未开放/.test(html));
-  // pricing narrative: buyout, not subscription; free slot = 1 (license.js fact)
-  assert.ok(html.includes('不是订阅'));
-  assert.ok(html.includes('1 个自定义'));
-  const license = read('web/engine/license.js');
-  assert.ok(/freeCustomCharLimit:\s*1/.test(license), 'free slot claim matches code');
+  assert.ok(/即将开放/.test(html), 'download pending stated plainly');
+  assert.ok(!/自定义导入|宠物包|分享码/.test(html), 'import pipeline copy gone');
+  assert.ok(!require('node:fs').existsSync('web/engine/license.js'), 'license module deleted');
 });
 
-test('r11 honest disclosures: SmartScreen unsigned + Pro activation network', () => {
+test('r11 honest disclosures: SmartScreen unsigned + hot-update-only network', () => {
   const html = read('docs/index.html');
   const privacy = read('docs/privacy.html');
   assert.ok(/SmartScreen/.test(html) && /未.*签名|未做代码签名/.test(html));
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.build.win.signAndEditExecutable, false, 'unsigned claim matches build config');
-  assert.ok(/授权服务器/.test(html) && /授权服务器/.test(privacy));
+  assert.ok(!/授权服务器/.test(html + privacy), 'no license server anymore');
   assert.ok(/热更新/.test(privacy));
-  assert.ok(/127\.0\.0\.1/.test(privacy));
+  assert.ok(!/电报站/.test(privacy), 'telegraph deleted from privacy page');
   // never claim absolute zero-network for the app
   assert.ok(!/绝不联网|零联网|never connects|zero network/i.test(html + privacy));
   assert.ok(/抓包复核/.test(html) && /抓包复核/.test(privacy));

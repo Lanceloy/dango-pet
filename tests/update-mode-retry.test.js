@@ -35,7 +35,7 @@ test('wardrobe refreshes shell status on show and after check', () => {
 
 test('bootstrap auto-retries missing modules once with cache-bust before error', () => {
   assert.match(app, /async function ensureModules\(\)/);
-  assert.match(app, /spriteAnchors: 'engine\/sprite-anchors\.js'/);
+  assert.match(app, /gait: 'engine\/gait\.js'/);
   assert.match(app, /actionDirector: 'engine\/action-director\.js'/);
   assert.match(app, /\?retry=\$\{Date\.now\(\)\}/);
   const ensureIdx = app.indexOf('await ensureModules()');

@@ -180,15 +180,13 @@ test('wiring: load order, registry, renderer + main use the shared module', () =
     'manual display choice disables follow');
 });
 
-test('docs: changelog dual-entry, README and help describe follow honestly', () => {
-  const commerce = require(path.join(ROOT, 'web/engine/commerce.js'));
+test('docs: changelog dual-entry and README describe follow honestly', () => {
+  const commerce = require(path.join(ROOT, 'web/engine/release-info.js'));
   const item = commerce.CHANGELOG[0].items.find((i) => i.zh.includes('多显示器与缩放'));
   assert.ok(item, 'changelog entry exists');
   assert.ok(item.zh.includes('默认关') && item.zh.includes('需新版外壳'));
   assert.ok(read('docs/changelog.html').includes(item.zh), 'docs changelog mirrors zh');
   assert.ok(read('docs/changelog.html').includes(item.en), 'docs changelog mirrors en');
   assert.ok(read('README.md').includes('跟随光标所在屏'));
-  const firstRun = require(path.join(ROOT, 'web/engine/first-run.js'));
-  const hits = JSON.stringify(firstRun.searchHelp('多屏'));
-  assert.ok(hits.includes('跟随光标所在屏'), 'help searchable by 多屏');
+  assert.ok(read('web/index.html').includes('跟随光标'), 'static help mentions follow');
 });

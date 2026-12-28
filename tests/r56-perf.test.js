@@ -23,20 +23,19 @@ test('r56 H1 wake gating: poll wakes only for follow/drag/aim/gesture', () => {
   assert.match(e, /wakeR = director\.config\.gazeRadius \+ 24/);
 });
 
-test('r56 H4 frame tiers: ambient-only 100ms, slow motion 33ms, fast FX 60fps', () => {
+test('r56 H4 frame tiers: idle 100ms, slow motion 33ms, fast FX 60fps', () => {
   const e = read('web/engine/pet-engine.js');
   const fn = e.slice(e.indexOf('function getTargetFrameIntervalMs'));
   const body = fn.slice(0, 4200);
-  assert.match(body, /hasRain \? FRAME_MS\.calm : FRAME_MS\.idle/);
   assert.match(body, /pet\.blink01 > 0\.02 \|\|/);
   assert.match(body, /hasSlowParticles \|\|\s*\n\s*pet\.state === 'walk'/);
-  assert.match(body, /return FRAME_MS\.duoActive;/);
+  assert.match(body, /return FRAME_MS\.slow;/);
   // Fast paths unchanged.
   assert.match(body, /pet\.isDragging \|\|/);
-  assert.match(body, /lightningBolts\.length > 0/);
+  assert.ok(!body.includes('lightningBolts'), 'thunderbolt fast path deleted');
   const budget = require('../web/engine/perf-budget.js');
   assert.equal(budget.FRAME_INTERVAL_MS.idle, 100);
-  assert.equal(budget.FRAME_INTERVAL_MS.duoActive, 33);
+  assert.equal(budget.FRAME_INTERVAL_MS.slow, 33);
   assert.equal(budget.FRAME_INTERVAL_MS.calm, 66);
 });
 

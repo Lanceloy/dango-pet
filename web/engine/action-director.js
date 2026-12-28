@@ -16,14 +16,14 @@
   } else if (typeof module !== 'undefined' && typeof require === 'function') {
     try { SM = require('./secondary-motion.js'); } catch (e) { SM = null; }
   }
-  // R14: pseudo-rig gait grading (speed -> cycle Hz / bob / limb amp /
+  // R14: gait grading (speed -> cycle Hz / bob / limb amp /
   // lean, smoothly interpolated). Same load pattern as secondary-motion;
   // absent module = gait fields stay neutral, renderers use fallbacks.
   let PR = null;
-  if (typeof window !== 'undefined' && window.PetApp && window.PetApp.pseudoRig) {
-    PR = window.PetApp.pseudoRig;
+  if (typeof window !== 'undefined' && window.PetApp && window.PetApp.gait) {
+    PR = window.PetApp.gait;
   } else if (typeof module !== 'undefined' && typeof require === 'function') {
-    try { PR = require('./pseudo-rig.js'); } catch (e) { PR = null; }
+    try { PR = require('./gait.js'); } catch (e) { PR = null; }
   }
   // R20: parametric emotion spectrum (eye/brow/mouth continuous).
   let EX = null;
@@ -35,7 +35,7 @@
   const LAYERS = ['locomotion', 'body', 'face', 'appendage', 'fx'];
 
   const PRIORITIES = {
-    P0: 0,     // System: drag / quiet / pause / thunderbolt
+    P0: 0,     // System: drag / quiet / pause
     P1: 1,     // Direct interaction: poke / tap / longpress
     P1_5: 1.5, // Reflex dodge: interrupts P2/P3 & idle variants, never interrupts P1 direct interaction or P0
     P2: 2,     // Event reaction: pomodoro / water / todo / loading / chime / volume / paw-pat
@@ -1574,7 +1574,6 @@
     const p0Locks = {
       drag: false,
       quiet: false,
-      thunderbolt: false,
       pause: false,
       // P1-7 focus (pomodoro running): ambient-suppression lock. Unlike the
       // hard P0 locks above it does NOT block direct interaction (poke/lift)
@@ -1776,7 +1775,7 @@
     }
 
     function isP0Suppressed() {
-      return p0Locks.drag || p0Locks.quiet || p0Locks.thunderbolt || p0Locks.pause;
+      return p0Locks.drag || p0Locks.quiet || p0Locks.pause;
     }
 
     function isFocusSuppressed() {
@@ -1936,7 +1935,7 @@
     }
 
     function handleNapStart() {
-      if (p0Locks.drag || p0Locks.thunderbolt || p0Locks.pause || internal.isLifted) {
+      if (p0Locks.drag || p0Locks.pause || internal.isLifted) {
         return { accepted: false, napPhase: internal.napPhase };
       }
       if (internal.napPhase === 'entering' || internal.napPhase === 'sleeping') {
@@ -2570,13 +2569,6 @@
           return { accepted: true };
         case 'sys.quiet.off':
           p0Locks.quiet = false;
-          return { accepted: true };
-        case 'sys.thunderbolt.on':
-          p0Locks.thunderbolt = true;
-          applyP0Suppression(false);
-          return { accepted: true };
-        case 'sys.thunderbolt.off':
-          p0Locks.thunderbolt = false;
           return { accepted: true };
         case 'sys.pause.on':
           p0Locks.pause = true;
@@ -3291,7 +3283,6 @@
     quantizeInt,
     cont,
     secondaryConfig: SM ? SM.CONFIG : null,
-    pseudoRigConfig: PR ? PR.CONFIG : null,
     gaitForSpeed: PR ? PR.gaitForSpeed : null,
     computeGazeTarget,
     evaluateDodge,

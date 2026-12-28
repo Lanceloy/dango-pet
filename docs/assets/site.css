@@ -123,30 +123,11 @@ section{padding:56px 0}
   padding:14px 16px;margin-top:12px;box-shadow:var(--shadow-sm)}
 .note-strip:first-of-type{margin-top:16px}
 
-/* wanted cutout */
-.wanted{max-width:860px;margin:0 auto;background:var(--recessed);border:3px solid var(--wood-mid);
-  border-radius:var(--r-md);padding:28px;box-shadow:var(--shadow-md);position:relative}
-.wanted::before{content:"";position:absolute;inset:8px;border:1.5px solid var(--border-strong);
-  border-radius:var(--r-sm);pointer-events:none}
-.wanted-head{text-align:center;display:grid;gap:4px;margin-bottom:18px}
-.wanted-word{font-family:var(--font-wanted);font-size:2rem;letter-spacing:.1em;color:var(--ink-strong);line-height:1.08}
-.wanted-rule{height:3px;background:var(--saloon);border-radius:2px;width:180px;margin:6px auto}
-.cutout-stage{position:relative;border-radius:var(--r-md);overflow:hidden;border:1.5px solid var(--border-strong);
-  background:var(--sticker);aspect-ratio:16/8}
-.cutout-stage canvas{display:block;width:100%;height:100%}
-.cutout-controls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:18px;position:relative;z-index:1}
-.cutout-controls label{font-weight:600;font-size:.9375rem;display:flex;gap:8px;align-items:center}
-input[type="range"]{accent-color:var(--accent-lip);min-height:44px}
-.wax{position:absolute;top:18px;right:22px;width:56px;height:56px;border-radius:50%;
-  background:var(--saloon);color:var(--sticker);display:grid;place-items:center;transform:rotate(-6deg);
-  box-shadow:var(--shadow-sm);font-family:var(--font-story);font-weight:700;font-size:.8125rem;text-align:center;line-height:1.2}
-
-/* ledger: pricing + privacy + requirements */
+/* ledger: free + privacy + requirements */
 .ledger{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
 .price-card{background:var(--raised);border:1.5px solid var(--border);border-radius:var(--r-lg);
   overflow:hidden;box-shadow:var(--shadow-sm)}
 .price-card .band{height:10px;background:var(--cactus)}
-.price-card.pro .band{background:var(--saloon)}
 .price-in{padding:24px;display:grid;gap:12px;justify-items:start}
 .price-num{font-size:1.75rem;font-weight:700;color:var(--ink-strong);font-variant-numeric:tabular-nums}
 .price-card ul,.letter ul{margin:0;padding-left:1.2em;display:grid;gap:6px}

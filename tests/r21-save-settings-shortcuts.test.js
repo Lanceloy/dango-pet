@@ -36,7 +36,7 @@ test('r21 backup: build excludes license, keeps unknown future keys, checksum ve
   assert.equal(backup.version, 1);
   assert.ok(!Object.prototype.hasOwnProperty.call(backup.data,'license'), 'credentials never enter the backup file');
   assert.deepEqual(backup.data['future.feature.v9'], { hello: 'world' });
-  assert.deepEqual(backup.otherKeys, ['future.feature.v9']);
+  assert.deepEqual(backup.otherKeys, ['customCharacters', 'future.feature.v9', 'petPacks.v1', 'town.state', 'town.wallet'], 'legacy paid/import keys kept inert');
   assert.match(backup.checksum, /^[0-9a-f]{8}$/);
   const text = V.serializeBackup(backup);
   assert.ok(!text.includes('SECRET-TOKEN'));
@@ -85,14 +85,13 @@ test('r21 backup: preview counts only, peeks defensively', () => {
   const backup = V.buildBackup(sampleSnapshot(), { createdAt: '2026-12-27T05:15:00.000Z' });
   const preview = V.previewBackup(backup);
   assert.equal(preview.petDisplayName, '小镇长');
-  assert.equal(preview.stars, 432);
+  assert.equal(preview.stars, null, 'town wallet is an unknown key after R65');
   assert.equal(preview.openDays, 21);
-  assert.equal(preview.customCharacters, 1);
+  assert.equal(preview.customCharacters, undefined, 'import preview counts deleted');
   assert.equal(preview.todos, 2);
-  assert.equal(preview.petPacks, 1);
-  assert.deepEqual(preview.otherKeys, ['future.feature.v9']);
-  const town = preview.groups.find((g) => g.id === 'town');
-  assert.equal(town.present, 2);
+  assert.equal(preview.petPacks, undefined, 'pack preview counts deleted');
+  assert.deepEqual(preview.otherKeys, ['customCharacters', 'future.feature.v9', 'petPacks.v1', 'town.state', 'town.wallet']);
+  assert.ok(!preview.groups.some((g) => g.id === 'town'), 'town group deleted');
   // Hostile shapes do not throw and do not leak raw contents.
   const junk = V.previewBackup({ data: { 'town.wallet': 'nope', todos: 42, petDisplayName: 7 } });
   assert.equal(junk.stars, null);
@@ -134,10 +133,7 @@ test('r21 save catalog covers every storage key literal in the source', () => {
     }
   };
   walk(path.join(ROOT, 'web'));
-  // Town + daily key blocks are object literals, not get/set literals.
-  const town = read('web/engine/town-engine.js');
-  const townBlock = town.match(/STORAGE_KEYS: Object\.freeze\(\{([\s\S]*?)\}\)/)[1];
-  for (const m of townBlock.matchAll(/'([a-z]+\.[a-z]+)'/g)) found.add(m[1]);
+  // Daily key block is an object literal, not get/set literals.
   const pet = read('web/engine/pet-engine.js');
   const dailyBlock = pet.match(/const DAILY_KEYS = \{([\s\S]*?)\};/)[1];
   for (const m of dailyBlock.matchAll(/'([A-Za-z]+)'/g)) found.add(m[1]);
@@ -147,7 +143,7 @@ test('r21 save catalog covers every storage key literal in the source', () => {
   assert.deepEqual(unlisted, [], 'every persisted key must be in the backup catalog or excluded');
   // No duplicate catalog keys, groups partition the catalog.
   assert.equal(new Set(V.SAVE_KEYS).size, V.SAVE_KEYS.length);
-  assert.ok(V.SAVE_KEYS.length >= 40);
+  assert.ok(V.SAVE_KEYS.length >= 35); // 40 before paid/import keys cut
 });
 
 test('r21 settings search: ranked, alias-aware, deep-links valid', () => {
@@ -158,8 +154,7 @@ test('r21 settings search: ranked, alias-aware, deep-links valid', () => {
   assert.equal(V.searchSettings('音量')[0].label.includes('音量'), true);
   assert.equal(V.searchSettings('不存在的设置xyz').length, 0);
   assert.equal(V.searchSettings('').length, V.SETTINGS.length);
-  const tabIds = new Set(['pomodoro', 'water', 'todo', 'wardrobe', 'town',
-    'duo-station', 'mischief', 'importer', 'status-hook', 'post-office']);
+  const tabIds = new Set(['pomodoro', 'water', 'todo', 'wardrobe']);
   const wardrobe = read('web/tools/wardrobe.js');
   const care = read('web/tools/settings-care.js');
   for (const s of V.SETTINGS) {
@@ -174,7 +169,7 @@ test('r21 settings search: ranked, alias-aware, deep-links valid', () => {
 
 test('r21 shortcuts: defaults are Alt combos, unique and valid', () => {
   const defaults = V.defaultShortcuts();
-  assert.equal(Object.keys(defaults).length, 8);
+  assert.equal(Object.keys(defaults).length, 7);
   assert.equal(defaults['toggle-toolbox'], 'Alt+T');
   const values = Object.values(defaults);
   assert.equal(new Set(values).size, values.length);
@@ -215,7 +210,7 @@ test('r21 shortcuts: assign, conflict, clear, sanitize hostile storage', () => {
   const healed = V.sanitizeShortcuts({ quiet: null, mute: 'garbage', duo: 'Alt+T', bogus: 'Alt+Z' });
   assert.equal(healed.quiet, null);
   assert.equal(healed.mute, 'Alt+M');
-  assert.equal(healed.duo, 'Alt+D');
+  assert.ok(!('duo' in healed), 'duo shortcut deleted');
   assert.ok(!('bogus' in healed));
   assert.deepEqual(V.sanitizeShortcuts('nope'), V.defaultShortcuts());
   assert.deepEqual(V.sanitizeShortcuts(null), V.defaultShortcuts());
@@ -241,7 +236,7 @@ test('r21 wiring: modules registered, loaded in order, wardrobe mounts both spot
   const app = read('web/app.js');
   const wardrobe = read('web/tools/wardrobe.js');
   assert.ok(index.indexOf('engine/save-vault.js') > index.indexOf('engine/first-run.js'));
-  assert.ok(index.indexOf('tools/settings-care.js') > index.indexOf('tools/guide-ui.js'));
+  assert.ok(!index.includes('guide-ui.js'), 'help center deleted');
   assert.ok(index.indexOf('tools/settings-care.js') < index.indexOf('engine/pet-engine.js'));
   assert.match(app, /saveVault: 'engine\/save-vault\.js'/);
   assert.match(app, /settingsCare: 'tools\/settings-care\.js'/);
@@ -275,13 +270,10 @@ test('r21 storage: snapshot is a clone, applyRestore refuses forbidden keys', ()
   assert.match(storage, /k === '__proto__'/);
 });
 
-test('r21 help, changelog and tab search surface the new features', () => {
-  const FR = require(path.join(ROOT, 'web/engine/first-run.js'));
-  assert.ok(FR.searchHelp('备份').length >= 1);
-  assert.ok(FR.searchHelp('快捷键').length >= 1);
-  assert.ok(FR.searchTabs('备份').includes('wardrobe'));
-  assert.ok(FR.searchTabs('快捷键').includes('wardrobe'));
-  const C = require(path.join(ROOT, 'web/engine/commerce.js'));
+test('r21 changelog and settings search surface the new features', () => {
+  assert.equal(V.searchSettings('备份')[0].tabId, 'wardrobe');
+  assert.equal(V.searchSettings('快捷键')[0].tabId, 'wardrobe');
+  const C = require(path.join(ROOT, 'web/engine/release-info.js'));
   const item = C.CHANGELOG[0].items.find((i) => i.zh.includes('全存档备份'));
   assert.ok(item, 'in-app changelog entry');
   assert.ok(read('docs/changelog.html').includes(item.zh), 'docs changelog agrees');

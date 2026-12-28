@@ -10,6 +10,7 @@ window.PetApp = window.PetApp || {};
     const petHelpers = window.PetApp.petHelpers;
     const perfBudget = window.PetApp.perfBudget;
     const displayLayout = window.PetApp.displayLayout; // R24 multi-monitor/DPI geometry
+    const ground25 = window.PetApp.ground25; // 2.5D floor plane (depth/scale/shadow law)
     const FRAME_MS = perfBudget.FRAME_INTERVAL_MS;
     const SQUASH_MIN = petHelpers.SQUASH_MIN;
     const SQUASH_MAX = petHelpers.SQUASH_MAX;
@@ -17,8 +18,6 @@ window.PetApp = window.PetApp || {};
     const isNewerVersion = petHelpers.isNewerVersion;
     const clampAdjNum = petHelpers.clampAdjNum;
     const clampSquash = petHelpers.clampSquash;
-    const buildJaggedPolyline = petHelpers.buildJaggedPolyline;
-    const buildBoltGeometry = petHelpers.buildBoltGeometry;
     const getLocalDateKey = petHelpers.getLocalDateKey;
     const parseLocalDateDayNum = petHelpers.parseLocalDateDayNum;
     const parseSafeNonNegInt = petHelpers.parseSafeNonNegInt;
@@ -33,11 +32,6 @@ window.PetApp = window.PetApp || {};
     const drawPixelBamboo = fxSprites.drawPixelBamboo;
     const drawPixelHeart = fxSprites.drawPixelHeart;
     const drawPixelStar = fxSprites.drawPixelStar;
-    const drawCrimsonHeart = fxSprites.drawCrimsonHeart;
-    const drawPixelBat = fxSprites.drawPixelBat;
-    const drawArcaneSparkle = fxSprites.drawArcaneSparkle;
-    const drawElectricSpark = fxSprites.drawElectricSpark;
-    const strokePolyline = fxSprites.strokePolyline;
     const bubbleEl = document.getElementById('speech-bubble');
     const ctxMenu = document.getElementById('context-menu');
     const pillBtn = document.getElementById('toolbox-pill');
@@ -57,11 +51,6 @@ window.PetApp = window.PetApp || {};
       get activeChar() { return activeChar; },
       get quietMode() { return quietMode; },
       get followCursorEnabled() { return followCursorEnabled; },
-      get townSnap() { return townSnap; },
-      get duoDirector() { return duoDirector; },
-      get duoChar() { return duoChar; },
-      get mischiefDirector() { return mischiefDirector; },
-      get statusBubbleEventId() { return statusBubbleEventId; },
       get getSpriteSize() { return getSpriteSize; },
       get getActiveLines() { return getActiveLines; },
       get spawnFood() { return spawnFood; },
@@ -69,15 +58,10 @@ window.PetApp = window.PetApp || {};
       get startSpatial() { return startSpatial; },
       get startNap() { return startNap; },
       get wakeFromNap() { return wakeFromNap; },
-      get duoResolveChar() { return duoResolveChar; },
-      get getDuoSnapshot() { return getDuoSnapshot; },
-      get duoSummon() { return duoSummon; },
-      get duoDismiss() { return duoDismiss; },
-      get mischiefStopAll() { return mischiefStopAll; },
-      get statusInteraction() { return statusInteraction; },
       get completeOnboardingStep() { return completeOnboardingStep; },
-      get generateShareCard() { return generateShareCard; },
-      get resetPetPosition() { return resetPetPosition; }
+      get resetPetPosition() { return resetPetPosition; },
+      get toggleYarnBall() { return toggleYarnBall; },
+      get yarnActive() { return Boolean(yarnBall); }
     });
     const say = menuBubble.say;
     const updateBubblePosition = menuBubble.updateBubblePosition;
@@ -90,12 +74,16 @@ window.PetApp = window.PetApp || {};
 
     let W = window.innerWidth;
     let H = window.innerHeight;
+    // 2.5D: petDepth (0 far .. 1 near) is the floor-position truth;
+    // ground Y / scale / shadow / hit zone derive via ground25.
+    let petDepth = ground25 ? ground25.CONFIG.homeDepth : 0.82;
+    let petDepthDir = 0, petVDepth = 0; // depth velocity while airborne
     let dpr = displayLayout.effectiveDpr(window.devicePixelRatio, W, H);
     let focusMode = false;
     let userScale = Math.max(0.5, Math.min(2.0, Number(storage.get('scale', 1.0)) || 1.0));
     // R60 default tier table (engine/default-prefs.js): the default
     // is the finished product — hook reactions + volume reaction ON,
-    // sound/follow/quiet one-click OFF, town/telegraph/atlas deep.
+    // sound/follow/quiet one-click OFF.
     // Stored values always win; only absent keys take tier defaults
     // (old saves keep their settings). Inline fallback mirrors the
     // table for shells whose index predates the module.
@@ -141,151 +129,6 @@ window.PetApp = window.PetApp || {};
       return theme;
     }
     applyDayNightTheme();
-    // === R9 seasonal environment + holiday calendar + night deepening ===
-    // Pure logic in engine/season-env.js (local date only, no network, no
-    // weather API: weather is manual or a labelled per-day town derivation).
-    // Ambient particles live in a budgeted local field around the pet so the
-    // dirty rect stays small; quiet / reduced-motion suppress fully.
-    const seasonApi = (window.PetApp && window.PetApp.seasonEnv) || null;
-    let seasonPrefs = seasonApi
-      ? seasonApi.sanitizePrefs(storage.get('seasonEnv.v1', null))
-      : { enabled: false, holidayProps: false, weather: 'auto', season: 'auto' };
-    let seasonEnvCache = null;
-    let seasonEnvCacheMinute = -1;
-    const ambientField = seasonApi ? seasonApi.createAmbientField({}) : null;
-    let ambientPlan = { layers: [], total: 0 };
-    let holidayPropX = null; // smoothed ground-prop anchor beside the pet
-    let seasonTimer = null;
-
-    function getSeasonEnv() {
-      if (!seasonApi) return null;
-      const now = new Date();
-      const minuteKey = Math.floor(now.getTime() / 60000);
-      if (!seasonEnvCache || minuteKey !== seasonEnvCacheMinute) {
-        seasonEnvCache = seasonApi.resolveEnv(now, seasonPrefs);
-        seasonEnvCacheMinute = minuteKey;
-      }
-      return seasonEnvCache;
-    }
-    function refreshAmbientPlan() {
-      const env = getSeasonEnv();
-      ambientPlan = (seasonApi && env)
-        ? seasonApi.planAmbient(env, {
-            enabled: seasonPrefs.enabled,
-            holidayProps: seasonPrefs.holidayProps,
-            quiet: quietMode,
-            focus: focusMode,
-            reducedMotion: prefersReducedMotion,
-            width: W
-          })
-        : { layers: [], total: 0 };
-      return ambientPlan;
-    }
-    // Once-a-day holiday greeting (waking hours, never quiet/focus). The
-    // persisted key is written only when the line actually shows, so a
-    // quiet morning defers instead of consuming the greeting.
-    function maybeHolidayGreeting() {
-      if (!seasonApi || document.hidden) return;
-      const env = getSeasonEnv();
-      const last = storage.get('seasonEnv.lastHolidayGreet', '');
-      if (!seasonApi.shouldGreetHoliday(env, {
-        hour: new Date().getHours(), quiet: quietMode, focus: focusMode,
-        lastGreetKey: typeof last === 'string' ? last : ''
-      })) return;
-      const packs = window.PetApp && window.PetApp.seasonDialogue
-        ? window.PetApp.seasonDialogue.packs : null;
-      if (!packs) return;
-      let voice = 'neutral';
-      if (activeChar && activeChar.id === 'cowboy-panda') voice = 'tuanzi';
-      else if (activeChar && activeChar.id === 'pixel-cat') voice = 'juzi';
-      const scenes = (packs[voice] && packs[voice].scenes) || {};
-      const lines = scenes[env.holiday.pool] ||
-        ((packs.neutral && packs.neutral.scenes) || {})[env.holiday.pool] || [];
-      if (!lines.length) return;
-      const line = lines[Math.floor(Math.random() * lines.length)];
-      say(line.text, 4600, false);
-      spawnParticles('twinkleStar', prefersReducedMotion ? 1 : 4,
-        pet.x, pet.y - getSpriteSize() * 0.9);
-      storage.set('seasonEnv.lastHolidayGreet', env.holiday.id + '@' + env.holiday.dateKey);
-    }
-    function stepSeasonEnv(dt, groundY) {
-      if (!seasonApi || !ambientField) return;
-      refreshAmbientPlan();
-      const halfW = Math.max(120, Math.min(260, W * 0.28));
-      ambientField.tick(dt, ambientPlan, {
-        cx: Math.max(halfW * 0.4, Math.min(W - halfW * 0.4, pet.x)),
-        groundY: groundY,
-        halfW: halfW,
-        top: Math.max(0, groundY - 320)
-      });
-      // Holiday prop eases toward its spot beside the pet (no teleporting
-      // with every step, no chasing across the screen).
-      const env = getSeasonEnv();
-      if (env && env.holiday && seasonPrefs.enabled && seasonPrefs.holidayProps && !quietMode) {
-        // Only track while the pet is on the ground; climbing/hanging
-        // leaves the prop where it stands instead of sliding after it.
-        const anchorX = pet.y >= groundY - 4 ? pet.x
-          : (holidayPropX !== null ? holidayPropX - (pet.dir >= 0 ? 118 : -118) : pet.x);
-        const target = Math.max(48, Math.min(W - 48, anchorX + (pet.dir >= 0 ? 118 : -118)));
-        holidayPropX = holidayPropX === null
-          ? target
-          : holidayPropX + (target - holidayPropX) * Math.min(1, dt * 1.6);
-      } else {
-        holidayPropX = null;
-      }
-    }
-    function drawAmbientParticles() {
-      if (!ambientField || ambientPlan.total <= 0) return;
-      const t = pet.animTime;
-      ctx.save();
-      for (const p of ambientField.particles()) {
-        const x = Math.round(p.x), y = Math.round(p.y);
-        if (p.kind === 'petal') {
-          ctx.globalAlpha = 0.75;
-          ctx.fillStyle = p.seed > 0.5 ? '#F4B8C9' : '#F9D3DE';
-          ctx.fillRect(x, y, Math.round(p.size), Math.max(2, Math.round(p.size * 0.6)));
-        } else if (p.kind === 'pollen') {
-          ctx.globalAlpha = 0.5;
-          ctx.fillStyle = '#F2D98C';
-          ctx.fillRect(x, y, 2, 2);
-        } else if (p.kind === 'firefly') {
-          const glow = 0.35 + 0.65 * Math.abs(Math.sin(t * 1.8 + p.phase * 3));
-          ctx.globalAlpha = glow * 0.35;
-          ctx.fillStyle = '#FFE98A';
-          ctx.fillRect(x - 3, y - 3, 8, 8);
-          ctx.globalAlpha = glow;
-          ctx.fillStyle = '#FFF6C4';
-          ctx.fillRect(x, y, 2, 2);
-        } else if (p.kind === 'leaf') {
-          ctx.globalAlpha = 0.85;
-          ctx.fillStyle = p.seed > 0.66 ? '#C96F3B' : (p.seed > 0.33 ? '#D9A441' : '#A85638');
-          const s = Math.round(p.size);
-          ctx.fillRect(x, y, s, Math.max(2, s - 2));
-          ctx.fillRect(x + s, y + 1, 2, 1);
-        } else if (p.kind === 'snow') {
-          ctx.globalAlpha = 0.9;
-          ctx.fillStyle = '#FFFFFF';
-          const s = Math.round(p.size);
-          ctx.fillRect(x, y, s, s);
-        } else if (p.kind === 'rain') {
-          ctx.globalAlpha = 0.45;
-          ctx.fillStyle = '#9FC6E8';
-          ctx.fillRect(x, y, 2, Math.round(p.size));
-        } else if (p.kind === 'star') {
-          const tw = prefersReducedMotion ? 0.8 : 0.45 + 0.55 * Math.abs(Math.sin(t * 1.3 + p.phase * 4));
-          ctx.globalAlpha = tw * 0.9;
-          ctx.fillStyle = '#FFEFC0';
-          ctx.fillRect(x, y, 2, 2);
-          if (p.seed > 0.7) { ctx.fillRect(x - 2, y + 0, 6, 1); ctx.fillRect(x + 0, y - 2, 1, 6); }
-        } else if (p.kind === 'sparkle') {
-          ctx.globalAlpha = 0.8;
-          ctx.fillStyle = '#FFD64D';
-          ctx.fillRect(x + 1, y, 2, 5);
-          ctx.fillRect(x, y + 1, 5, 2);
-        }
-      }
-      ctx.restore();
-    }
     const glowSpriteCache = new Map(); // R48: cached glow sprites
     function getGlowSprite(key, stops) {
       let sprite = glowSpriteCache.get(key); if (sprite) return sprite;
@@ -297,134 +140,10 @@ window.PetApp = window.PetApp || {};
       g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
       glowSpriteCache.set(key, sprite); return sprite;
     }
-    // Night deepening: a small lantern beside the pet + warm halo whose
-    // strength follows the smooth night factor (R2 theme stays the switch).
-    // Quiet suppresses it; reduced-motion keeps it static (no flicker).
-    function drawNightLantern(sz, groundY) {
-      const env = getSeasonEnv();
-      if (!env || !seasonPrefs.enabled || quietMode) return;
-      if (env.nightFactor <= 0.02 || pet.y < groundY - 4) return;
-      const lx = pet.x - pet.dir * sz * 0.62;
-      const ly = groundY - sz * 0.34;
-      const flicker = prefersReducedMotion ? 1 : 1 + Math.sin(pet.animTime * 7.3) * 0.05;
-      const radius = sz * 1.15 * flicker;
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, env.nightFactor);
-      ctx.drawImage(getGlowSprite('night-lantern', [[0, 'rgba(255, 196, 96, 0.34)'], [0.55, 'rgba(255, 170, 80, 0.14)'], [1, 'rgba(255, 170, 80, 0)']]), lx - radius, ly - radius, radius * 2, radius * 2);
-      ctx.globalAlpha = 1;
-      // Lantern body: cap, warm glass, base, handle.
-      ctx.globalAlpha = Math.min(1, 0.35 + env.nightFactor);
-      ctx.fillStyle = '#4A3428';
-      ctx.fillRect(Math.round(lx - 6), Math.round(ly - 13), 12, 4);
-      ctx.fillRect(Math.round(lx - 6), Math.round(ly + 9), 12, 4);
-      ctx.fillRect(Math.round(lx - 1), Math.round(ly - 18), 2, 5);
-      ctx.fillStyle = '#FFC460';
-      ctx.fillRect(Math.round(lx - 5), Math.round(ly - 9), 10, 18);
-      ctx.fillStyle = '#FFF0C8';
-      ctx.fillRect(Math.round(lx - 2), Math.round(ly - 5), 4, 10);
-      ctx.restore();
-    }
-    // Holiday ground prop (pixel, procedural; beside the pet, never a
-    // click target). One small prop per holiday, drawn behind the pet.
-    function drawHolidayProp(groundY) {
-      const env = getSeasonEnv();
-      if (!env || !env.holiday || holidayPropX === null) return;
-      if (!seasonPrefs.enabled || !seasonPrefs.holidayProps || quietMode) return;
-      const x = Math.round(holidayPropX), y = Math.round(groundY);
-      ctx.save();
-      switch (env.holiday.prop) {
-        case 'lantern_red':
-          ctx.fillStyle = '#4A3428'; ctx.fillRect(x - 2, y - 64, 4, 64);
-          ctx.fillRect(x - 2, y - 64, 26, 4);
-          ctx.fillStyle = '#C73E2E';
-          ctx.beginPath(); ctx.ellipse(x + 22, y - 44, 13, 16, 0, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#F2C14E';
-          ctx.fillRect(x + 16, y - 62, 12, 4); ctx.fillRect(x + 16, y - 30, 12, 4);
-          ctx.fillRect(x + 21, y - 26, 2, 12);
-          ctx.fillStyle = '#FFE9B8'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
-          ctx.fillText('福', x + 22, y - 40); ctx.textAlign = 'left';
-          break;
-        case 'pine_tree':
-          ctx.fillStyle = '#6B4A2F'; ctx.fillRect(x - 4, y - 14, 8, 14);
-          ctx.fillStyle = '#3E6B4F';
-          ctx.beginPath(); ctx.moveTo(x, y - 84); ctx.lineTo(x + 26, y - 40); ctx.lineTo(x - 26, y - 40); ctx.closePath(); ctx.fill();
-          ctx.beginPath(); ctx.moveTo(x, y - 64); ctx.lineTo(x + 32, y - 12); ctx.lineTo(x - 32, y - 12); ctx.closePath(); ctx.fill();
-          ctx.fillStyle = '#FFD64D'; ctx.fillRect(x - 3, y - 92, 6, 6);
-          ctx.fillStyle = '#C73E2E'; ctx.fillRect(x - 14, y - 34, 5, 5); ctx.fillRect(x + 10, y - 48, 5, 5);
-          ctx.fillStyle = '#F2C14E'; ctx.fillRect(x + 14, y - 24, 5, 5); ctx.fillRect(x - 8, y - 56, 5, 5);
-          break;
-        case 'pumpkin':
-          ctx.fillStyle = '#D97A2B';
-          ctx.beginPath(); ctx.ellipse(x, y - 16, 22, 16, 0, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#3E6B4F'; ctx.fillRect(x - 3, y - 38, 6, 8);
-          ctx.fillStyle = '#3A2318';
-          ctx.fillRect(x - 12, y - 22, 6, 6); ctx.fillRect(x + 6, y - 22, 6, 6);
-          ctx.fillRect(x - 10, y - 10, 20, 4); ctx.fillRect(x - 4, y - 6, 4, 4); ctx.fillRect(x + 4, y - 6, 4, 4);
-          ctx.fillStyle = 'rgba(255,196,96,0.85)';
-          ctx.fillRect(x - 11, y - 21, 4, 4); ctx.fillRect(x + 7, y - 21, 4, 4);
-          break;
-        case 'mooncake':
-          ctx.fillStyle = '#8A6642'; ctx.fillRect(x - 24, y - 8, 48, 8);
-          ctx.fillStyle = '#D9A441';
-          ctx.beginPath(); ctx.ellipse(x, y - 16, 18, 9, 0, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#B57F2E'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
-          ctx.fillText('月', x, y - 12); ctx.textAlign = 'left';
-          ctx.fillStyle = '#F7EEDD';
-          ctx.beginPath(); ctx.arc(x + 30, y - 52, 11, 0, Math.PI * 2); ctx.fill();
-          break;
-        case 'rose':
-          ctx.fillStyle = '#3E6B4F'; ctx.fillRect(x - 2, y - 34, 4, 34);
-          ctx.fillRect(x - 12, y - 20, 10, 5); ctx.fillRect(x + 2, y - 26, 10, 5);
-          ctx.fillStyle = '#C73E5E';
-          ctx.beginPath(); ctx.arc(x, y - 42, 10, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#E56B8C';
-          ctx.beginPath(); ctx.arc(x - 3, y - 45, 5, 0, Math.PI * 2); ctx.fill();
-          break;
-        case 'pinwheel':
-          ctx.fillStyle = '#8A6642'; ctx.fillRect(x - 2, y - 44, 4, 44);
-          for (let i = 0; i < 4; i++) {
-            const a = pet.animTime * (prefersReducedMotion ? 0 : 2.2) + i * Math.PI / 2;
-            ctx.fillStyle = ['#C73E2E', '#F2C14E', '#4E7FA8', '#7A9B6D'][i];
-            ctx.beginPath();
-            ctx.moveTo(x, y - 52);
-            ctx.lineTo(x + Math.cos(a) * 18, y - 52 + Math.sin(a) * 18);
-            ctx.lineTo(x + Math.cos(a + 0.7) * 12, y - 52 + Math.sin(a + 0.7) * 12);
-            ctx.closePath(); ctx.fill();
-          }
-          ctx.fillStyle = '#F7EEDD'; ctx.fillRect(x - 3, y - 55, 6, 6);
-          break;
-        case 'firework':
-          ctx.fillStyle = '#4A3428'; ctx.fillRect(x - 5, y - 22, 10, 22);
-          ctx.fillStyle = '#C73E2E'; ctx.fillRect(x - 5, y - 22, 10, 6);
-          for (let i = 0; i < 8; i++) {
-            const a = i * Math.PI / 4 + (prefersReducedMotion ? 0 : Math.sin(pet.animTime * 2) * 0.1);
-            ctx.fillStyle = i % 2 ? '#FFD64D' : '#E56B8C';
-            ctx.fillRect(Math.round(x + Math.cos(a) * 22) - 2, Math.round(y - 58 + Math.sin(a) * 22) - 2, 4, 4);
-            ctx.fillRect(Math.round(x + Math.cos(a) * 13) - 1, Math.round(y - 58 + Math.sin(a) * 13) - 1, 3, 3);
-          }
-          break;
-        case 'wrench_flag':
-          ctx.fillStyle = '#4A3428'; ctx.fillRect(x - 2, y - 66, 4, 66);
-          ctx.fillStyle = '#C73E2E'; ctx.fillRect(x + 2, y - 66, 34, 20);
-          ctx.fillStyle = '#F7EEDD'; ctx.font = 'bold 11px sans-serif';
-          ctx.fillText('★', x + 8, y - 51);
-          break;
-        default:
-          break;
-      }
-      ctx.restore();
-    }
-    const showHiddenChars = Boolean(storage.get('showHiddenChars', false));
-    function isCharLocked(ch) {
-      if (!ch || !ch.proOnly) return false;
-      return !(window.PetApp.license && window.PetApp.license.isPro());
-    }
-
-    const fallbackChar = () => window.PetApp.characters.get('cowboy-panda', true) || window.PetApp.characters.getDefault();
-    let activeChar = window.PetApp.characters.get(storage.get('characterId', 'cowboy-panda'), showHiddenChars) || fallbackChar();
-    if (isCharLocked(activeChar)) {
-      activeChar = fallbackChar();
-    }
+    const fallbackChar = () => window.PetApp.characters.get('cowboy-panda') || window.PetApp.characters.getDefault();
+    // Old saves may name a cut character (self-use/imported): get()
+    // returns null and the red panda takes over, no crash.
+    let activeChar = window.PetApp.characters.get(storage.get('characterId', 'cowboy-panda')) || fallbackChar();
     const rawAccMap = storage.get('accessories', {});
     let accessoriesMap = (rawAccMap && typeof rawAccMap === 'object' && !Array.isArray(rawAccMap)) ? rawAccMap : {};
     const rawAdjMap = storage.get('accessoryAdjust', {});
@@ -438,7 +157,6 @@ window.PetApp = window.PetApp || {};
     const prefListeners = [];
     const characterListeners = [];
     const affectionListeners = [];
-    const thunderboltListeners = [];
     let dragLineCooldownUntil = 0;
 
     function setStageCursor(cursor) {
@@ -468,7 +186,7 @@ window.PetApp = window.PetApp || {};
       }
     }
 
-    // Reduced-motion preference (photosensitivity safeguard for Thunderbolt effects)
+    // Reduced-motion preference (photosensitivity safeguard for FX)
     const reducedMotionQuery = typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
       : null;
@@ -491,19 +209,8 @@ window.PetApp = window.PetApp || {};
       };
     }
 
-    // === Thunderbolt (十万伏特 · 指哪电哪) State ===
-    let thunderboltMode = false;
-    let thunderboltHolding = false;
-    let thunderboltHoldTimer = 0;
-    let thunderboltArmedAt = 0;
-    let thunderboltVoiceCooldownUntil = 0;
-    let thunderboltSfxCooldownUntil = 0;
-    let pointerX = Math.round(window.innerWidth * 0.5);
-    let pointerY = Math.round(window.innerHeight * 0.5);
-    const lightningBolts = [];
-    const impactRings = [];
 
-    // Shared Electron mouse-ignore state (prevents desync between Thunderbolt mode & blur/mousemove)
+    // Shared Electron mouse-ignore state (prevents desync between blur/mousemove)
     // R42 click-through fix: the shell can flip ignore state on its own
     // (watchdog / hide / unresponsive), so a deduped renderer cache can
     // silently desync and every click passes through forever. Defences:
@@ -537,12 +244,11 @@ window.PetApp = window.PetApp || {};
     // R43: floating surfaces outside the panel must be listed or
     // clicks pass through (ceremony-overlay was missing, Lance
     // 2026-12-27). r43 test scans index.html dialog/menu ids.
-    const INTERACTIVE_UI_IDS = ['ceremony-overlay', 'help-overlay',
+    const INTERACTIVE_UI_IDS = ['help-overlay',
       'update-banner', 'storage-error-toast', 'startup-error-banner',
       'loop-fatal-banner'];
     function isInteractivePoint(mx, my) {
-      if (thunderboltMode) return true;
-      const uiNodes = [pillBtn, panel, ctxMenu, thunderboltHud,
+      const uiNodes = [pillBtn, panel, ctxMenu,
         ...INTERACTIVE_UI_IDS.map((id) => document.getElementById(id))];
       for (const node of uiNodes) {
         if (!node || node.classList.contains('hidden')) continue;
@@ -550,35 +256,17 @@ window.PetApp = window.PetApp || {};
         if (r.width <= 0 || r.height <= 0) continue;
         if (mx >= r.left - 4 && mx <= r.right + 4 && my >= r.top - 4 && my <= r.bottom + 4) return true;
       }
-      if (hitTestPet(mx, my) || hitTestCompanion(mx, my)) return true;
+      if (hitTestPet(mx, my)) return true;
       for (const f of foods) {
-        if (Math.hypot(mx - f.x, my - f.y) < 28) return true;
+        if (Math.hypot(mx - f.x, my - f.y) < 28 * ground25.scaleAt(f.depth !== undefined ? f.depth : petDepth)) return true;
       }
       return false;
     }
 
     function syncMouseIgnoreFromPoint(mx, my) {
-      if (thunderboltMode) {
-        setElectronIgnoreMouse(false);
-        return;
-      }
       if (electronPointerDown) return;
       setElectronIgnoreMouse(!isInteractivePoint(mx, my));
     }
-
-    // Create floating pixel HUD banner for Thunderbolt aim mode
-    let thunderboltHud = document.getElementById('thunderbolt-hud');
-    if (!thunderboltHud) {
-      thunderboltHud = document.createElement('div');
-      thunderboltHud.id = 'thunderbolt-hud';
-      thunderboltHud.className = 'hidden';
-      thunderboltHud.innerHTML = `
-        <span class="tb-hud-text">十万伏特瞄准中：左键点哪电哪（按住可扫射）｜ 右键 / ESC 退出</span>
-        <button class="icon-btn tb-hud-exit" id="btn-exit-thunderbolt">× 退出</button>
-      `;
-      document.body.appendChild(thunderboltHud);
-    }
-    const btnExitThunderbolt = thunderboltHud.querySelector('#btn-exit-thunderbolt');
 
     // R32: cloud hot-update poller + banner live in hot-update.js
     // (verbatim move). Live getters keep every host read current
@@ -592,7 +280,6 @@ window.PetApp = window.PetApp || {};
       get emitListeners() { return emitListeners; },
       get compareShellVersions() { return compareShellVersions; },
       get isNewerVersion() { return isNewerVersion; },
-      get thunderboltMode() { return thunderboltMode; },
       get autoHotUpdate() { return autoHotUpdate; },
       get focusMode() { return focusMode; },
       get pet() { return pet; },
@@ -601,8 +288,6 @@ window.PetApp = window.PetApp || {};
       get wakeLoopNow() { return wakeLoopNow; },
       get quietMode() { return quietMode; },
       get petState() { return pet ? pet.state : ''; },
-      get duoActive() { return Boolean(duoFrame && duoFrame.active); },
-      get mischiefActive() { return Boolean(mischiefFrame && mischiefFrame.active); },
       get typingRecently() {
         try { return Boolean(inputBus && inputBus.rhythm && inputBus.rhythm.rate() > 0); }
         catch (_) { return false; }
@@ -620,13 +305,20 @@ window.PetApp = window.PetApp || {};
       emitListeners(prefListeners);
     }
 
-    function getGroundY() {
-      return IS_ELECTRON ? H : H - 36;
+    function getPlane() { return ground25.planeFor(H, IS_ELECTRON); }
+    function getNearGroundY() { return getPlane().nearY; }
+    function getDepthScale() { return ground25.scaleAt(petDepth); }
+    function setPetDepth(d) {
+      petDepth = ground25.clampDepth(d);
+      try { pet.depth = petDepth; } catch (_) { /* pet not built yet */ }
+      return petDepth;
     }
+    function getGroundY() { return ground25.groundYAt(petDepth, getPlane()); }
 
     function getSpriteSize() {
-      return window.PetApp.spriteRenderer.getDisplaySize(activeChar, userScale);
+      return window.PetApp.spriteRenderer.getDisplaySize(activeChar, userScale) * getDepthScale();
     }
+    function getBaseSpriteSize() { return window.PetApp.spriteRenderer.getDisplaySize(activeChar, userScale); }
 
     function getCharAccessories() {
       if (cachedCharAccessories && cachedAccCharId === activeChar.id) {
@@ -714,7 +406,7 @@ window.PetApp = window.PetApp || {};
     const spatialEnv = {
       W: 0, H: 0, groundY: 0, sz: 160, petX: 0, petY: 0,
       quiet: false, focus: false, dragging: false, lifted: false,
-      nap: false, thunderbolt: false, hidden: false,
+      nap: false, hidden: false,
       panelOpen: false, menuOpen: false, follow: false,
       foodPresent: false, gestureBusy: false, poseBusy: false,
       reducedMotion: false, lazy: false, summoned: false
@@ -753,6 +445,7 @@ window.PetApp = window.PetApp || {};
     const cursorTrail = [];
     let dodgeMotion = null;
     let approachTargetX = null;
+    let approachTargetDepth = null;
     let hourlyChimeTimer = null;
     let lastChimedHourKey = '';
     let globalInputUnsub = null;
@@ -812,8 +505,167 @@ window.PetApp = window.PetApp || {};
       spatialHatRisk: 0,
       spatialLazySleep: false,
       renderRot: 0,
+      depth: petDepth, depthDir: 0,
       pose: director ? director.pose : null
     };
+
+
+    // === R65 bone cat (橘子) motion integration ===
+    // The bone cat replaced the pixel sheet under id 'pixel-cat'.
+    // Chase reuses the existing follow-cursor preference (default OFF,
+    // one-click tier): follow ON + bone cat = run/pounce/roll after a
+    // stand-off target; follow OFF = the cat ambles like the panda and
+    // only the yarn ball (right-click, bone cat only) starts a chase.
+    // Quiet / nap / drag / focus / panel / food / spatial suppress the
+    // chase; the panda path is untouched.
+    let boneCat = null;
+    let yarnBall = null;
+    let boneMotionOwns = false;
+    let boneStickerEnabled = storage.get('boneStickerEnabled', true) !== false;
+    let lastBonePetState = '';
+    let lastBoneScale = 0;
+    function isBoneChar() { return Boolean(activeChar && activeChar.type === 'bone'); }
+    function boneScale() { return (activeChar.baseScale || 0.72) * userScale * getDepthScale(); }
+    function ensureBoneCat() {
+      if (!boneCat && window.PetApp.boneCat) {
+        boneCat = window.PetApp.boneCat.createBoneCat({ reducedMotion: prefersReducedMotion });
+        boneCat.setSticker(boneStickerEnabled);
+        boneCat.setChaseEnabled(false);
+        boneCat.onMotionEvent((name) => {
+          if (quietMode || !audio) return;
+          if (name === 'jump' && audio.squeak) audio.squeak();
+          else if (name === 'land' && audio.land) audio.land();
+          else if (name === 'bat' && audio.pat) audio.pat();
+          else if (name === 'roll' && audio.pop) audio.pop();
+          else if (name === 'skid' && audio.dodge) audio.dodge();
+        });
+      }
+      return boneCat;
+    }
+    function boneSuppressed() {
+      return quietMode || focusMode || pet.isDragging ||
+        pet.isLifted || pet.state === 'nap' || document.hidden ||
+        foods.length > 0 || spatialOwnsPet() || Boolean(dodgeMotion) ||
+        Boolean(panel && !panel.classList.contains('hidden')) ||
+        Boolean(ctxMenu && !ctxMenu.classList.contains('hidden'));
+    }
+    function boneSetCursorTarget(cursorX) {
+      const cat = ensureBoneCat();
+      if (!cat || !cursorFollow) return;
+      const steer = cursorFollow.computeFollowTarget({
+        petX: pet.x, cursorX, windowWidth: W,
+        margin: Math.max(58, getSpriteSize() * 0.45), cursorSpeed
+      });
+      const s = boneScale();
+      cat.setTarget(steer.targetX / s, getGroundY() / s, { kind: 'cursor' });
+    }
+    function toggleYarnBall() {
+      if (!isBoneChar()) return false;
+      const cat = ensureBoneCat();
+      if (!cat) return false;
+      if (yarnBall) {
+        yarnBall = null;
+        cat.clearYarnBall();
+        say('毛线球收起来啦~', 1800, true);
+        wakeLoopNow();
+        return false;
+      }
+      const s = boneScale();
+      const groundY = getGroundY();
+      const dir = pet.x > W / 2 ? -1 : 1;
+      yarnBall = window.PetApp.boneCat.createYarnBall(
+        (pet.x + dir * 220) / s, (groundY - 160) / s,
+        { bounds: { minX: 70 / s, maxX: (W - 70) / s } });
+      yarnBall.vx = dir * 260;
+      cat.setYarnBall(yarnBall);
+      if (pet.state === 'nap') wakeFromNap({ immediate: true });
+      say('毛线球来啦，看我拍它！', 2000, true);
+      wakeLoopNow();
+      return true;
+    }
+    // Per-frame bone step. Returns true when the motion system owns
+    // pet position this frame (physics branch below then stands down).
+    function stepBoneCat(dt, groundY) {
+      if (!isBoneChar()) {
+        if (yarnBall) { yarnBall = null; if (boneCat) boneCat.clearYarnBall(); }
+        boneMotionOwns = false;
+        return false;
+      }
+      const cat = ensureBoneCat();
+      if (!cat) { boneMotionOwns = false; return false; }
+      // 2.5D chase: depth walks toward the cursor's depth first.
+      const chaseDepthWanted = !boneSuppressed() && followCursorEnabled && cursorKnown &&
+        pointerInsideWindow && !yarnBall && (pet.state === 'idle' || pet.state === 'walk');
+      if (chaseDepthWanted) {
+        const tDepth = ground25.followDepthTarget(pointerY, getPlane());
+        const dDelta = tDepth - petDepth;
+        const maxStep = dt * 0.38;
+        if (Math.abs(dDelta) > 0.004) {
+          setPetDepth(petDepth + Math.max(-maxStep, Math.min(maxStep, dDelta)));
+          petDepthDir = Math.sign(dDelta);
+          if (pet.y >= groundY - 0.5) pet.y = getGroundY();
+        }
+      }
+      groundY = getGroundY();
+      const s = boneScale();
+      const suppressed = boneSuppressed();
+      const chaseWanted = !suppressed && followCursorEnabled && cursorKnown &&
+        pointerInsideWindow && (pet.state === 'idle' || pet.state === 'walk');
+      const yarnWanted = !suppressed && Boolean(yarnBall) &&
+        (pet.state === 'idle' || pet.state === 'walk');
+      const owns = chaseWanted || yarnWanted;
+      if (owns && (!boneMotionOwns || Math.abs(s - lastBoneScale) > 0.001)) {
+        cat.setPosition(pet.x / s, groundY / s);
+        if (yarnBall) {
+          yarnBall.bounds = { minX: 70 / s, maxX: (W - 70) / s };
+          cat.setYarnBall(yarnBall);
+        }
+      }
+      lastBoneScale = s;
+      cat.setChaseEnabled(owns);
+      if (!owns) cat.clearTarget();
+      else if (chaseWanted && !yarnBall) boneSetCursorTarget(pointerX);
+      cat.setFloor(groundY / s);
+      // Gaze follows the cursor like the panda's director gaze.
+      if (cursorKnown && !quietMode && pet.state !== 'nap') {
+        cat.setGaze(Math.max(-1, Math.min(1, (pointerX - pet.x) / 320)),
+          Math.max(-1, Math.min(1, (pointerY - (pet.y - getSpriteSize() * 0.55)) / 320)));
+      }
+      // Visual state sync when motion does not own locomotion.
+      if (!owns) {
+        if (pet.state === 'nap') { if (cat.state !== 'sleep-curl') cat.sleep(); }
+        else {
+          if (cat.state === 'sleep-curl') cat.wake();
+          if (pet.state === 'walk') { if (cat.state !== 'walk') cat.walk(); }
+          else if (cat.state === 'walk') cat.idle();
+          if (pet.state !== lastBonePetState) {
+            if (pet.state === 'petted' || pet.state === 'salute') cat.headTilt(pet.dir);
+            else if (pet.state === 'meow' || pet.state === 'eat') { cat.meow(); cat.tap(); }
+          }
+        }
+      }
+      lastBonePetState = pet.state;
+      cat.update(dt);
+      if (owns) {
+        const m = cat.motion;
+        const margin = Math.max(58, getSpriteSize() * 0.45);
+        pet.x = Math.min(Math.max(m.x * s, margin), Math.max(margin, W - margin));
+        pet.y = m.y * s;
+        pet.dir = m.facing;
+        pet.vx = m.vx * s;
+        pet.vy = m.vy * s;
+        pet.state = m.speed > 40 ? 'walk' : 'idle';
+        if (m.speed > 40) pet.idleTime = 0;
+        pet.stateTimer = Math.max(pet.stateTimer, 0.6);
+      } else if (boneMotionOwns) {
+        // Hand back: ground the pet where the chase left it.
+        pet.y = getGroundY();
+        pet.vx = 0; pet.vy = 0;
+        if (pet.state === 'walk') { pet.state = 'idle'; pet.stateTimer = 3; }
+      }
+      boneMotionOwns = owns;
+      return owns;
+    }
 
     if (director && quietMode) {
       director.emit('sys.quiet.on');
@@ -826,14 +678,14 @@ window.PetApp = window.PetApp || {};
     // modules degrade to the pre-R3 hard-coded paths below.
     const behaviorApi = (window.PetApp && window.PetApp.behaviorEngine) || null;
     const behaviorPersisted = storage.get('pet.behavior.daily.v1', null);
-    // R9+R23: merge seasonal/holiday + expansion scenes into the dialogue
+    // R23: merge expansion scenes into the dialogue
     // packs by CONCATENATING line arrays per scene (clone per voice so the
-    // source data stays untouched for pack export; a missing extra pack
+    // source data stays untouched; a missing extra pack
     // degrades to the base pool instead of dropping dialogue entirely).
     const mergedDialoguePacks = (() => {
       const base = window.PetApp.dialoguePools ? window.PetApp.dialoguePools.packs : null;
       if (!base) return base;
-      const extras = [window.PetApp.seasonDialogue, window.PetApp.dialogueExpansion]
+      const extras = [window.PetApp.dialogueExpansion]
         .map((d) => (d && d.packs) || null).filter(Boolean);
       const out = {};
       Object.keys(base).forEach((voice) => {
@@ -859,400 +711,13 @@ window.PetApp = window.PetApp || {};
       behaviorAwayHours = Math.max(0, (Date.now() - behaviorPersisted.lastActiveMs) / 3600000);
     }
 
-    // === R8 pet packs: host wiring lives in pack-host.js (R41 verbatim
-    // move). Aliases keep every call site below unchanged;
-    // packVoiceByCharId is read through the module getter (reassigned on
-    // rebuild), packListeners keeps its stable array identity.
-    const packHost = window.PetApp.packHost.createPackHost({
-      storage,
-      behaviorEngine,
-      emitListeners,
-      get activeChar() { return activeChar; }
-    });
-    const packListeners = packHost.packListeners;
-    const getPackSnapshot = packHost.getPackSnapshot;
-    const installPack = packHost.installPack;
-    const setPackEnabled = packHost.setPackEnabled;
-    const uninstallPack = packHost.uninstallPack;
-    const getPackRecord = packHost.getPackRecord;
-    // === R5 status visualization (telegraph station host) ===
-    // Bubble priority queue + agent persistent states live in the pure
-    // status-state-machine; this host only renders commands. The bubble is
-    // display-only this round: it keeps pointer-events:none so the
-    // click-through window never toggles ignore-mouse for it (no flicker);
-    // hover-freeze is computed from the cursor poll position instead.
-    const statusSM = (window.PetApp && window.PetApp.statusStateMachine) || null;
-    let statusState = statusSM ? statusSM.createStatusState() : null;
-    let statusConfig = statusSM
-      ? statusSM.sanitizeStatusConfig(storage.get('statusHook.config', null))
-      : { soundEnabled: false, builtins: { network: true, powerIdle: true } };
-    let statusRecentEvents = statusSM
-      ? statusSM.pruneRecentEvents(storage.get('statusHook.recentEvents', []), Date.now())
-      : [];
-    const statusListeners = [];
-    let statusBubbleEventId = null;
-    let statusSnoozeTimers = [];
-    let statusWakeCooldownUntil = 0;
-    let statusNetTimer = null;
-    let statusNetWasOffline = false;
-    let statusLastTickAt = Date.now();
-    let statusHoverBubble = false;
-    let statusIntervalTimer = null;
-    let statusUnsubs = [];
-
-    function statusEnv() {
-      return {
-        quietMode,
-        focusMode,
-        soundEnabled: Boolean(statusConfig.soundEnabled),
-        characterId: behaviorVoiceId()
-      };
-    }
-
-    function getStatusSnapshot() {
-      const agents = statusState
-        ? Object.keys(statusState.agents).map((k) => Object.assign({}, statusState.agents[k]))
-        : [];
-      agents.sort((a, b) => b.updatedAt - a.updatedAt);
-      return {
-        config: JSON.parse(JSON.stringify(statusConfig)),
-        agents,
-        badges: statusState ? statusState.badges.slice() : [],
-        trayDotColor: statusState ? statusState.trayDotColor : null,
-        recentEvents: statusRecentEvents.slice(),
-        quietMode,
-        focusMode
-      };
-    }
-
-    function emitStatusChanged() {
-      emitListeners(statusListeners, getStatusSnapshot());
-    }
-
-    function syncStatusEnvFlags() {
-      if (IS_ELECTRON && window.desktopPet && typeof window.desktopPet.statusSyncEnvFlags === 'function') {
-        try { window.desktopPet.statusSyncEnvFlags({ quietMode, focusMode }); } catch (_) {}
-      }
-    }
-
-    const STATUS_ICON_GLYPHS = Object.assign(Object.create(null), {
-      star: 'star', badge: 'medal', hat: 'hat', bell: 'bell', coffee: 'coffee', water: 'droplet',
-      wrench: 'wrench', hammer: 'hammer', check: 'check', cross: 'x', question: 'help',
-      bolt: 'bolt', wifi: 'wifi', clock: 'timer', cookie: 'cookie', scroll: 'scroll'
-    });
-
-    function renderStatusBubble(payload) {
-      clearBubbleTimer();
-      statusBubbleEventId = payload.eventId;
-      bubbleEl.className = 'visible status-bubble status-' + (payload.style || 'paper') +
-        (payload.compact ? ' status-compact' : '');
-      bubbleEl.textContent = '';
-      const titleEl = document.createElement('div');
-      titleEl.className = 'status-bubble-title';
-      const glyph = payload.icon ? STATUS_ICON_GLYPHS[payload.icon] : null;
-      if (glyph && window.PetApp.iconSet) titleEl.appendChild(window.PetApp.iconSet.iconSpan(document, glyph, 14)); titleEl.appendChild(document.createTextNode(payload.title || ''));
-      bubbleEl.appendChild(titleEl);
-      if (payload.body) {
-        const bodyEl = document.createElement('div');
-        bodyEl.className = 'status-bubble-body';
-        bodyEl.textContent = payload.body;
-        bubbleEl.appendChild(bodyEl);
-      }
-      updateBubblePosition(true);
-    }
-
-    function hideStatusBubble() {
-      statusBubbleEventId = null;
-      statusHoverBubble = false;
-      bubbleEl.classList.remove('visible');
-      bubbleEl.className = '';
-      resetBubblePositionCache();
-    }
-
-    function applyStatusCommands(commands) {
-      if (!Array.isArray(commands)) return;
-      for (const cmd of commands) {
-        if (!cmd || !cmd.kind) continue;
-        const p = cmd.payload || {};
-        if (cmd.kind === 'SHOW_BUBBLE') {
-          renderStatusBubble(p);
-        } else if (cmd.kind === 'HIDE_BUBBLE') {
-          if (statusBubbleEventId === p.eventId) hideStatusBubble();
-        } else if (cmd.kind === 'TRIGGER_ACTION') {
-          pet.idleTime = 0;
-          if (pet.state === 'nap' && (p.action === 'cheer' || p.action === 'tapBoard')) {
-            wakeFromNap({});
-          }
-          const sz = getSpriteSize();
-          if (p.action === 'cheer') spawnParticles('confetti', prefersReducedMotion ? 3 : 10, pet.x, pet.y - sz * 0.82);
-          else if (p.action === 'tapBoard') spawnParticles('star', prefersReducedMotion ? 1 : 3, pet.x + pet.dir * sz * 0.3, pet.y - sz * 0.8);
-          else if (p.action === 'nudgeCup') spawnParticles('waterDrop', prefersReducedMotion ? 1 : 4, pet.x + pet.dir * sz * 0.2, pet.y - sz * 0.65);
-          else if (p.action === 'checkOff') spawnParticles('check', prefersReducedMotion ? 1 : 2, pet.x + pet.dir * sz * 0.14, pet.y - sz * 0.86);
-          else if (p.action === 'scratch') spawnParticles('sweat', 1, pet.x + pet.dir * sz * 0.24, pet.y - sz * 0.8);
-          else if (p.action === 'salute' || p.action === 'nod' || p.action === 'waveFlag') {
-            spawnParticles('twinkleStar', prefersReducedMotion ? 1 : 3, pet.x, pet.y - sz * 0.85);
-          }
-        } else if (cmd.kind === 'PLAY_SOUND') {
-          if (!quietMode && audio && typeof audio[p.sound] === 'function') audio[p.sound]();
-        } else if (cmd.kind === 'UPDATE_TRAY_DOT') {
-          if (IS_ELECTRON && window.desktopPet && typeof window.desktopPet.statusSetTrayDot === 'function') {
-            try { window.desktopPet.statusSetTrayDot(p.color || null); } catch (_) {}
-          }
-        } else if (cmd.kind === 'SCHEDULE_SNOOZE') {
-          const timer = setTimeout(() => {
-            statusSnoozeTimers = statusSnoozeTimers.filter((t) => t !== timer);
-            if (p.event) ingestStatusEvent(p.event, { log: false });
-          }, Math.max(0, Number(p.delayMs) || 600000));
-          statusSnoozeTimers.push(timer);
-        } else if (cmd.kind === 'OPEN_TOOLBOX') {
-          const tabBtn = document.querySelector(`[data-tab="${p.toolId || 'status-hook'}"]`);
-          if (panel.classList.contains('hidden') && typeof window.PetApp.toggleToolbox === 'function') {
-            window.PetApp.toggleToolbox();
-          }
-          if (tabBtn) tabBtn.click();
-        }
-      }
-    }
-
-    // Defense in depth: the main-process server already validated external
-    // events, but the renderer re-whitelists before anything reaches the
-    // DOM (title/body are only ever assigned via textContent regardless).
-    function sanitizeIncomingStatusEvent(ev) {
-      if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return null;
-      const TYPES = ['focus.start', 'focus.end', 'build.success', 'build.fail', 'download.done',
-        'agent.thinking', 'agent.waiting', 'agent.done', 'agent.error', 'custom'];
-      if (!TYPES.includes(ev.type)) return null;
-      const cleanText = (v, max) => {
-        if (typeof v !== 'string') return null;
-        const s = v.replace(/[\u0000-\u001f\u007f]/g, '').replace(/<[^>]*>/g, '').trim().slice(0, max);
-        return s || null;
-      };
-      const cleanId = (v, fallback) => (typeof v === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(v) && v !== '__proto__' && v !== 'constructor' && v !== 'prototype' ? v : fallback); // R55 F1
-      const action = (ev.action && typeof ev.action === 'object' && !Array.isArray(ev.action)) ? ev.action : {};
-      return {
-        id: typeof ev.id === 'string' && ev.id.length <= 64 ? ev.id : 'evt_' + Math.random().toString(36).slice(2, 14),
-        origin: ev.origin === 'builtin' ? 'builtin' : 'http',
-        type: ev.type,
-        subtype: cleanText(ev.subtype, 32),
-        title: cleanText(ev.title, 60),
-        body: cleanText(ev.body, 200),
-        level: ['info', 'success', 'warn', 'error'].includes(ev.level) ? ev.level : 'info',
-        priority: Number.isInteger(ev.priority) ? Math.max(0, Math.min(3, ev.priority)) : 0,
-        ttl: Number.isFinite(ev.ttl) ? ev.ttl : null,
-        icon: typeof ev.icon === 'string' && STATUS_ICON_GLYPHS[ev.icon] ? ev.icon : null,
-        sound: ['chime', 'woodblock', 'spur'].includes(ev.sound) ? ev.sound : null,
-        source: cleanId(ev.source, 'external'),
-        agentId: cleanId(ev.agentId, ev.type.indexOf('agent.') === 0 ? 'default' : null),
-        dedupeKey: cleanText(ev.dedupeKey, 64),
-        silent: ev.silent === true,
-        action: {
-          kind: 'open_tool',
-          toolId: cleanId(action.toolId, 'status-hook'),
-          snoozable: action.snoozable === true,
-          snoozeCount: Number.isInteger(action.snoozeCount) ? Math.max(0, Math.min(3, action.snoozeCount)) : 0
-        },
-        receivedAt: Number.isFinite(ev.receivedAt) ? ev.receivedAt : Date.now(),
-        suppressedReason: null
-      };
-    }
-
-    function ingestStatusEvent(event, opts) {
-      if (!statusSM || !statusState) return null;
-      const clean = sanitizeIncomingStatusEvent(event);
-      if (!clean) return null;
-      const now = Date.now();
-      const res = statusSM.ingestEvent(statusState, clean, now, statusEnv());
-      statusState = res.nextState;
-      clean.suppressedReason = res.suppressedReason || null;
-      if (!opts || opts.log !== false) {
-        statusRecentEvents = statusSM.appendRecentEvent(statusRecentEvents, clean, now);
-        storage.set('statusHook.recentEvents', statusRecentEvents);
-      }
-      applyStatusCommands(res.commands);
-      emitStatusChanged();
-      wakeLoopNow();
-      return res;
-    }
-
-    function ingestBuiltinStatus(partial) {
-      if (!statusSM) return null;
-      return ingestStatusEvent(statusSM.makeBuiltinEvent(partial, Date.now()));
-    }
-
-    function statusInteraction(interaction) {
-      if (!statusSM || !statusState) return;
-      const res = statusSM.handleBubbleInteraction(statusState, interaction, Date.now(), statusEnv());
-      statusState = res.nextState;
-      applyStatusCommands(res.commands);
-      emitStatusChanged();
-      wakeLoopNow();
-    }
-
-    function statusEnvChanged(prevEnv) {
-      if (!statusSM || !statusState) return;
-      const res = statusSM.onEnvChange(statusState, prevEnv, statusEnv(), Date.now());
-      statusState = res.nextState;
-      applyStatusCommands(res.commands);
-      syncStatusEnvFlags();
-      emitStatusChanged();
-    }
-
-    function tickStatusHost() {
-      if (!statusSM || !statusState) return;
-      const now = Date.now();
-      // State machine deep-clones per tick; 10 ticks/s is plenty for
-      // bubble countdown/preempt (300ms) and agent expiry.
-      if (now - statusLastTickAt < 100) return;
-      const deltaMs = Math.max(0, now - statusLastTickAt);
-      statusLastTickAt = now;
-      // Hover-freeze from cursor position (bubble itself is click-through).
-      if (statusBubbleEventId && cursorKnown) {
-        const rect = bubbleEl.getBoundingClientRect();
-        const inside = pointerX >= rect.left && pointerX <= rect.right &&
-          pointerY >= rect.top && pointerY <= rect.bottom;
-        if (inside !== statusHoverBubble) {
-          statusHoverBubble = inside;
-          statusInteraction({ type: inside ? 'HOVER_ENTER' : 'HOVER_LEAVE' });
-        }
-      }
-      const prevAgentCount = Object.keys(statusState.agents).length;
-      const prevBadgeCount = statusState.badges.length;
-      const res = statusSM.tickStatus(statusState, deltaMs, now, statusEnv());
-      statusState = res.nextState;
-      const membershipChanged =
-        Object.keys(statusState.agents).length !== prevAgentCount ||
-        statusState.badges.length !== prevBadgeCount;
-      if ((res.commands && res.commands.length) || membershipChanged) {
-        applyStatusCommands(res.commands);
-        emitStatusChanged();
-        wakeLoopNow();
-      }
-    }
-
-    function drawStatusOverlay(sz) {
-      if (!statusSM || !statusState) return;
-      const primary = statusSM.getPrimaryAgent(statusState);
-      const badges = statusState.badges || [];
-      if (!primary && badges.length === 0) return;
-      const now = Date.now();
-      const still = prefersReducedMotion || quietMode;
-      ctx.save();
-      if (quietMode) {
-        // Quiet iron rule: one static 8px dot, nothing animated.
-        const color = statusState.trayDotColor || (badges[0] && badges[0].color) || '#E08A4C';
-        ctx.fillStyle = color;
-        ctx.strokeStyle = '#F7EEDD';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(pet.x + sz * 0.42, pet.y - sz * 0.8, 4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-        return;
-      }
-      if (primary) {
-        const hatColors = { thinking: '#3E4A6B', waiting: '#E08A4C', done: '#7A9B6D', error: '#B5543F' };
-        const hat = hatColors[primary.status] || '#3E4A6B';
-        const hx = pet.x;
-        const hy = pet.y - sz * 0.84;
-        const tilt = primary.status === 'error' ? -0.24 : 0;
-        ctx.translate(hx, hy);
-        ctx.rotate(tilt);
-        ctx.fillStyle = hat;
-        ctx.fillRect(-sz * 0.3, -3, sz * 0.6, 5); // brim
-        ctx.fillRect(-sz * 0.19, -sz * 0.13, sz * 0.38, sz * 0.13); // crown
-        ctx.fillStyle = '#F7EEDD';
-        ctx.fillRect(-sz * 0.19, -6, sz * 0.38, 3); // band
-        ctx.rotate(-tilt);
-        ctx.translate(-hx, -hy);
-        if (primary.status === 'thinking') {
-          ctx.fillStyle = '#4A3428';
-          for (let i = 0; i < 3; i++) {
-            const bob = still ? 0 : Math.sin(now / 190 + i * 1.1) * 3;
-            ctx.beginPath();
-            ctx.arc(hx - 14 + i * 14, hy - sz * 0.3 + bob, 3.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else if (primary.status === 'waiting' || primary.status === 'error') {
-          // Held sign board at the pet's side + breathing question bubble.
-          const sx = pet.x + pet.dir * sz * 0.46;
-          const sy = pet.y - sz * 0.58;
-          const sway = still ? 0 : Math.sin(now / 380) * 2;
-          ctx.fillStyle = '#8C6239';
-          ctx.fillRect(sx - 2, sy + 8, 4, 18);
-          ctx.fillStyle = '#F7EEDD';
-          ctx.strokeStyle = primary.status === 'waiting' ? '#E08A4C' : '#B5543F';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.roundRect(sx - 15 + sway, sy - 16, 30, 26, 4);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#4A3428';
-          ctx.font = 'bold 15px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(primary.status === 'waiting' ? '批' : '卡', sx + sway, sy - 2);
-          const alpha = still ? 0.95 : 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(now / 380));
-          ctx.globalAlpha = alpha;
-          ctx.fillStyle = '#F3E3C8';
-          ctx.strokeStyle = '#E08A4C';
-          ctx.beginPath();
-          ctx.arc(hx + sz * 0.34, hy - sz * 0.34, 11, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = '#B5543F';
-          ctx.font = 'bold 14px sans-serif';
-          ctx.fillText('?', hx + sz * 0.34, hy - sz * 0.34 + 1);
-        } else if (primary.status === 'done') {
-          ctx.fillStyle = '#7A9B6D';
-          ctx.font = 'bold 20px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('★', hx + sz * 0.32, hy - sz * 0.3);
-        }
-        const agentCount = Object.keys(statusState.agents).length;
-        if (agentCount >= 2) {
-          ctx.fillStyle = '#F7EEDD';
-          ctx.strokeStyle = '#8C6239';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(pet.x + sz * 0.44, pet.y - 8, 9, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#4A3428';
-          ctx.font = 'bold 11px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(agentCount), pet.x + sz * 0.44, pet.y - 7);
-        }
-      } else if (badges.length > 0) {
-        const badge = badges[badges.length - 1];
-        ctx.fillStyle = badge.color || '#E08A4C';
-        ctx.strokeStyle = '#F7EEDD';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(pet.x + sz * 0.42, pet.y - sz * 0.8, 5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
     let focusStartedAtMs = 0;
     let behaviorTickAccumSec = 0;
     let behaviorPersistTimer = null;
 
     function behaviorVoiceId() {
-      // R8: an enabled pet pack attached to the active character owns
-      // its voice; pack scenes win, missing pools fall back to neutral
-      // inside the behavior engine.
-      if (activeChar && packHost.packVoiceByCharId[activeChar.id]) {
-        return 'pack:' + packHost.packVoiceByCharId[activeChar.id];
-      }
-      if (activeChar && activeChar.id === 'cowboy-panda') return 'tuanzi';
       if (activeChar && activeChar.id === 'pixel-cat') return 'juzi';
-      return 'neutral'; // imported PNG: neutral pool, never a named voice
+      return 'tuanzi';
     }
 
     function behaviorSnapshot(extraEvent) {
@@ -1292,21 +757,13 @@ window.PetApp = window.PetApp || {};
         weekday: now.getDay(),
         focus: focusMode,
         quiet: quietMode,
-        // R4: real three-state values drive DSL conditions + weights.
-        energy: townSnap ? Math.round(townSnap.state.energy) : 60,
-        mood: townSnap ? Math.round(townSnap.state.mood) : 60,
-        bondLevel: townSnap ? townSnap.bondLevel : 0,
-        weightMultipliers: townModifiers() ? townModifiers().multipliers : null,
+        energy: 60, mood: 60, bondLevel: 0, weightMultipliers: null,
         petState,
         edge,
         idleMs: Math.round((pet.idleTime || 0) * 1000),
         awayHours: behaviorAwayHours,
         combo: 0,
-        // R9: env from local date / manual pick / labelled town derivation
-        // (season-env.js); never a weather API.
-        weather: getSeasonEnv() ? getSeasonEnv().weather : 'unknown',
-        season: getSeasonEnv() ? getSeasonEnv().season : '',
-        holiday: getSeasonEnv() && getSeasonEnv().holiday ? getSeasonEnv().holiday.id : '',
+        weather: 'unknown', season: '', holiday: '',
         activePriority,
         event
       };
@@ -1360,1079 +817,6 @@ window.PetApp = window.PetApp || {};
       }
     }
 
-    // === R4 town: three-state nurturing + star bounty economy ===
-    // Pure logic lives in engine/town-engine.js; the host owns timers,
-    // speech gating (quiet/focus via say), the food queue and rendering.
-    // Missing module degrades to pre-R4 behavior everywhere.
-    const townCatalog = (window.PetApp && window.PetApp.townEngine) || null;
-    let townStore = null;
-    let townSnap = null;
-    let townModsCache = null;
-    let townModsCacheAt = 0;
-    let townHeartbeatTimer = null;
-    try {
-      if (townCatalog && typeof townCatalog.createTownStore === 'function') {
-        townStore = townCatalog.createTownStore({
-          storage,
-          now: () => Date.now(),
-          rng: Math.random,
-          getCharId: () => activeChar.id
-        });
-      }
-    } catch (_) { townStore = null; }
-
-    function refreshTownSnap() {
-      townSnap = townStore ? townStore.getSnapshot() : null;
-      townModsCache = null;
-    }
-    function townModifiers() {
-      if (!townStore || !townSnap || !townCatalog) return null;
-      const now = Date.now();
-      if (townModsCache && now - townModsCacheAt < 5000) return townModsCache;
-      try {
-        townModsCache = townCatalog.computeWeightMultipliers(townSnap.state, {
-          hour: new Date().getHours(),
-          patrolling: focusMode,
-          idleLong: (pet.idleTime || 0) > 5400
-        });
-      } catch (_) { townModsCache = null; }
-      townModsCacheAt = now;
-      return townModsCache;
-    }
-    // Badge / bond-level celebrations: delayed so they never overwrite the
-    // tool-completion line, and always through say() (quiet hard gate).
-    function townAnnounce(result) {
-      if (!result || typeof result !== 'object') return;
-      const badges = Array.isArray(result.newBadges) ? result.newBadges : [];
-      badges.forEach((b, i) => {
-        setTimeout(() => {
-          if (quietMode || focusMode) return;
-          say(`解锁徽章「${b.name}」！${b.desc || ''}`, 3600);
-          spawnParticles('twinkleStar', prefersReducedMotion ? 1 : 4, pet.x, pet.y - getSpriteSize() * 0.9);
-        }, 2700 + i * 3800);
-      });
-      if (result.leveledUpTo != null && townCatalog && townCatalog.BOND_LEVELS) {
-        const lvl = townCatalog.BOND_LEVELS[result.leveledUpTo];
-        setTimeout(() => {
-          if (!quietMode && !focusMode && lvl) {
-            say(`亲密度 Lv.${result.leveledUpTo}「${lvl.title}」——搭档，越来越默契了。`, 3800);
-          }
-        }, 2700 + badges.length * 3800);
-      }
-    }
-    // Logical-day rollover: yesterday's completed warrants move to the
-    // town archive (cap 500); active ones stay on the board untouched.
-    function archiveTodosOnRollover() {
-      try {
-        const raw = storage.get('todos', []);
-        if (!Array.isArray(raw)) return;
-        const today = townCatalog ? townCatalog.getLogicalDate(new Date()) : '';
-        const keep = [];
-        const archive = [];
-        for (const t of raw) {
-          if (t && t.done && t.completedAt &&
-              townCatalog && townCatalog.getLogicalDate(new Date(t.completedAt)) !== today) {
-            archive.push(t);
-          } else keep.push(t);
-        }
-        if (archive.length === 0) return;
-        const prev = storage.get('town.archive', []);
-        const prevList = Array.isArray(prev) ? prev : [];
-        const seenIds = new Set(prevList.map((t) => t && t.id));
-        const fresh = archive.filter((t) => !(t && seenIds.has(t.id))); // R55 E5 dedupe
-        const merged = prevList.concat(fresh).slice(-500);
-        storage.set('town.archive', merged);
-        storage.set('todos', keep);
-        // R55 E5: bump a version so an open todo panel reloads instead
-        // of resurrecting archived rows on its next save.
-        storage.set('todos.archiveVersion', (Number(storage.get('todos.archiveVersion', 0)) || 0) + 1);
-      } catch (_) {}
-    }
-    if (townStore) {
-      refreshTownSnap();
-      townStore.subscribe(() => refreshTownSnap());
-      let townStart = null;
-      try { townStart = townStore.startup(); } catch (_) { townStart = null; }
-      if (townStart && townStart.rolledOver) archiveTodosOnRollover();
-      if (townStart && Array.isArray(townStart.generated) && townStart.generated.length > 0) {
-        setTimeout(() => {
-          if (!quietMode && !focusMode && !document.hidden) {
-            say('小镇邮箱有新来信，去工具箱「小镇」页签看看吧~', 4200);
-          }
-        }, 3600);
-      }
-      // 60s heartbeat: decay/regen + rollover, never per-frame.
-      townHeartbeatTimer = setInterval(() => {
-        try {
-          const res = townStore.tick({
-            elapsedMs: 60000,
-            hour: new Date().getHours(),
-            isNapping: pet.state === 'nap',
-            patrolling: focusMode
-          });
-          archiveTodosOnRollover();
-          if (res && res.rolledOver) {
-            // Always-open pet still gets the new day's letter at 04:00.
-            try {
-              const mailRes = townStore.startup();
-              if (mailRes && mailRes.generated && mailRes.generated.length > 0 &&
-                  !quietMode && !focusMode && !document.hidden) {
-                say('小镇邮箱有新来信，去工具箱「小镇」页签看看吧~', 4200);
-              }
-            } catch (_) {}
-          }
-        } catch (_) {}
-      }, 60000);
-      const townBeforeFlush = () => {
-        refundUneatenTownFoods();
-        try { townStore.flush(); } catch (_) {}
-      };
-      if (storage.onBeforeFlush) storage.onBeforeFlush(townBeforeFlush);
-      else window.addEventListener('beforeunload', townBeforeFlush);
-    }
-    function refundUneatenTownFoods() {
-      if (!townStore) return;
-      // R6: food reserved into the snatch skit is not in `foods`; refund
-      // shop food if we exit mid-skit so inventory never evaporates.
-      if (typeof duoPendingFood !== 'undefined' && duoPendingFood) {
-        const k = duoPendingFood.kind;
-        duoPendingFood = null;
-        if (k !== 'apple' && k !== 'bamboo') {
-          try { townStore.refundFeed(k); } catch (_) {}
-        }
-      }
-      for (const f of foods) {
-        if (f.kind !== 'apple' && f.kind !== 'bamboo' && !f.eaten) {
-          try { townStore.refundFeed(f.kind); } catch (_) {}
-          f.eaten = true;
-        }
-      }
-    }
-    function townInteract(type) {
-      if (!townStore) return;
-      try { townAnnounce(townStore.applyInteraction(type)); } catch (_) {}
-    }
-    // Shop food -> existing food queue (MAX_FOOD_QUEUE). Reserve consumes
-    // inventory only when the pet is not full; spawn failure refunds.
-    function feedTownFood(foodId) {
-      if (!townStore) return { ok: false, reason: 'no_town' };
-      if ((typeof duoPendingFood !== 'undefined' && duoPendingFood) ||
-          foods.some((f) => f.kind !== 'apple' && f.kind !== 'bamboo')) {
-        say('先把嘴里这份吃完，下一份在马鞍袋里等着~', 2400);
-        return { ok: false, reason: 'in_flight' };
-      }
-      let res;
-      try { res = townStore.reserveFeed(foodId); } catch (_) { return { ok: false, reason: 'error' }; }
-      if (!res || !res.ok) {
-        if (res && res.reason === 'full_cooldown') {
-          say('肚子圆了，食物先留在马鞍袋里，待会儿再吃~', 2600);
-        }
-        return res || { ok: false, reason: 'error' };
-      }
-      const food = townCatalog && (townCatalog.FOOD_CATALOG || []).find((f) => f.id === foodId);
-      const spawned = spawnFood(foodId, pet.x + (pet.x > W / 2 ? -150 : 150), pet.y - 140);
-      if (!spawned) {
-        try { townStore.refundFeed(foodId); } catch (_) {}
-        return { ok: false, reason: 'queue_full' };
-      }
-      return { ok: true, line: food ? `投喂${food.name}~` : '' };
-    }
-
-    // === R6 duo: lightweight companion FSM + duo-skit director ===
-    // Pure logic lives in engine/duo-engine.js + data/duo-scripts.js +
-    // data/duo-dialogue.js (lines never hard-coded in scripts/host).
-    // Companion reuses spriteRenderer.drawCharacter with a pet-like state
-    // at 0.875 scale; single window/canvas, existing dirty-rect union
-    // extended with the companion box (measured: +16% clear area at
-    // follow distance, far cheaper than a second window/process).
-    // Bond is the SAME R4 town bond: skit unlocks read bondLevel and
-    // completions grant town bond via applyInteraction('duo_skit').
-    // Duo is 100% free (companion layer, never Pro-gated). Default mode
-    // is resident; first summon asks resident-vs-visit once. The summon
-    // shortcut is off by default (IDE/IME surface; R44 opt-in per row
-    // in the wardrobe); summon via menu/station. Dual PNG unsupported in
-    // v1: at most one imported PNG on screen (primary XOR secondary).
-    const duoApi = (window.PetApp && window.PetApp.duoEngine) || null;
-    const duoScriptsData = (window.PetApp && window.PetApp.duoScripts) || null;
-    const duoDialogueData = (window.PetApp && window.PetApp.duoDialogue) || null;
-    let duoDirector = null;
-    try {
-      if (duoApi && duoScriptsData && duoDialogueData &&
-          typeof duoApi.createDuoDirector === 'function') {
-        duoDirector = duoApi.createDuoDirector({
-          scripts: duoScriptsData.scripts || [],
-          lines: duoDialogueData.lines || {},
-          rng: Math.random,
-          persisted: storage.get('duo.state.v1', null)
-        });
-      }
-    } catch (_) { duoDirector = null; }
-    const duoListeners = [];
-    let duoFrame = null;
-    // R7 mischief director state (assigned in the mischief section below;
-    // declared here so duoEnv/update closures can read it safely).
-    let mischiefDirector = null;
-    let mischiefFrame = null;
-    const mischiefListeners = [];
-    let duoChar = null;          // resolved secondary character def
-    let duoPersistTimer = null;
-    let duoPendingEvent = null;  // {name, expiresAt} waiting out focus mode
-    let duoPendingFood = null; // {kind, charId} reserved into feed skit
-    let duoDodgeTimer = null;
-    let duoBootTimer = null;
-    let duoDrag = null;          // companion drag {moved, startX, startY, offX}
-    let duoBubbleTimeout = null;
-    const duoBubbleEl = document.getElementById('duo-bubble');
-    const duoPet = {
-      x: 120, y: getGroundY(), vx: 0, vy: 0, dir: 1, state: 'idle',
-      stateTimer: 3, idleTime: 0, animTime: 0, blinkTimer: 2.4,
-      blinkPhase: -1, blink01: 0, isBlinking: false,
-      squashX: 1, squashY: 1, squashVX: 0, squashVY: 0, bounceCount: 0,
-      hatLagY: 0, isDragging: false, isLifted: false,
-      targetFood: null, eatTimer: 0,
-      spatialKind: '', spatialPhase: 'none', spatialSide: -1,
-      spatialBeat: 0, spatialLegSwing: 0, spatialHatRisk: 0,
-      spatialLazySleep: false, renderRot: 0, pose: null
-    };
-    const DUO_POSE_STATE = {
-      walk: 'walk', run: 'walk', march: 'walk', eat: 'eat', nap: 'nap',
-      petted: 'petted', salute: 'salute', dance: 'dance', drag: 'drag',
-      idle: 'idle', sit: 'idle', stare: 'idle', hop: 'idle', shock: 'idle',
-      look_up: 'idle', groom: 'idle', yawn: 'idle', tailWag: 'idle',
-      highfive: 'salute', nuzzle: 'petted', tug: 'petted', steal: 'idle'
-    };
-    function duoVoiceOf(charDef) {
-      if (charDef && charDef.id === 'cowboy-panda') return 'tuanzi';
-      if (charDef && charDef.id === 'pixel-cat') return 'juzi';
-      return 'neutral';
-    }
-    function duoDefaultSecondaryId() {
-      return activeChar.id === 'pixel-cat' ? 'cowboy-panda' : 'pixel-cat';
-    }
-    function duoResolveChar() {
-      if (!duoDirector) { duoChar = null; return null; }
-      const st = duoDirector.getState();
-      let id = st.secondaryId;
-      const chars = window.PetApp.characters;
-      let def = id ? chars.get(id, showHiddenChars) : null;
-      const bothCustom = def && activeChar && def.isCustom && activeChar.isCustom;
-      if (!def || def.id === activeChar.id || bothCustom || isCharLocked(def)) {
-        id = duoDefaultSecondaryId();
-        def = chars.get(id, true);
-        if (def && st.secondaryId !== id) duoDirector.setSecondaryId(id);
-      }
-      duoChar = def || null;
-      return duoChar;
-    }
-    if (duoDirector) duoResolveChar();
-    function duoEnv() {
-      const now = new Date();
-      return {
-        nowMs: Date.now(),
-        hour: now.getHours(),
-        minute: now.getMinutes(),
-        dateKey: getLocalDateKey(now),
-        quiet: quietMode,
-        focus: focusMode,
-        bondLevel: townSnap ? townSnap.bondLevel : 0,
-        primaryX: pet.x, primaryY: pet.y, primaryDir: pet.dir,
-        primaryState: pet.state,
-        primarySpatial: pet.spatialKind || '',
-        primaryVoice: behaviorVoiceId(),
-        secondaryVoice: duoVoiceOf(duoChar),
-        holiday: (() => { const e = getSeasonEnv(); return e && e.holiday ? e.holiday.id : null; })(),
-        W, groundY: getGroundY(),
-        reducedMotion: prefersReducedMotion,
-        primaryBusy: Boolean(pet.isDragging || pet.isLifted || thunderboltMode ||
-          spatialOwnsPet() || pet.state === 'eat' || pet.state === 'drag' ||
-          (mischiefFrame && mischiefFrame.active) ||
-          (director && director.getGestureState() !== 'idle'))
-      };
-    }
-    function duoPersist() {
-      if (!duoDirector || !duoDirector.isDirty()) return;
-      storage.set('duo.state.v1', duoDirector.exportPersisted());
-      duoDirector.markClean();
-    }
-    function duoEmitChanged() {
-      emitListeners(duoListeners, getDuoSnapshot());
-    }
-    function duoSaySecondary(text, durationMs, theme) {
-      if (!duoBubbleEl || quietMode || !text) return;
-      duoBubbleEl.className = 'duo-bubble visible' + (theme ? ` theme-${theme}` : '');
-      duoBubbleEl.textContent = text;
-      duoPositionBubble();
-      clearTimeout(duoBubbleTimeout);
-      duoBubbleTimeout = setTimeout(() => {
-        duoBubbleEl.classList.remove('visible');
-      }, durationMs || 2400);
-    }
-    function duoPositionBubble() {
-      if (!duoBubbleEl || !duoBubbleEl.classList.contains('visible')) return;
-      const sz = getSpriteSize() * 0.875;
-      const duoAnchor = displayLayout.bubbleAnchor(duoPet.x, duoPet.y, sz, { width: W, height: H }, 110, { lift: 10, minY: 64 });
-      let bx = duoAnchor.x; let by = duoAnchor.y;
-      // Dual-bubble de-overlap: if the primary bubble is up and close,
-      // shift the secondary bubble away horizontally (pure helper).
-      if (bubbleEl.classList.contains('visible') && duoApi &&
-          typeof duoApi.resolveDualBubbleOverlap === 'function') {
-        const pr = bubbleEl.getBoundingClientRect();
-        const sr = duoBubbleEl.getBoundingClientRect();
-        if (pr.width > 0 && sr.width > 0) {
-          const res = duoApi.resolveDualBubbleOverlap(
-            { x: pr.left, y: pr.top, w: pr.width, h: pr.height },
-            { x: bx - sr.width / 2, y: by - sr.height, w: sr.width, h: sr.height },
-            { x: 0, y: 0, width: W, height: H });
-          if (res && res.b) {
-            bx = Math.round(res.b.x + sr.width / 2);
-            by = Math.round(res.b.y + sr.height);
-          }
-        }
-      }
-      duoBubbleEl.style.transform = `translate3d(${bx}px, ${by}px, 0) translate(-50%, -100%)`;
-    }
-    function duoOwnsPrimary() {
-      return Boolean(duoFrame && duoFrame.skit && duoFrame.primaryPatch);
-    }
-    function duoInterrupt(priority) {
-      if (!duoDirector) return { ok: false };
-      let res;
-      try { res = duoDirector.interrupt(priority, Date.now()); }
-      catch (_) { return { ok: false }; }
-      if (res && res.ok && duoFrame) {
-        duoFrame.skit = null;
-        duoFrame.primaryPatch = null;
-        duoFrame.props = [];
-        if (pet.state === 'walk' || pet.state === 'nap') {
-          pet.state = 'idle'; pet.stateTimer = 2.0; pet.y = getGroundY();
-        }
-      }
-      return res;
-    }
-    function duoHandleEvents(events) {
-      for (const ev of events || []) {
-        if (!ev || typeof ev.type !== 'string') continue;
-        if (ev.type === 'skit_end') {
-          // Same R4 bond, never negative; progress gates the grant.
-          if (townStore) {
-            try { townAnnounce(townStore.applyInteraction('duo_skit', { progress: ev.progress })); }
-            catch (_) {}
-          }
-          // R19 journal: only a substantially-played skit enters the atlas.
-          if (townStore && (ev.progress || 0) >= 0.4 && typeof townStore.recordJournal === 'function') {
-            try { townStore.recordJournal('duo', ev.id); } catch (_) {}
-          }
-          if (ev.id === 'skit_feed_snatch' && duoPendingFood) {
-            const pending = duoPendingFood;
-            duoPendingFood = null;
-            if (townStore) {
-              try {
-                if ((ev.progress || 0) >= 0.4) {
-                  const fr = (pending.kind === 'apple' || pending.kind === 'bamboo')
-                    ? townStore.completeBasicFeed(pending.kind, pending.charId)
-                    : townStore.completeFeed(pending.kind, pending.charId);
-                  townAnnounce(fr);
-                } else if (pending.kind !== 'apple' && pending.kind !== 'bamboo') {
-                  // Interrupted before the bite: shop food goes back.
-                  townStore.refundFeed(pending.kind);
-                }
-              } catch (_) {}
-            }
-            spawnParticles('heart', prefersReducedMotion ? 1 : 3, pet.x, pet.y - getSpriteSize() * 0.8);
-          }
-          duoEmitChanged();
-        } else if (ev.type === 'skit_start' || ev.type === 'banter') {
-          duoEmitChanged();
-        } else if (ev.type === 'visit_expiring') {
-          say('串门时间快到啦，搭档要回小镇了——想让它常驻，去「搭档」页签打开常驻同屏（免费）。', 4200);
-        } else if (ev.type === 'dismissed') {
-          if (duoBubbleEl) duoBubbleEl.classList.remove('visible');
-          duoEmitChanged();
-        }
-      }
-    }
-    function stepDuo(dt) {
-      if (!duoDirector) { duoFrame = null; return; }
-      // Pending event (pomodoro finish) fires once focus has lifted.
-      if (duoPendingEvent) {
-        if (Date.now() > duoPendingEvent.expiresAt) duoPendingEvent = null;
-        else if (!focusMode && !quietMode) {
-          const name = duoPendingEvent.name;
-          duoPendingEvent = null;
-          try { duoDirector.notifyEvent(name, Date.now(), duoEnv()); } catch (_) {}
-        }
-      }
-      let frame = null;
-      try { frame = duoDirector.tick(Math.min(100, Math.max(0, dt * 1000)), duoEnv()); }
-      catch (_) { frame = null; }
-      duoFrame = frame;
-      if (!frame) return;
-      const sec = frame.secondary || {};
-      if (sec.visible) {
-        duoPet.x = sec.x; duoPet.y = sec.y;
-        duoPet.dir = sec.dir === -1 ? -1 : 1;
-        duoPet.state = DUO_POSE_STATE[sec.state] || DUO_POSE_STATE[sec.pose] || 'idle';
-        if (duoPet.state === 'eat') duoPet.targetFood = { x: duoPet.x, eaten: false };
-        else duoPet.targetFood = null;
-        duoPet.squashX = Number.isFinite(sec.squashX) ? sec.squashX : 1;
-        duoPet.squashY = Number.isFinite(sec.squashY) ? sec.squashY : 1;
-        duoPet.renderRot = Number.isFinite(sec.rot) ? sec.rot : 0;
-        duoPet.animTime += dt;
-        // Companion blink (continuous envelope, same as primary).
-        if (duoPet.blinkPhase >= 0) {
-          duoPet.blinkPhase += dt;
-          if (duoPet.blinkPhase >= 0.225) {
-            duoPet.blinkPhase = -1; duoPet.blink01 = 0;
-            duoPet.blinkTimer = 2.4 + Math.random() * 3.4;
-          } else {
-            duoPet.blink01 = Math.sin(Math.min(1, duoPet.blinkPhase / 0.225) * Math.PI);
-          }
-        } else {
-          duoPet.blink01 = 0;
-          duoPet.blinkTimer -= dt;
-          if (duoPet.blinkTimer <= 0) duoPet.blinkPhase = 0;
-        }
-        duoPet.isBlinking = duoPet.blink01 > 0.5;
-        // Deform single source: duo-engine tick already applied
-        // computePngDeform into sec.squash/rot (PNG companion included);
-        // host must not multiply a second time.
-      }
-      if (frame.primaryPatch && !pet.isDragging && !pet.isLifted) {
-        const p = frame.primaryPatch;
-        if (Number.isFinite(p.x)) pet.x = Math.min(Math.max(p.x, 55), Math.max(55, W - 55));
-        if (Number.isFinite(p.y)) pet.y = p.y;
-        if (p.dir === 1 || p.dir === -1) pet.dir = p.dir;
-        const mapped = DUO_POSE_STATE[p.state] || DUO_POSE_STATE[p.pose] || 'idle';
-        if (mapped !== 'eat') pet.state = mapped;
-        else if (mapped === 'eat') { pet.state = 'petted'; pet.stateTimer = 0.6; }
-        pet.idleTime = 0;
-        pet.stateTimer = Math.max(pet.stateTimer, 1.2);
-        approachTargetX = null;
-        followWalkActive = false;
-      }
-      for (const b of frame.bubbles || []) {
-        if (!b || !b.text || quietMode) continue;
-        if (b.speaker === 'secondary') duoSaySecondary(b.text, b.durationMs, b.theme);
-        else say(b.text, b.durationMs || 2400);
-      }
-      for (const f of frame.fx || []) {
-        if (!f || quietMode) continue;
-        const type = f.type === 'spark' ? 'star'
-          : (['heart', 'star', 'dust', 'crumb', 'zzz'].includes(f.type) ? f.type : 'star');
-        spawnParticles(type, Math.min(8, f.count || 3), f.x, f.y);
-      }
-      duoHandleEvents(frame.events);
-      if (duoBubbleEl && duoBubbleEl.classList.contains('visible')) duoPositionBubble();
-    }
-    function duoNotify(name) {
-      if (!duoDirector) return { ok: false };
-      if (focusMode && name === 'tool:pomodoro_complete') {
-        duoPendingEvent = { name, expiresAt: Date.now() + 10000 };
-        return { ok: false, reason: 'pending_focus' };
-      }
-      try { return duoDirector.notifyEvent(name, Date.now(), duoEnv()); }
-      catch (_) { return { ok: false }; }
-    }
-    function getDuoSnapshot() {
-      if (!duoDirector) return { available: false };
-      duoResolveChar();
-      const st = duoDirector.getState();
-      const chars = window.PetApp.characters;
-      const candidates = [];
-      for (const id of ['cowboy-panda', 'pixel-cat']) {
-        if (id === activeChar.id) continue;
-        const def = chars.get(id, true);
-        if (def) candidates.push({ id, name: def.name, isCustom: false });
-      }
-      const all = typeof chars.getAll === 'function' ? chars.getAll(false) : [];
-      for (const c of all || []) {
-        if (c && c.id && c.id !== activeChar.id && c.isCustom && !c.proOnly) {
-          candidates.push({ id: c.id, name: c.name || c.id, isCustom: true });
-        }
-      }
-      let catalog = [];
-      try { catalog = duoDirector.getCatalog(townSnap ? townSnap.bondLevel : 0, Date.now()); }
-      catch (_) { catalog = []; }
-      return {
-        available: true,
-        active: Boolean(st.active),
-        phase: duoFrame ? duoFrame.phase : (st.active ? 'follow' : 'off'),
-        mode: st.mode, askedMode: Boolean(st.askedMode),
-        expiresAt: st.expiresAt || null,
-        secondaryId: st.secondaryId,
-        secondaryName: duoChar ? duoChar.name : '',
-        primaryName: activeChar.name,
-        primaryIsCustom: Boolean(activeChar.isCustom),
-        bondLevel: townSnap ? townSnap.bondLevel : 0,
-        bondTitle: townSnap ? townSnap.bondTitle : '',
-        catalog, candidates
-      };
-    }
-    function duoSummon(mode) {
-      if (!duoDirector) return { ok: false, reason: 'unavailable' };
-      duoResolveChar();
-      if (mode === 'resident' || mode === 'visit') duoDirector.setMode(mode, Date.now());
-      const st = duoDirector.getState();
-      const phaseNow = duoFrame ? duoFrame.phase : 'off';
-      if (st.active && phaseNow !== 'leaving' && phaseNow !== 'off') {
-        duoPersist(); duoEmitChanged(); wakeLoopNow(); return { ok: true, mode: st.mode };
-      }
-      let res;
-      try { res = duoDirector.summon(Date.now(), duoEnv()); }
-      catch (_) { res = { ok: false, reason: 'error' }; }
-      if (res && res.ok) {
-        if (!quietMode) audio.happy();
-        spawnParticles('star', prefersReducedMotion ? 1 : 4, duoPet.x, duoPet.y - 90);
-      } else if (res && res.reason === 'screen_too_narrow') {
-        say('当前屏幕太窄，搭档挤不进来啦（需要至少 640px 宽）。', 3200, true);
-      }
-      duoPersist(); duoEmitChanged(); wakeLoopNow();
-      return res || { ok: false };
-    }
-    function duoSetMode(mode) {
-      // Mode-only change (station toggle): never summons a standby pet.
-      if (!duoDirector || (mode !== 'resident' && mode !== 'visit')) {
-        return { ok: false, reason: 'invalid_mode' };
-      }
-      duoDirector.setMode(mode, Date.now());
-      duoPersist(); duoEmitChanged(); wakeLoopNow();
-      return { ok: true, mode };
-    }
-    function duoDismiss() {
-      if (!duoDirector) return { ok: false };
-      let res;
-      try { res = duoDirector.dismiss(Date.now(), 'user'); }
-      catch (_) { res = { ok: false }; }
-      duoPersist(); duoEmitChanged(); wakeLoopNow();
-      return res || { ok: true };
-    }
-    function duoSetSecondary(id) {
-      if (!duoDirector || typeof id !== 'string') return { ok: false, reason: 'invalid' };
-      const def = window.PetApp.characters.get(id, showHiddenChars);
-      if (!def) return { ok: false, reason: 'not_found' };
-      if (def.id === activeChar.id) return { ok: false, reason: 'same_as_primary' };
-      if (def.isCustom && activeChar.isCustom) {
-        say('双导入图同屏还在路上——先让一位内置搭档陪它吧。', 3200, true);
-        return { ok: false, reason: 'dual_png_unsupported' };
-      }
-      if (isCharLocked(def)) return { ok: false, reason: 'locked' };
-      duoDirector.setSecondaryId(id);
-      duoResolveChar();
-      duoPersist(); duoEmitChanged(); wakeLoopNow();
-      return { ok: true };
-    }
-    function duoSwap() {
-      if (!duoDirector) return { ok: false };
-      duoResolveChar();
-      if (!duoChar) return { ok: false, reason: 'no_secondary' };
-      const oldPrimaryId = activeChar.id;
-      const targetId = duoChar.id;
-      if (!api.setCharacter(targetId)) return { ok: false, reason: 'switch_failed' };
-      duoDirector.setSecondaryId(oldPrimaryId);
-      duoResolveChar();
-      duoPersist(); duoEmitChanged(); wakeLoopNow();
-      return { ok: true };
-    }
-    function duoPlaySkit(id) {
-      if (!duoDirector) return { ok: false, reason: 'unavailable' };
-      let res;
-      try { res = duoDirector.playSkit(id, Date.now(), duoEnv(), { manual: true }); }
-      catch (_) { res = { ok: false, reason: 'error' }; }
-      duoPersist(); wakeLoopNow();
-      return res || { ok: false };
-    }
-    function hitTestCompanion(mx, my) {
-      if (!duoDirector || !duoChar || !duoFrame || !duoFrame.secondary ||
-          !duoFrame.secondary.visible) return false;
-      const sr = window.PetApp.spriteRenderer;
-      if (sr && typeof sr.getHitBounds === 'function') {
-        const b = sr.getHitBounds(duoChar, duoPet, userScale * 0.875);
-        return mx >= b.left - 4 && mx <= b.right + 4 && my >= b.top - 4 && my <= b.bottom + 4;
-      }
-      const sz = getSpriteSize() * 0.875;
-      return Math.abs(mx - duoPet.x) <= sz * 0.4 && my >= duoPet.y - sz && my <= duoPet.y + 8;
-    }
-    function drawDuoProps(groundY, glowOnly) {
-      if (!duoFrame || !Array.isArray(duoFrame.props)) return;
-      for (const prop of duoFrame.props) {
-        if (!prop || !prop.id) continue;
-        if (glowOnly !== (prop.id === 'sunset_glow')) continue;
-        const x = prop.x;
-        // Attached props: engine y assumes scale 1; rescale head offset.
-        let y = prop.y;
-        if (prop.attach) {
-          const f = userScale * (prop.attach === 'B' ? 0.875 : 1);
-          y = groundY - (groundY - prop.y) * f;
-        }
-        ctx.save();
-        ctx.globalAlpha = Number.isFinite(prop.alpha) ? prop.alpha : 1;
-        if (prop.rot) { ctx.translate(x, y); ctx.rotate(prop.rot); ctx.translate(-x, -y); }
-        // R48: scale prop geometry with the pet (glow keeps radius).
-        if (prop.id !== 'sunset_glow' && userScale !== 1) { ctx.translate(x, y); ctx.scale(userScale, userScale); ctx.translate(-x, -y); }
-        if (prop.id === 'sheriff_hat') {
-          ctx.fillStyle = '#8a5a33'; ctx.fillRect(x - 26, y - 6, 52, 7);
-          ctx.fillStyle = '#a06a3b'; ctx.fillRect(x - 16, y - 20, 32, 15);
-          ctx.fillStyle = '#4A3428'; ctx.fillRect(x - 16, y - 9, 32, 4);
-          ctx.fillStyle = '#E08A4C'; ctx.fillRect(x - 3, y - 16, 6, 6);
-        } else if (prop.id === 'red_scarf') {
-          ctx.fillStyle = '#B5543F'; ctx.fillRect(x - 18, y - 4, 36, 9);
-          ctx.fillRect(x + 8, y + 4, 8, 18);
-          ctx.fillStyle = '#F7EEDD'; ctx.fillRect(x - 18, y - 1, 36, 2);
-        } else if (prop.id === 'star_biscuit' || prop.id === 'biscuit_half') {
-          ctx.fillStyle = '#d9a05b';
-          ctx.beginPath();
-          if (prop.id === 'biscuit_half') ctx.arc(x, y, 13, Math.PI / 2, Math.PI * 1.5);
-          else ctx.arc(x, y, 13, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#8a5a33';
-          if (prop.id === 'biscuit_half') {
-            // Half-disc redraw (never destination-out on the main canvas:
-            // that punches a transparent hole through shadow/companion).
-            ctx.clearRect(0, 0, 0, 0);
-            ctx.fillStyle = '#d9a05b';
-            ctx.beginPath(); ctx.arc(x, y, 13, Math.PI / 2, Math.PI * 1.5); ctx.fill();
-            ctx.fillStyle = '#8a5a33';
-            ctx.fillRect(x - 7, y - 2, 7, 4);
-          } else {
-            ctx.fillRect(x - 2, y - 7, 4, 14); ctx.fillRect(x - 7, y - 2, 14, 4);
-          }
-        } else if (prop.id === 'food_bowl') {
-          ctx.fillStyle = '#7A9B6D'; ctx.fillRect(x - 20, y - 8, 40, 10);
-          ctx.fillStyle = '#E08A4C'; ctx.fillRect(x - 14, y - 13, 28, 6);
-        } else if (prop.id === 'tumbleweed') {
-          ctx.strokeStyle = '#b08d57'; ctx.lineWidth = 2.5;
-          for (let i = 0; i < 5; i++) {
-            ctx.beginPath();
-            ctx.arc(x, y, 16 - i * 2.5, i * 0.9, i * 0.9 + 4.2);
-            ctx.stroke();
-          }
-        } else if (prop.id === 'sunset_glow') {
-          ctx.drawImage(getGlowSprite('sunset', [[0, 'rgba(224,138,76,0.32)'], [1, 'rgba(224,138,76,0)']]), x - 140, y - 170, 280, 175);
-        }
-        ctx.restore();
-      }
-    }
-    if (duoDirector) {
-      duoPersistTimer = setInterval(duoPersist, 30000);
-      if (storage.onBeforeFlush) storage.onBeforeFlush(duoPersist); else window.addEventListener('beforeunload', duoPersist);
-      // Resident mode: companion auto-enters on launch (free, remembered).
-      const duoBoot = duoDirector.getState();
-      // Respect the last user choice: only auto-enter if the companion
-      // was on screen (resident) when the app closed.
-      if (duoBoot.active && duoBoot.mode === 'resident' && duoBoot.askedMode &&
-          W >= 640) {
-        duoBootTimer = setTimeout(() => { duoBootTimer = null; duoSummon('resident'); }, 1600);
-      }
-    }
-
-    // === R7 mischief mode (wanted mode): opt-in, default off ===
-    // Pure logic in engine/mischief-engine.js + data/mischief-dialogue.js.
-    // Iron rules enforced by the engine and re-checked here: never touches
-    // the real cursor/windows/files (fake cursor is a cartoon prop),
-    // bottom-lane out-and-back acts only, quiet/focus fully suppress,
-    // frequency caps, one-key stop (panel + context menu), click the
-    // actor to shoo. Props are draw-only, never hit targets, so click
-    // through behaviour is unchanged.
-    const mischiefApi = (window.PetApp && window.PetApp.mischiefEngine) || null;
-    const mischiefDialogueData = (window.PetApp && window.PetApp.mischiefDialogue) || null;
-    try {
-      if (mischiefApi && mischiefDialogueData &&
-          typeof mischiefApi.createMischiefDirector === 'function') {
-        mischiefDirector = mischiefApi.createMischiefDirector({
-          lines: mischiefDialogueData.lines || {},
-          persisted: storage.get('mischief.state.v1', null),
-          nowMs: Date.now()
-        });
-      }
-    } catch (_) { mischiefDirector = null; }
-    let mischiefPersistTimer = null;
-    const MISCHIEF_POSE_STATE = {
-      walk: 'walk', run: 'walk', sneak: 'walk', carry: 'walk',
-      pounce: 'walk', dig: 'idle', sit: 'idle', shock: 'idle',
-      hop: 'idle', idle: 'idle'
-    };
-    function mischiefPersist() {
-      if (!mischiefDirector || !mischiefDirector.isDirty()) return;
-      storage.set('mischief.state.v1', mischiefDirector.exportPersisted());
-      mischiefDirector.markClean();
-    }
-    function mischiefEmitChanged() {
-      emitListeners(mischiefListeners, getMischiefSnapshot());
-    }
-    function mischiefActive() {
-      return Boolean(mischiefFrame && mischiefFrame.active);
-    }
-    function mischiefOwnsPrimary() {
-      return Boolean(mischiefFrame && mischiefFrame.active &&
-        (mischiefFrame.actorRole === 'primary' || mischiefFrame.partner));
-    }
-    function mischiefEnv() {
-      const duoSec = duoFrame && duoFrame.secondary;
-      const duoPresent = Boolean(duoDirector && duoChar && duoSec && duoSec.visible);
-      const statusPrimary = (statusSM && statusState)
-        ? statusSM.getPrimaryAgent(statusState) : null;
-      const statusUrgent = Boolean(statusPrimary &&
-        (statusPrimary.status === 'waiting' || statusPrimary.status === 'error'));
-      return {
-        nowMs: Date.now(),
-        dateKey: getLocalDateKey(new Date()),
-        quiet: quietMode,
-        focus: focusMode,
-        hidden: document.hidden,
-        panelOpen: Boolean(panel && !panel.classList.contains('hidden')),
-        menuOpen: Boolean(ctxMenu && !ctxMenu.classList.contains('hidden')),
-        busy: Boolean(pet.isDragging || pet.isLifted || thunderboltMode ||
-          spatialOwnsPet() || pet.state === 'nap' || pet.state === 'eat' ||
-          pet.state === 'drag' || foods.length > 0 || statusUrgent ||
-          (duoFrame && duoFrame.skit) || duoDrag ||
-          (director && director.getGestureState() !== 'idle')),
-        duoPresent,
-        primaryX: pet.x, primaryDir: pet.dir,
-        duoX: duoPet.x,
-        primaryVoice: behaviorVoiceId(),
-        secondaryVoice: duoVoiceOf(duoChar),
-        holiday: (() => { const e = getSeasonEnv(); return e && e.holiday ? e.holiday.id : null; })(),
-        W, groundY: getGroundY(),
-        reducedMotion: prefersReducedMotion,
-        cursorX: pointerX, cursorY: pointerY,
-        cursorRecent: Boolean(cursorKnown &&
-          performance.now() - lastCursorSampleMs < 3000)
-      };
-    }
-    function mischiefApplyPatch(target, patch, isPrimary) {
-      if (!patch) return;
-      if (Number.isFinite(patch.x)) {
-        target.x = Math.min(Math.max(patch.x, 55), Math.max(55, W - 55));
-      }
-      target.y = getGroundY();
-      if (patch.dir === 1 || patch.dir === -1) target.dir = patch.dir;
-      target.state = MISCHIEF_POSE_STATE[patch.pose] || 'idle';
-      if (Number.isFinite(patch.squashX)) target.squashX = patch.squashX;
-      if (Number.isFinite(patch.squashY)) target.squashY = patch.squashY;
-      if (Number.isFinite(patch.rot)) target.renderRot = patch.rot;
-      if (isPrimary) {
-        pet.idleTime = 0;
-        pet.stateTimer = Math.max(pet.stateTimer, 1.2);
-        approachTargetX = null;
-        followWalkActive = false;
-      }
-    }
-    function stepMischief(dt) {
-      if (!mischiefDirector) { mischiefFrame = null; return; }
-      // Host-side hard stops the engine cannot see coming: companion
-      // dismissed mid-act, window shrunk below the lane minimum.
-      if (mischiefActive() && mischiefFrame.actorRole === 'secondary') {
-        const duoSec = duoFrame && duoFrame.secondary;
-        if (!duoDirector || !duoChar || !duoSec || !duoSec.visible) {
-          mischiefDirector.interrupt('duo_gone', Date.now());
-        }
-      }
-      if (mischiefActive() && W < 640) {
-        mischiefDirector.interrupt('narrow', Date.now());
-      }
-      if (mischiefActive() && ((duoFrame && duoFrame.skit) || spatialOwnsPet())) {
-        // A duo skit / spatial trick that started the same frame wins;
-        // the prank yields instead of fighting over the same pet.
-        mischiefDirector.interrupt('busy', Date.now());
-      }
-      let frame = null;
-      try {
-        frame = mischiefDirector.tick(
-          Math.min(100, Math.max(0, dt * 1000)), mischiefEnv());
-      } catch (_) { frame = null; }
-      mischiefFrame = frame;
-      if (!frame) return;
-      if (frame.active && frame.actor) {
-        if (frame.actorRole === 'secondary') {
-          mischiefApplyPatch(duoPet, frame.actor, false);
-          duoPet.animTime += dt;
-          if (frame.partner) mischiefApplyPatch(pet, frame.partner, true);
-        } else {
-          mischiefApplyPatch(pet, frame.actor, true);
-        }
-      }
-      // Duo bubble must follow the mischief actor, not the duo FSM
-      // position stepDuo used before this patch landed.
-      if (duoBubbleEl && duoBubbleEl.classList.contains('visible')) {
-        duoPositionBubble();
-      }
-      for (const b of frame.bubbles || []) {
-        if (!b || !b.text || quietMode) continue;
-        const actorIsSecondary = frame.actorRole === 'secondary';
-        const secondarySpeaks = actorIsSecondary
-          ? b.speaker === 'actor' : b.speaker === 'partner';
-        if (secondarySpeaks) duoSaySecondary(b.text, b.durationMs, 'mischief');
-        else say(b.text, b.durationMs || 2400);
-      }
-      for (const ev of frame.events || []) {
-        if (ev && (ev.type === 'act_start' || ev.type === 'act_end' ||
-            ev.type === 'act_shooed' || ev.type === 'act_interrupted')) {
-          // R19 journal: completed acts only (shooed/interrupted don't count).
-          if (ev.type === 'act_end' && townStore && typeof townStore.recordJournal === 'function') {
-            try { townStore.recordJournal('mischief', ev.id); } catch (_) {}
-          }
-          mischiefPersist();
-          mischiefEmitChanged();
-          wakeLoopNow();
-        }
-      }
-    }
-    function mischiefInterrupt(reason) {
-      if (!mischiefDirector || !mischiefActive()) return;
-      try { mischiefDirector.interrupt(reason || 'host', Date.now()); }
-      catch (_) {}
-      mischiefFrame = null;
-      mischiefPersist();
-      mischiefEmitChanged();
-    }
-    function getMischiefSnapshot() {
-      if (!mischiefDirector || !mischiefApi) return { available: false };
-      const st = mischiefDirector.getState();
-      const cfg = mischiefApi.CONFIG || {};
-      const tier = (cfg.intensities && cfg.intensities[st.intensity]) || null;
-      let suppressedReason = st.suppressedReason || '';
-      try {
-        suppressedReason = mischiefDirector.getSuppression(
-          mischiefEnv(), Date.now()) || suppressedReason;
-      } catch (_) {}
-      const acts = (mischiefApi.ACTS || []).map((a) => ({
-        id: a.id, label: a.label, icon: a.icon,
-        minIntensity: a.minIntensity, desc: a.desc,
-        count: (st.counts && st.counts[a.id]) || 0
-      }));
-      const actDef = acts.find((a) => a.id === st.actId) || null;
-      return {
-        available: true,
-        intensity: st.intensity,
-        confirmed: st.confirmed,
-        active: st.active,
-        actId: st.actId,
-        actLabel: actDef ? actDef.label : '',
-        todayCount: st.todayCount,
-        hourCap: tier ? tier.hourlyCap : 0,
-        dayCap: tier ? tier.dailyCap : 0,
-        nextInMs: st.intensity === 'off' || st.active
-          ? 0 : Math.max(0, (st.nextAtMs || 0) - Date.now()),
-        suppressedReason,
-        counts: st.counts,
-        shooedCount: st.shooedCount,
-        totalCount: st.totalCount,
-        acts
-      };
-    }
-    function mischiefSetIntensity(level, confirmed) {
-      if (!mischiefDirector) return { ok: false, reason: 'unavailable' };
-      let res;
-      try {
-        res = confirmed
-          ? mischiefDirector.confirmAndSetIntensity(level, Date.now())
-          : mischiefDirector.setIntensity(level, Date.now());
-      } catch (_) { return { ok: false, reason: 'error' }; }
-      if (res && res.ok) {
-        mischiefPersist();
-        mischiefEmitChanged();
-        wakeLoopNow();
-      }
-      return res || { ok: false, reason: 'error' };
-    }
-    function mischiefStopAll() {
-      if (!mischiefDirector) return { ok: false, reason: 'unavailable' };
-      let res;
-      try { res = mischiefDirector.stopAll(Date.now()); }
-      catch (_) { return { ok: false, reason: 'error' }; }
-      mischiefFrame = null;
-      mischiefPersist();
-      mischiefEmitChanged();
-      wakeLoopNow();
-      return res || { ok: true };
-    }
-    function mischiefPreview(actId) {
-      if (!mischiefDirector) return { ok: false, reason: 'unavailable' };
-      let res;
-      try { res = mischiefDirector.preview(actId, Date.now(), mischiefEnv()); }
-      catch (_) { return { ok: false, reason: 'error' }; }
-      if (res && res.ok) {
-        mischiefPersist();
-        mischiefEmitChanged();
-        // Preview is clicked inside the toolbox; close it so the act
-        // on the bottom lane is actually visible.
-        if (panel && !panel.classList.contains('hidden')) {
-          panel.classList.add('hidden');
-          if (pillBtn) pillBtn.setAttribute('aria-expanded', 'false');
-        }
-        wakeLoopNow();
-      }
-      return res || { ok: false, reason: 'error' };
-    }
-    function mischiefShoo() {
-      if (!mischiefDirector || !mischiefActive()) return { ok: false };
-      let res;
-      try { res = mischiefDirector.shoo(Date.now()); }
-      catch (_) { return { ok: false }; }
-      if (res && res.ok) {
-        if (res.speech && res.speech.text && !quietMode) {
-          if (mischiefFrame && mischiefFrame.actorRole === 'secondary') {
-            duoSaySecondary(res.speech.text, res.speech.durationMs || 2200, 'mischief');
-          } else {
-            say(res.speech.text, res.speech.durationMs || 2200);
-          }
-        }
-        mischiefFrame = null;
-        mischiefPersist();
-        mischiefEmitChanged();
-        wakeLoopNow();
-      }
-      return res || { ok: false };
-    }
-    function drawMischiefPrints() {
-      if (!mischiefFrame || !Array.isArray(mischiefFrame.prints)) return;
-      if (mischiefFrame.prints.length === 0) return;
-      ctx.save();
-      for (const pr of mischiefFrame.prints) {
-        if (!pr || !(pr.alpha > 0)) continue;
-        ctx.globalAlpha = Math.max(0, Math.min(1, pr.alpha)) * 0.75;
-        ctx.fillStyle = '#8e5329';
-        const ox = Math.round(pr.x);
-        const oy = Math.round(pr.y);
-        const flip = pr.flip ? 1 : -1;
-        if (pr.kind === 'hoof') {
-          ctx.fillRect(ox - 5, oy - 2, 4, 5);
-          ctx.fillRect(ox + 2, oy - 2 + flip, 4, 5);
-        } else {
-          ctx.fillRect(ox - 3, oy - 1, 7, 3);
-          ctx.fillRect(ox + flip * 4 - 1, oy - 4, 3, 3);
-          ctx.fillRect(ox - 1, oy - 5, 3, 3);
-          ctx.fillRect(ox - flip * 4 - 1, oy - 4, 3, 3);
-        }
-      }
-      ctx.restore();
-    }
-    function drawMischiefProps(groundY) {
-      if (!mischiefFrame || !Array.isArray(mischiefFrame.props)) return;
-      for (const prop of mischiefFrame.props) {
-        if (!prop || !prop.id) continue;
-        const x = prop.x;
-        const y = prop.y;
-        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-        if (prop.id === 'tumbleweed') {
-          drawTumbleweed({ x, y, r: 18, rot: prop.rot || 0,
-            alpha: Number.isFinite(prop.alpha) ? prop.alpha : 1 });
-          continue;
-        }
-        ctx.save();
-        ctx.globalAlpha = Number.isFinite(prop.alpha) ? prop.alpha : 1;
-        if (prop.rot) {
-          ctx.translate(x, y); ctx.rotate(prop.rot); ctx.translate(-x, -y);
-        }
-        if (prop.id === 'orange') {
-          ctx.fillStyle = '#E08A4C';
-          ctx.beginPath(); ctx.arc(x, y, 13, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#c96f33';
-          ctx.fillRect(x - 9, y + 5, 18, 4);
-          ctx.fillStyle = '#7A9B6D';
-          ctx.fillRect(x - 2, y - 18, 5, 6);
-          ctx.fillRect(x + 2, y - 20, 9, 4);
-          ctx.fillStyle = '#F7EEDD';
-          ctx.fillRect(x - 7, y - 7, 5, 5);
-        } else if (prop.id === 'wanted_note') {
-          // Parchment poster with the joke text; draw-only, never a
-          // hit target, pinned low in the lane.
-          ctx.fillStyle = '#F7EEDD';
-          ctx.fillRect(x - 48, y - 58, 96, 58);
-          ctx.strokeStyle = '#8a5a33'; ctx.lineWidth = 2;
-          ctx.strokeRect(x - 48, y - 58, 96, 58);
-          ctx.fillStyle = '#B5543F';
-          ctx.fillRect(x - 48, y - 58, 96, 14);
-          ctx.fillStyle = '#F7EEDD';
-          ctx.font = 'bold 10px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('★ 通 缉 令 ★', x, y - 47);
-          ctx.fillStyle = '#4A3428';
-          const note = String(prop.text || '');
-          const perLine = 8;
-          const noteLines = [];
-          for (let i = 0; i < note.length; i += perLine) {
-            noteLines.push(note.slice(i, i + perLine));
-          }
-          ctx.font = noteLines.length > 2 ? '10px sans-serif' : '11px sans-serif';
-          noteLines.slice(0, 3).forEach((line, i) => {
-            ctx.fillText(line, x, y - 30 + i * 13);
-          });
-          ctx.fillStyle = '#8a5a33';
-          ctx.fillRect(x - 3, y - 62, 6, 6);
-        } else if (prop.id === 'sheriff_hat') {
-          ctx.fillStyle = '#8a5a33'; ctx.fillRect(x - 26, y - 6, 52, 7);
-          ctx.fillStyle = '#a06a3b'; ctx.fillRect(x - 16, y - 20, 32, 15);
-          ctx.fillStyle = '#4A3428'; ctx.fillRect(x - 16, y - 9, 32, 4);
-          ctx.fillStyle = '#E08A4C'; ctx.fillRect(x - 3, y - 16, 6, 6);
-        } else if (prop.id === 'cactus') {
-          ctx.fillStyle = '#7A9B6D';
-          ctx.fillRect(x - 11, y - 86, 22, 86);
-          ctx.fillRect(x - 34, y - 62, 14, 11);
-          ctx.fillRect(x - 34, y - 84, 11, 33);
-          ctx.fillRect(x + 20, y - 50, 14, 11);
-          ctx.fillRect(x + 23, y - 68, 11, 29);
-          ctx.fillStyle = '#5d7d53';
-          ctx.fillRect(x - 2, y - 80, 4, 74);
-          ctx.fillRect(x - 30, y - 80, 3, 26);
-          ctx.fillStyle = '#B5543F';
-          ctx.fillRect(x - 5, y - 96, 10, 10);
-        } else if (prop.id === 'fake_cursor') {
-          // Cartoon fake cursor: oversized, orange outline, on a string
-          // to the actor. It is a prop, never the real cursor.
-          const actorX = mischiefFrame.actor ? mischiefFrame.actor.x : x - 60;
-          ctx.strokeStyle = '#4A3428'; ctx.lineWidth = 1.5;
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.moveTo(actorX, groundY - 52);
-          ctx.quadraticCurveTo((actorX + x) / 2, Math.min(y, groundY - 52) - 18, x, y - 6);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.beginPath();
-          ctx.moveTo(x, y - 34);
-          ctx.lineTo(x, y + 2);
-          ctx.lineTo(x + 10, y - 7);
-          ctx.lineTo(x + 17, y + 8);
-          ctx.lineTo(x + 24, y + 4);
-          ctx.lineTo(x + 17, y - 10);
-          ctx.lineTo(x + 30, y - 10);
-          ctx.closePath();
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fill();
-          ctx.strokeStyle = '#E08A4C'; ctx.lineWidth = 3;
-          ctx.stroke();
-        } else if (prop.id === 'saddlebag') {
-          ctx.fillStyle = '#8a5a33';
-          ctx.fillRect(x - 24, y - 30, 48, 30);
-          ctx.fillStyle = '#a06a3b';
-          ctx.fillRect(x - 24, y - 30, 48, 12);
-          ctx.fillStyle = '#4A3428';
-          ctx.fillRect(x - 4, y - 22, 8, 10);
-          ctx.fillStyle = '#E08A4C';
-          ctx.fillRect(x - 2, y - 19, 4, 4);
-        } else if (prop.id === 'sock') {
-          ctx.fillStyle = '#F7EEDD';
-          ctx.fillRect(x - 6, y - 24, 12, 18);
-          ctx.fillRect(x - 6, y - 8, 18, 8);
-          ctx.fillStyle = '#B5543F';
-          ctx.fillRect(x - 6, y - 24, 12, 5);
-          ctx.fillRect(x - 6, y - 15, 12, 3);
-        } else if (prop.id === 'star_badge') {
-          ctx.fillStyle = '#E8B84B';
-          ctx.fillRect(x - 3, y - 16, 6, 32);
-          ctx.fillRect(x - 16, y - 3, 32, 6);
-          ctx.fillRect(x - 11, y - 11, 22, 22);
-          ctx.fillStyle = '#B5543F';
-          ctx.fillRect(x - 3, y - 3, 6, 6);
-        }
-        ctx.restore();
-      }
-    }
-    if (mischiefDirector) {
-      mischiefPersistTimer = setInterval(mischiefPersist, 30000);
-      if (storage.onBeforeFlush) storage.onBeforeFlush(mischiefPersist); else window.addEventListener('beforeunload', mischiefPersist);
-    }
-
     // All deformation assignments go through applySquash: clamp to safe range & zero spring velocity
     // so releasing from any impulse consistently accelerates back toward equilibrium.
     function applySquash(sx, sy) {
@@ -2482,149 +866,8 @@ window.PetApp = window.PetApp || {};
     const foods = [];
     const particles = [];
 
-    const THUNDERBOLT_LINES = [
-      '皮卡——丘——！！',
-      '十万伏特！！',
-      '噼里啪啦！精准命中！',
-      '皮卡皮卡！高压电流发射！',
-      '看招！十万伏特全功率输出！'
-    ];
-
-    function playThunderboltSfx(isSweep = false) {
-      if (quietMode) return;
-      if (!audio || typeof audio.withContext !== 'function') return;
-      if (typeof audio.isMuted === 'function' && audio.isMuted()) return;
-      const nowMs = performance.now();
-      if (nowMs < thunderboltSfxCooldownUntil) return;
-      thunderboltSfxCooldownUntil = nowMs + (isSweep ? 150 : 90);
-
-      audio.withContext((ac) => {
-        const t0 = ac.currentTime;
-        const dur = isSweep ? 0.14 : 0.34;
-
-        // 1. Filtered electric noise crackle
-        const bufSize = Math.floor(ac.sampleRate * dur);
-        const buf = ac.createBuffer(1, bufSize, ac.sampleRate);
-        const ch = buf.getChannelData(0);
-        for (let i = 0; i < bufSize; i++) {
-          const env = Math.pow(1 - i / bufSize, 1.3);
-          const crackle = (Math.random() < 0.12 ? 1.8 : 0.65);
-          ch[i] = (Math.random() * 2 - 1) * env * crackle;
-        }
-        const noise = ac.createBufferSource();
-        noise.buffer = buf;
-
-        const bp = ac.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(isSweep ? 2600 : 3400, t0);
-        bp.frequency.exponentialRampToValueAtTime(700, t0 + dur);
-        bp.Q.value = 1.4;
-
-        const nGain = ac.createGain();
-        nGain.gain.setValueAtTime(isSweep ? 0.12 : 0.22, t0);
-        nGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-
-        noise.connect(bp);
-        bp.connect(nGain);
-        nGain.connect((audio.master && audio.master()) || ac.destination);
-        noise.start(t0);
-
-        // 2. Electric sawtooth zap sweep
-        const osc = ac.createOscillator();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(isSweep ? 480 : 660, t0);
-        osc.frequency.exponentialRampToValueAtTime(120, t0 + dur * 0.9);
-
-        const oGain = ac.createGain();
-        oGain.gain.setValueAtTime(isSweep ? 0.05 : 0.095, t0);
-        oGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur * 0.9);
-
-        osc.connect(oGain);
-        oGain.connect((audio.master && audio.master()) || ac.destination);
-        osc.start(t0);
-        osc.stop(t0 + dur);
-      });
-    }
-
-    // Build jagged lightning polyline between (x1, y1) and (x2, y2)
-    function fireThunderboltAt(tx, ty, isSweep = false) {
-      const sz = getSpriteSize();
-      pet.dir = tx >= pet.x ? 1 : -1;
-      pet.idleTime = 0;
-      pet.state = 'thunderbolt';
-      pet.stateTimer = isSweep ? 0.35 : 0.78;
-
-      if (!isSweep) {
-        applySquash(1.2, 0.82);
-      }
-
-      // Launch from Pikachu's charged cheeks/body
-      const ox = pet.x + pet.dir * sz * 0.16;
-      const oy = pet.y - sz * 0.52;
-      const dist = Math.hypot(tx - ox, ty - oy);
-
-      if (!isSweep && dist < Math.max(44, sz * 0.32)) {
-        // Clicking directly on Pikachu unleashes a 360° radial Discharge burst!
-        const burstCount = 6;
-        const burstRadius = Math.max(130, sz * 1.15);
-        for (let k = 0; k < burstCount; k++) {
-          const ang = (k / burstCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-          const bx = ox + Math.cos(ang) * burstRadius;
-          const by = oy + Math.sin(ang) * burstRadius;
-          const g = buildBoltGeometry(ox, oy, bx, by, false);
-          lightningBolts.push({
-            x1: ox, y1: oy, x2: bx, y2: by,
-            main: g.main, branches: g.branches,
-            isSweep: false, life: 0, maxLife: 0.45, rejitTimer: 0
-          });
-        }
-        impactRings.push({ x: ox, y: oy, maxR: Math.max(84, sz * 0.75), life: 0, maxLife: 0.42 });
-        spawnParticles('electricSpark', 18, ox, oy);
-      } else {
-        const geom = buildBoltGeometry(ox, oy, tx, ty, isSweep);
-        lightningBolts.push({
-          x1: ox,
-          y1: oy,
-          x2: tx,
-          y2: ty,
-          main: geom.main,
-          branches: geom.branches,
-          isSweep,
-          life: 0,
-          maxLife: isSweep ? 0.16 : 0.48,
-          rejitTimer: 0
-        });
-
-        impactRings.push({
-          x: tx,
-          y: ty,
-          maxR: isSweep ? 34 : 68,
-          life: 0,
-          maxLife: isSweep ? 0.24 : 0.42
-        });
-
-        // Explosive pixel electric sparks at impact target + Pikachu cheeks
-        spawnParticles('electricSpark', isSweep ? 5 : 16, tx, ty);
-        spawnParticles('electricSpark', isSweep ? 2 : 6, ox, oy);
-      }
-
-      playThunderboltSfx(isSweep);
-
-      const nowMs = performance.now();
-      if (!isSweep || nowMs >= thunderboltVoiceCooldownUntil) {
-        if (nowMs >= thunderboltVoiceCooldownUntil) {
-          thunderboltVoiceCooldownUntil = nowMs + 2000;
-          say(THUNDERBOLT_LINES[Math.floor(Math.random() * THUNDERBOLT_LINES.length)], 2000, true);
-        }
-      }
-    }
-
-    function emitThunderboltChange() {
-      emitListeners(thunderboltListeners, thunderboltMode);
-    }
-
     // Dirty-rect clearing state (logical px): null forces a full-screen clear on next render
-    // (first frame, post-resize, during/immediately after Thunderbolt full-screen veil).
+    // (first frame, post-resize).
     const DIRTY_PAD = 12;
     let prevDirtyRect = null;
     const floatTrailPts = [];
@@ -2633,47 +876,6 @@ window.PetApp = window.PetApp || {};
     let lastFloatY = null;
     let lastFloatMoveTime = 0;
     let floatTrailIdleFrames = 0;
-
-    function setThunderboltMode(flag) {
-      const next = Boolean(flag);
-      if (thunderboltMode === next) return;
-      thunderboltMode = next;
-      prevDirtyRect = null;
-      thunderboltHolding = false;
-      thunderboltHud.classList.toggle('hidden', !thunderboltMode);
-      stage.classList.toggle('thunderbolt-aiming', thunderboltMode);
-
-      if (thunderboltMode) {
-        abortSpatial('suppress');
-        cancelActivePointer();
-        clearBatch3Motion();
-        if (director) director.emit('sys.thunderbolt.on');
-        thunderboltArmedAt = performance.now() + 90;
-        pet.idleTime = 0;
-        if (pet.state === 'nap' || pet.state === 'walk') pet.state = 'idle';
-        setStageCursor('crosshair');
-        setElectronIgnoreMouse(false, true);
-        spawnParticles('electricSpark', 8);
-        playThunderboltSfx(true);
-        say('十万伏特蓄电完成！鼠标点哪里我就电哪里！（右键或按 ESC 退出）', 3200, true);
-      } else {
-        if (director) director.emit('sys.thunderbolt.off');
-        setStageCursor('default');
-        setElectronIgnoreMouse(true, true);
-        say('皮卡~ 十万伏特收工啦！', 1800, true);
-      }
-      refreshUpdateBanner();
-      emitThunderboltChange();
-      wakeLoopNow();
-    }
-
-    if (btnExitThunderbolt) {
-      btnExitThunderbolt.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setThunderboltMode(false);
-      });
-    }
-
 
     function resizeCanvas() {
       // R24: a display switch is a remap, not a clamp — proportional in
@@ -2688,15 +890,11 @@ window.PetApp = window.PetApp || {};
       stage.width = Math.round(W * dpr); stage.height = Math.round(H * dpr);
       stage.style.width = `${W}px`; stage.style.height = `${H}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.imageSmoothingEnabled = false;
-      displayLayout.remapCast({ pet, duo: duoPet, foods, petOldX },
+      displayLayout.remapCast({ pet, duo: null, foods, petOldX },
         { width: oldW }, { width: W }, oldGroundY, getGroundY());
-      resetBubblePositionCache(); prevDirtyRect = null; holidayPropX = null;
-      if (W < 640 && duoDirector && duoDirector.getState().active) {
-        try { duoDirector.dismiss(Date.now(), 'narrow_screen'); } catch (_) {}
-        duoPersist(); duoEmitChanged();
-      }
+      resetBubblePositionCache(); prevDirtyRect = null;
       if (kind === 'resize') {
-        dodgeMotion = null; approachTargetX = null;
+        dodgeMotion = null; approachTargetX = null; approachTargetDepth = null;
         floatTrailPts.length = 0; lastFloatX = null; lastFloatY = null;
       }
       wakeLoopNow();
@@ -2704,7 +902,7 @@ window.PetApp = window.PetApp || {};
 
     function clearBatch3Motion() {
       dodgeMotion = null;
-      approachTargetX = null;
+      approachTargetX = null; approachTargetDepth = null;
       cursorTrail.length = 0;
     }
 
@@ -2735,12 +933,12 @@ window.PetApp = window.PetApp || {};
         return;
       }
       const hourKey = `${getLocalDateKey(now)}-${now.getHours()}`;
-      // P1-7/P1-8: focus/quiet/hidden/thunderbolt suppress the chime, and the
+      // P1-7/P1-8: focus/quiet/hidden suppress the chime, and the
       // hour key is consumed either way so a suppressed chime never replays
       // late (e.g. after waking from nap or leaving focus mode).
       if (lastChimedHourKey !== hourKey) {
         lastChimedHourKey = hourKey;
-        if (!document.hidden && !quietMode && !focusMode && !thunderboltMode) {
+        if (!document.hidden && !quietMode && !focusMode) {
           const hr = String(now.getHours()).padStart(2, '0');
           emitPetEvent('sys.chime.hour', {
             hour: now.getHours(),
@@ -2775,6 +973,7 @@ window.PetApp = window.PetApp || {};
       if (focusMode) return;
       pet.idleTime = 0;
       emitPetEvent('sys.volume.change', { kind: typeof kind === 'string' ? kind : 'change' });
+      if (isBoneChar() && ensureBoneCat()) boneCat.react('volume-meow');
       wakeLoopNow();
     }
 
@@ -2829,6 +1028,7 @@ window.PetApp = window.PetApp || {};
         rhythmTier: dec.rhythmTier || null,
         fromIdleStage: dec.fromIdleStage || null, menuOpen: false
       });
+      if (isBoneChar() && ensureBoneCat()) boneCat.react(dec.reaction, dec.params);
       if (dec.reaction.indexOf('idle-') !== 0) pet.idleTime = 0;
       wakeLoopNow();
       return Boolean(res && res.accepted);
@@ -2894,7 +1094,6 @@ window.PetApp = window.PetApp || {};
     // armed with a 90s no-input fallback, pulled forward to 1.2s after
     // the first reaction. Replayable from Settings (replayHookDisclosure).
     let globalInputDisclosureTimer = null;
-    let first60InviteTimer = null;
     let first60FailureTimer = null;
     let first60AutostartTimer = null;
     let first60Reacted = false;
@@ -2910,23 +1109,6 @@ window.PetApp = window.PetApp || {};
       const locale = window.PetApp.getUiLocale ? window.PetApp.getUiLocale() : 'zh';
       return fr.first60Copy(key, locale);
     }
-    function ceremonySettled() {
-      const c = storage.get('firstRun.v1', null);
-      return Boolean(c && (c.completedAt || c.skipped || c.startedAt));
-    }
-    // Deferred optional invite: once ever, ignorable forever, never a
-    // form. Skipped entirely if the ceremony was already touched.
-    function scheduleFirst60Invite() {
-      if (first60InviteTimer || ceremonySettled()) return;
-      if (storage.get('first60InviteShown', false)) return;
-      first60InviteTimer = setTimeout(() => {
-        first60InviteTimer = null;
-        if (!started || ceremonySettled()) return;
-        if (quietMode || document.hidden) { scheduleFirst60Invite(); return; }
-        say(first60Text('invite'), 6500, true);
-        storage.set('first60InviteShown', true);
-      }, first60Timing('inviteAfterDisclosureMs', 25000));
-    }
     function maybeGlobalInputDisclosure(delayMs) {
       if (!IS_ELECTRON || !globalInputEnabled) return;
       if (storage.get('globalInputDisclosed', false)) return;
@@ -2939,7 +1121,6 @@ window.PetApp = window.PetApp || {};
         if (quietMode || document.hidden) { maybeGlobalInputDisclosure(4000); return; }
         say('我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。', 5200, true);
         storage.set('globalInputDisclosed', true);
-        scheduleFirst60Invite();
       }, delayMs === undefined ? first60Timing('disclosureFallbackMs', 90000) : delayMs);
     }
     function noteFirstInputReaction() {
@@ -2962,7 +1143,6 @@ window.PetApp = window.PetApp || {};
         if (quietMode || document.hidden) { maybeHookFailureDisclosure(); return; }
         say(first60Text('hookFailure'), 6500, true);
         storage.set('globalInputFailureDisclosed', true);
-        scheduleFirst60Invite();
       }, 2500);
     }
     // Autostart: default off, never asked on first launch. One bubble
@@ -3009,25 +1189,7 @@ window.PetApp = window.PetApp || {};
       const ox = customX !== undefined ? customX : pet.x;
       const oy = customY !== undefined ? customY : pet.y - sz * 0.72;
       for (let i = 0; i < addCount; i++) {
-        const isBat = type === 'bat';
-        const isArcane = type === 'arcane';
-        const isSpark = type === 'electricSpark';
         const isSweat = type === 'sweat';
-        if (isSpark) {
-          const ang = Math.random() * Math.PI * 2;
-          const spd = 95 + Math.random() * 210;
-          particles.push({
-            type,
-            x: ox + (Math.random() - 0.5) * 14,
-            y: oy + (Math.random() - 0.5) * 14,
-            vx: Math.cos(ang) * spd,
-            vy: Math.sin(ang) * spd - 35,
-            life: 0,
-            maxLife: 0.28 + Math.random() * 0.28,
-            size: Math.random() < 0.4 ? 5 : 3
-          });
-          continue;
-        }
         if (isSweat) {
           particles.push({
             type,
@@ -3093,19 +1255,18 @@ window.PetApp = window.PetApp || {};
         }
         particles.push({
           type,
-          x: ox + (Math.random() - 0.5) * (isBat || isArcane ? 64 : 36),
-          y: oy + (Math.random() - 0.5) * (isArcane ? 44 : 20),
-          vx: (Math.random() - 0.5) * (type === 'dust' ? 95 : (isBat ? 78 : 48)),
-          vy: type === 'dust' ? -(25 + Math.random() * 45) : -(34 + Math.random() * (isBat ? 52 : 42)),
+          x: ox + (Math.random() - 0.5) * 36,
+          y: oy + (Math.random() - 0.5) * 20,
+          vx: (Math.random() - 0.5) * (type === 'dust' ? 95 : 48),
+          vy: type === 'dust' ? -(25 + Math.random() * 45) : -(34 + Math.random() * 42),
           life: 0,
-          maxLife: type === 'zzz' ? 1.8 : (isBat ? 1.45 + Math.random() * 0.4 : 1.0 + Math.random() * 0.45),
+          maxLife: type === 'zzz' ? 1.8 : 1.0 + Math.random() * 0.45,
           alphaScale: (extra && Number.isFinite(extra.alphaScale)) ? extra.alphaScale : 1
         });
       }
     }
 
     function startNap(duration = 60, line = null, forceShow = false) {
-      duoInterrupt(1);
       abortSpatial('suppress');
       clearBatch3Motion();
       pet.state = 'nap';
@@ -3217,13 +1378,6 @@ window.PetApp = window.PetApp || {};
         spawnParticles('star', prefersReducedMotion ? 1 : 3, pet.x + pet.dir * sz * 0.32, pet.y - sz * 0.45);
         if (!quietMode && audio && typeof audio.pat === 'function') audio.pat();
       }
-      // R5: built-in tool events also feed the status machine (badge + log
-      // only, silent — the director/behavior line above already spoke).
-      if (name === 'tool.pomodoro.done') duoNotify('tool:pomodoro_complete');
-      if (name === 'tool.water.remind') ingestBuiltinStatus({ type: 'custom', subtype: 'water.remind', source: 'water', silent: true });
-      else if (name === 'tool.water.done') ingestBuiltinStatus({ type: 'custom', subtype: 'water.logged', source: 'water', silent: true });
-      else if (name === 'tool.todo.done') ingestBuiltinStatus({ type: 'custom', subtype: 'todo.done', source: 'todo', silent: true });
-      else if (name === 'sys.chime.hour') ingestBuiltinStatus({ type: 'custom', subtype: 'clock.hourly', source: 'clock', silent: true });
       wakeLoopNow();
       return res;
     }
@@ -3234,35 +1388,21 @@ window.PetApp = window.PetApp || {};
         return false;
       }
       const fx = Math.min(Math.max(x, 60), W - 60);
-      const fy = Math.min(Math.max(y, 60), getGroundY() - 24);
-      // R6: duo present -> feed becomes the snatch skit; the bowl prop
-      // represents the food and town settlement happens on skit_end.
-      if (duoDirector && duoDirector.getState().active && !quietMode && !focusMode && !duoPendingFood) {
-        const duoRes = duoNotify('tool:feed');
-        if (duoRes && duoRes.ok) {
-          duoPendingFood = { kind, charId: activeChar.id };
-          if (pet.state === 'nap') wakeFromNap({ immediate: true });
-          wakeLoopNow();
-          return true;
-        }
-      }
-      foods.push({ kind, x: fx, y: fy, vy: 0, eaten: false });
+      const fy = Math.min(Math.max(y, 60), getNearGroundY() - 24);
+      const fDepth = ground25.depthAtY(fy + 12, getPlane());
+      foods.push({ kind, x: fx, y: fy, vy: 0, eaten: false, depth: fDepth });
       if (!quietMode) audio.pop();
       if (pet.state === 'nap') {
         wakeFromNap({ immediate: true });
       }
       if (kind === 'apple') say('哇！是脆脆的红苹果！', 2200);
       else if (kind === 'bamboo') say('哇！鲜嫩的小竹笋！', 2200);
-      else {
-        const food = townCatalog && (townCatalog.FOOD_CATALOG || []).find((f) => f.id === kind);
-        say(food ? `哇！是${food.name}！` : '哇！好吃的来啦！', 2200);
-      }
+      else say('哇！好吃的来啦！', 2200);
       wakeLoopNow();
       return true;
     }
 
     function triggerAction(actionId, duration = 1.4, particle = 'star', line = null, sfx = 'pop') {
-      duoInterrupt(1);
       abortSpatial('poke');
       clearBatch3Motion();
       if (pet.state === 'nap') wakeFromNap({ immediate: true });
@@ -3276,6 +1416,19 @@ window.PetApp = window.PetApp || {};
       const sfxId = sfx === 'pop' && actionId === 'salute' ? 'salute'
         : sfx === 'pop' && actionId === 'dance' ? 'star' : sfx;
       if (!quietMode && sfxId && typeof audio[sfxId] === 'function') audio[sfxId]();
+      // 2.5D hop: parabola above depth ground; shadow separates.
+      if (actionId === 'jump' && !isBoneChar() && !quietMode &&
+          !pet.isDragging && !pet.isLifted && pet.y >= getGroundY() - 0.5) {
+        pet.vy = -640 * Math.max(0.55, getDepthScale());
+        pet.vx = pet.dir * 60 * getDepthScale();
+        pet.bounceCount = 0;
+      }
+      if (isBoneChar() && ensureBoneCat()) {
+        if (actionId === 'meow') { boneCat.meow(); boneCat.tap(); }
+        else if (actionId === 'salute') boneCat.headTilt(pet.dir);
+        else if (actionId === 'jump') boneCat.jump(pet.dir);
+        else if (actionId === 'roll') boneCat.roll(pet.dir);
+      }
       if (line) say(line, 2800);
       wakeLoopNow();
     }
@@ -3284,8 +1437,8 @@ window.PetApp = window.PetApp || {};
     function fillSpatialEnv(summoned) {
       spatialEnv.W = W;
       spatialEnv.H = H;
-      spatialEnv.groundY = getGroundY();
-      spatialEnv.sz = getSpriteSize();
+      spatialEnv.groundY = getNearGroundY();
+      spatialEnv.sz = getBaseSpriteSize();
       spatialEnv.petX = pet.x;
       spatialEnv.petY = pet.y;
       spatialEnv.quiet = quietMode;
@@ -3293,7 +1446,6 @@ window.PetApp = window.PetApp || {};
       spatialEnv.dragging = pet.isDragging;
       spatialEnv.lifted = pet.isLifted;
       spatialEnv.nap = pet.state === 'nap';
-      spatialEnv.thunderbolt = thunderboltMode;
       spatialEnv.hidden = Boolean(document.hidden);
       spatialEnv.panelOpen = Boolean(panel && !panel.classList.contains('hidden'));
       spatialEnv.menuOpen = Boolean(ctxMenu && !ctxMenu.classList.contains('hidden'));
@@ -3322,17 +1474,7 @@ window.PetApp = window.PetApp || {};
     }
 
     function startSpatial(kind, summoned) {
-      // R6: tumbleweed with duo present may become the duo chase skit.
-      if (kind === 'weed' && duoDirector && duoDirector.getState().active &&
-          !quietMode && !focusMode) {
-        const duoRes = duoNotify('spatial:tumbleweed');
-        if (duoRes && duoRes.ok) { wakeLoopNow(); return true; }
-      }
       if (!spatial || !director) return false;
-      if (mischiefActive()) {
-        if (summoned) say('正演通缉戏呢，等这一出收场~', 2000, true);
-        return false;
-      }
       if (spatial.isActive()) {
         if (summoned) say('正忙着呢，等我玩完这一轮~', 2000, true);
         return false;
@@ -3344,6 +1486,7 @@ window.PetApp = window.PetApp || {};
         return false;
       }
       if (pet.state === 'nap') wakeFromNap({ immediate: true });
+      setPetDepth(0.92); pet.y = getGroundY();
       const env = fillSpatialEnv(summoned);
       // A summoned trick may interrupt walk/idle, never drag/lift/food.
       env.poseBusy = false;
@@ -3359,7 +1502,7 @@ window.PetApp = window.PetApp || {};
         return false;
       }
       clearBatch3Motion();
-      approachTargetX = null;
+      approachTargetX = null; approachTargetDepth = null;
       followWalkActive = false;
       pet.idleTime = 0;
       pet.vx = 0;
@@ -3370,23 +1513,14 @@ window.PetApp = window.PetApp || {};
     }
 
     function tryAutonomousSpatial() {
-      if (!spatial || !director || mischiefActive()) return false;
+      if (!spatial || !director) return false;
       const env = fillSpatialEnv(false);
       const kind = spatial.rollKind(env);
       if (!kind) return false;
-      // R4: sleepy/cozy states climb and chase less (multiplier < 1 gates).
-      const mods = townModifiers();
-      if (mods && mods.multipliers) {
-        const key = kind === 'climb' ? 'wallClimb'
-          : kind === 'hang' ? 'ceilingHang'
-          : kind === 'weed' ? 'tumbleweed' : 'sitEdge';
-        const m = mods.multipliers[key];
-        if (typeof m === 'number' && m < 1 && Math.random() > m) return false;
-      }
       return startSpatial(kind, false);
     }
 
-    // Ambient interruptions (quiet/focus/food/thunderbolt/hidden) degrade an
+    // Ambient interruptions (quiet/focus/food/hidden) degrade an
     // airborne trick to a controlled slide; user grabs cancel outright and
     // engine gravity owns the fall. See spatial-play abort().
     function abortSpatial(reason) {
@@ -3487,7 +1621,7 @@ window.PetApp = window.PetApp || {};
         // user control cancels. Panel/menu opening does not interrupt.
         if (pet.isDragging || pet.isLifted) {
           abortSpatial('drag');
-        } else if (quietMode || focusMode || thunderboltMode || document.hidden) {
+        } else if (quietMode || focusMode || document.hidden) {
           abortSpatial('suppress');
         } else if (foods.length > 0 && !spatialPetFree &&
             spatial.getPhase() !== 'slideDown' && spatial.getPhase() !== 'weedExit') {
@@ -3571,7 +1705,6 @@ window.PetApp = window.PetApp || {};
     }
 
     let shadowSprite = null;
-    let blastSprite = null;
     function getShadowSprite() {
       if (!shadowSprite) {
         const c = document.createElement('canvas');
@@ -3589,33 +1722,15 @@ window.PetApp = window.PetApp || {};
       return shadowSprite;
     }
 
-    function getBlastSprite() {
-      if (!blastSprite) {
-        const c = document.createElement('canvas');
-        c.width = 96;
-        c.height = 96;
-        const bctx = c.getContext('2d');
-        const g = bctx.createRadialGradient(48, 48, 2, 48, 48, 48);
-        g.addColorStop(0, 'rgba(255, 255, 255, 1)');
-        g.addColorStop(0.45, 'rgba(255, 232, 56, 0.8)');
-        g.addColorStop(1, 'rgba(255, 200, 0, 0)');
-        bctx.fillStyle = g;
-        bctx.fillRect(0, 0, 96, 96);
-        blastSprite = c;
-      }
-      return blastSprite;
-    }
-
     // Soft natural elliptical ground shadow using cached radial sprite (zero per-frame gradient alloc)
     function drawSoftGroundShadow(cx, groundY, sz, heightAbove) {
       if (!showShadow) return;
-      const scale = Math.max(0.28, 1 - heightAbove / 420);
-      const rx = Math.max(18, sz * 0.25 * scale);
-      const ry = Math.max(3.5, rx * 0.2);
-      const sy = groundY - ry * 0.7;
+      // Shadow glued to depth ground line; height only shrinks/fades it.
+      const sh = ground25.shadowAt(petDepth, heightAbove, getBaseSpriteSize());
+      const rx = sh.rx, ry = sh.ry, sy = groundY - ry * 0.7;
 
       ctx.save();
-      ctx.globalAlpha = scale;
+      ctx.globalAlpha = sh.alpha;
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(getShadowSprite(), cx - rx, sy - ry, rx * 2, ry * 2);
       ctx.restore();
@@ -3623,21 +1738,24 @@ window.PetApp = window.PetApp || {};
 
     // R1: fading pixel paw print (main pad + three toes), alpha stepped
     // by the pool so the fade reads as pixel-art, not a smooth gradient.
-    function drawPawPrints() {
+    function drawPawPrints(petGroundY, front) {
       if (!pawPrints || pawPrints.count() === 0) return;
       ctx.save();
       ctx.fillStyle = '#8e5329'; // cowboy hat tone
       const list = pawPrints.list;
+      const plane = getPlane();
       for (let i = 0; i < list.length; i++) {
         const pr = list[i];
+        // Depth sort: prints far of the pet draw under it, near prints over.
+        if (petGroundY !== undefined && (pr.y > petGroundY) !== Boolean(front)) continue;
         ctx.globalAlpha = pr.alpha;
-        const ox = Math.round(pr.x);
-        const oy = Math.round(pr.y);
-        const d = pr.dir;
-        ctx.fillRect(ox - 3, oy - 1, 7, 3);              // main pad
-        ctx.fillRect(ox + d * 4 - 1, oy - 4, 3, 3);      // front toe
-        ctx.fillRect(ox + d * 1 - 1, oy - 5, 3, 3);      // middle toe
-        ctx.fillRect(ox - d * 3 - 1, oy - 4, 3, 3);      // back toe
+        const k = ground25.scaleAt(ground25.depthAtY(pr.y, plane));
+        const ox = Math.round(pr.x), oy = Math.round(pr.y), d = pr.dir;
+        const u = Math.max(1, Math.round(3 * k));
+        ctx.fillRect(ox - u, oy - 1, u * 2 + 1, Math.max(1, Math.round(3 * k)));
+        ctx.fillRect(ox + d * 4 * k - 1, oy - 4 * k, u, u);
+        ctx.fillRect(ox + d * 1 * k - 1, oy - 5 * k, u, u);
+        ctx.fillRect(ox - d * 3 * k - 1, oy - 4 * k, u, u);
       }
       ctx.restore();
     }
@@ -3704,221 +1822,11 @@ window.PetApp = window.PetApp || {};
       ctx.restore();
     }
 
-    function townItemById(id) {
-      if (!townCatalog) return null;
-      return (townCatalog.ACCESSORY_CATALOG || []).find((a) => a.id === id) || null;
-    }
-    function drawTownFoodParcel(cx, cy, foodId) {
-      const food = townCatalog && (townCatalog.FOOD_CATALOG || []).find((f) => f.id === foodId);
-      const x = Math.round(cx), y = Math.round(cy);
-      ctx.fillStyle = '#8A6642';
-      ctx.fillRect(x - 13, y - 4, 26, 16);
-      ctx.fillStyle = (food && food.color) || '#E08A4C';
-      ctx.fillRect(x - 13, y - 10, 26, 8);
-      ctx.fillStyle = '#F7EEDD';
-      ctx.fillRect(x - 2, y - 10, 4, 22);
-      ctx.fillRect(x - 13, y + 2, 26, 3);
-    }
-    // Shop wearables: simple storybook shapes anchored to the pet box.
-    // Existing free accessories keep their own renderer channel.
-    function drawTownWearables(sz) {
-      if (!townSnap || !townSnap.inventory) return;
-      const eq = (townSnap.inventory.equippedByChar || {})[activeChar.id] || {};
-      const x = pet.x, ground = pet.y;
-      const u = Math.max(0.7, sz / 110);
-      ctx.save();
-      const hat = eq.hat && townItemById(eq.hat);
-      if (hat) {
-        const hy = ground - sz * 0.98;
-        ctx.fillStyle = hat.color || '#E08A4C';
-        ctx.fillRect(Math.round(x - 30 * u), Math.round(hy), Math.round(60 * u), Math.round(7 * u));
-        ctx.fillRect(Math.round(x - 18 * u), Math.round(hy - 14 * u), Math.round(36 * u), Math.round(15 * u));
-        ctx.fillStyle = '#4A3428';
-        ctx.fillRect(Math.round(x - 18 * u), Math.round(hy - 4 * u), Math.round(36 * u), Math.round(4 * u));
-      }
-      const scarf = eq.scarf && townItemById(eq.scarf);
-      if (scarf) {
-        const sy = ground - sz * 0.66;
-        ctx.fillStyle = scarf.color || '#B5543F';
-        ctx.beginPath();
-        ctx.moveTo(x - 20 * u, sy);
-        ctx.lineTo(x + 20 * u, sy);
-        ctx.lineTo(x + pet.dir * 6 * u, sy + 26 * u);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = 'rgba(247,238,221,0.85)';
-        ctx.fillRect(Math.round(x - 20 * u), Math.round(sy), Math.round(40 * u), Math.round(4 * u));
-      }
-      const badge = eq.badge && townItemById(eq.badge);
-      if (badge) {
-        const bx = x + pet.dir * sz * 0.16, by = ground - sz * 0.52;
-        ctx.fillStyle = badge.color || '#D4AF37';
-        const r = 9 * u;
-        ctx.beginPath();
-        for (let i = 0; i < 10; i++) {
-          const ang = -Math.PI / 2 + i * Math.PI / 5;
-          const rad = i % 2 === 0 ? r : r * 0.45;
-          const px = bx + Math.cos(ang) * rad, py = by + Math.sin(ang) * rad;
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
-      }
-      const prop = eq.prop && townItemById(eq.prop);
-      if (prop) {
-        const px = x + pet.dir * sz * 0.52, py = ground;
-        ctx.fillStyle = prop.color || '#E8A33D';
-        ctx.fillRect(Math.round(px - 9 * u), Math.round(py - 26 * u), Math.round(18 * u), Math.round(26 * u));
-        ctx.fillStyle = '#4A3428';
-        ctx.fillRect(Math.round(px - 11 * u), Math.round(py - 30 * u), Math.round(22 * u), Math.round(5 * u));
-        if (prop.id === 'acc_oil_lantern') {
-          const hour = new Date().getHours();
-          if (hour >= 19 || hour < 7) {
-            ctx.drawImage(getGlowSprite('oil-lantern', [[0, 'rgba(232,163,61,0.35)'], [1, 'rgba(232,163,61,0)']]), px - 44 * u, py - 58 * u, 88 * u, 88 * u);
-          }
-        }
-      }
-      ctx.restore();
-    }
-    function drawTownDecor(groundY) {
-      if (!townSnap || !townSnap.inventory) return;
-      const decors = townSnap.inventory.deskDecors || [];
-      ctx.save();
-      decors.forEach((id, i) => {
-        const item = townItemById(id);
-        if (!item) return;
-        const x = W - 70 - i * 68, y = groundY;
-        ctx.fillStyle = item.color || '#8A6642';
-        if (id === 'acc_cactus_pot') {
-          ctx.fillRect(x - 12, y - 16, 24, 16);
-          ctx.fillStyle = '#7A9B6D';
-          ctx.fillRect(x - 5, y - 44, 10, 30);
-          ctx.fillRect(x - 14, y - 36, 7, 14);
-          ctx.fillRect(x + 7, y - 32, 7, 12);
-          ctx.fillStyle = '#E08A4C';
-          ctx.fillRect(x - 3, y - 50, 6, 6);
-        } else if (id === 'acc_mail_post') {
-          ctx.fillRect(x - 4, y - 34, 8, 34);
-          ctx.fillRect(x - 16, y - 58, 32, 26);
-          ctx.fillStyle = '#F7EEDD';
-          ctx.fillRect(x - 11, y - 50, 22, 4);
-          if (townSnap.unclaimedMail > 0) {
-            ctx.fillStyle = '#B5543F';
-            ctx.fillRect(x + 14, y - 66, 12, 8);
-            ctx.fillRect(x + 14, y - 66, 3, 18);
-          }
-        } else if (id === 'acc_clock_tower') {
-          ctx.fillRect(x - 14, y - 72, 28, 72);
-          ctx.beginPath();
-          ctx.moveTo(x - 18, y - 72); ctx.lineTo(x, y - 90); ctx.lineTo(x + 18, y - 72);
-          ctx.closePath(); ctx.fill();
-          ctx.fillStyle = '#F7EEDD';
-          ctx.beginPath(); ctx.arc(x, y - 56, 10, 0, Math.PI * 2); ctx.fill();
-          const now = new Date();
-          const ha = ((now.getHours() % 12) + now.getMinutes() / 60) / 12 * Math.PI * 2 - Math.PI / 2;
-          const ma = now.getMinutes() / 60 * Math.PI * 2 - Math.PI / 2;
-          ctx.strokeStyle = '#4A3428'; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.moveTo(x, y - 56); ctx.lineTo(x + Math.cos(ha) * 6, y - 56 + Math.sin(ha) * 6); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(x, y - 56); ctx.lineTo(x + Math.cos(ma) * 8, y - 56 + Math.sin(ma) * 8); ctx.stroke();
-        } else if (id === 'acc_wind_vane') {
-          ctx.fillRect(x - 2, y - 56, 4, 56);
-          ctx.fillRect(x - 20, y - 62, 40, 4);
-          ctx.beginPath();
-          ctx.moveTo(x + 20, y - 66); ctx.lineTo(x + 30, y - 60); ctx.lineTo(x + 20, y - 54);
-          ctx.closePath(); ctx.fill();
-          ctx.fillRect(x - 8, y - 76, 14, 10);
-        } else { // wood sign + any future decor
-          ctx.fillRect(x - 3, y - 40, 6, 40);
-          ctx.fillRect(x - 24, y - 62, 48, 24);
-          ctx.fillStyle = '#F7EEDD';
-          ctx.font = 'bold 11px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('落日镇', x, y - 46);
-          ctx.textAlign = 'left';
-        }
-      });
-      ctx.restore();
-    }
-    function drawLightningFX() {
-      if (lightningBolts.length === 0 && impactRings.length === 0) return;
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      // 1. Impact shockwave rings & target flash
-      for (const ring of impactRings) {
-        const prog = ring.life / ring.maxLife;
-        const alpha = Math.max(0, 1 - prog);
-        const r = 8 + ring.maxR * (1 - Math.pow(1 - prog, 2));
-
-        // Bright golden radial blast at target (cached sprite; omitted under reduced-motion)
-        if (!prefersReducedMotion && prog < 0.55) {
-          const blastA = (1 - prog / 0.55) * 0.65;
-          const br = r * 0.9;
-          ctx.save();
-          ctx.globalAlpha = blastA;
-          ctx.imageSmoothingEnabled = true;
-          ctx.drawImage(getBlastSprite(), ring.x - br, ring.y - br, br * 2, br * 2);
-          ctx.restore();
-        }
-
-        // Outer electric ring
-        ctx.strokeStyle = `rgba(255, 224, 48, ${(alpha * 0.9).toFixed(2)})`;
-        ctx.lineWidth = Math.max(1.5, 4.5 * alpha);
-        ctx.beginPath();
-        ctx.arc(ring.x, ring.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Crisp inner white ring
-        ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.85).toFixed(2)})`;
-        ctx.lineWidth = Math.max(1, 2 * alpha);
-        ctx.beginPath();
-        ctx.arc(ring.x, ring.y, r * 0.68, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // 2. Multi-layer jagged Thunderbolt beams
-      for (const b of lightningBolts) {
-        const alpha = Math.max(0, 1 - b.life / b.maxLife);
-        const baseW = b.isSweep ? 0.72 : 1.0;
-
-        // Layer 1: Wide warm electric outer glow
-        ctx.strokeStyle = `rgba(255, 210, 20, ${(alpha * 0.36).toFixed(2)})`;
-        ctx.lineWidth = 17 * baseW * (0.55 + 0.45 * alpha);
-        strokePolyline(b.main);
-
-        // Layer 2: Intense golden-yellow main bolt + forks
-        ctx.strokeStyle = `rgba(255, 238, 64, ${(alpha * 0.95).toFixed(2)})`;
-        ctx.lineWidth = 6.5 * baseW * (0.5 + 0.5 * alpha);
-        strokePolyline(b.main);
-
-        ctx.lineWidth = 3.2 * baseW * alpha;
-        for (const br of b.branches) strokePolyline(br);
-
-        // Layer 3: Blinding white-hot inner core
-        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
-        ctx.lineWidth = 2.6 * baseW * alpha;
-        strokePolyline(b.main);
-
-        ctx.lineWidth = 1.3 * baseW * alpha;
-        for (const br of b.branches) strokePolyline(br);
-
-        // Origin electric burst star at Pikachu
-        const starR = (b.isSweep ? 11 : 18) * alpha;
-        ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(b.x1, b.y1, starR * 0.55, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.restore();
-    }
-
     function enterLiftedFromGesture() {
       const sz = getSpriteSize();
       let headTopOffset = Math.round(sz * 0.82);
       if (window.PetApp.spriteRenderer && typeof window.PetApp.spriteRenderer.getHitBounds === 'function') {
-        const b = window.PetApp.spriteRenderer.getHitBounds(activeChar, pet, userScale);
+        const b = window.PetApp.spriteRenderer.getHitBounds(activeChar, pet, userScale * getDepthScale());
         if (b && Number.isFinite(b.top)) {
           headTopOffset = Math.max(40, Math.min(sz * 1.1, Math.round(pet.y - b.top)));
         }
@@ -3943,11 +1851,6 @@ window.PetApp = window.PetApp || {};
     }
 
     function cancelActivePointer() {
-      if (duoDrag) {
-        duoDrag = null;
-        if (duoDirector) { try { duoDirector.releaseHold(Date.now()); } catch (_) {} }
-      }
-      if (duoDodgeTimer) { clearTimeout(duoDodgeTimer); duoDodgeTimer = null; }
       clearBatch3Motion();
       const prev = director
         ? director.pointerCancel()
@@ -3958,12 +1861,13 @@ window.PetApp = window.PetApp || {};
       pet.dragMoved = false;
       if (wasActive) {
         pet.vx = Math.max(-LIFT_THROW_MAX_VX, Math.min(LIFT_THROW_MAX_VX, pet.vx * 0.25));
+        petVDepth = Math.max(-0.7, Math.min(0.7, pet.vy / getPlane().spanY));
         pet.vy = Math.max(0, Math.min(LIFT_THROW_MAX_VY, pet.vy * 0.25));
         if (pet.state === 'drag' && pet.y >= getGroundY() - 0.5) {
           pet.state = 'idle';
           pet.stateTimer = 2.0;
         }
-        setStageCursor(thunderboltMode ? 'crosshair' : 'default');
+        setStageCursor('default');
         wakeLoopNow();
       }
     }
@@ -3980,13 +1884,13 @@ window.PetApp = window.PetApp || {};
     const nearbyHeuristicOpts = { nearRadius: 200, minDist: 28, nowMs: 0 };
     const directorTickCtx = { reducedMotion: false, blockLift: false, petState: 'idle', vx: 0, vy: 0, animTime: 0, dir: 1, lazy: false, speed: 0 }; // R20 expression signals (mood/energy/focus set per tick)
     // R14 gait speed tracker (duo/mischief/spatial bypass pet.vx).
-    const gaitTracker = window.PetApp.pseudoRig ? window.PetApp.pseudoRig.createSpeedTracker() : null;
+    const gaitTracker = window.PetApp.gait ? window.PetApp.gait.createSpeedTracker() : null;
     const idleVariantOpts = { idleSec: 0, hour: 12 };
     const hatImpulsePayload = { strength: 0, reducedMotion: false };
     const zzzAlphaExtra = { alphaScale: 1 };
 
     function tryDetectNearbyPat(nowMs) {
-      if (!director || quietMode || focusMode || thunderboltMode || pet.isDragging || pet.isLifted) return false;
+      if (!director || quietMode || focusMode || pet.isDragging || pet.isLifted) return false;
       if (pet.state !== 'idle' || dodgeMotion || spatialOwnsPet() || director.getGestureState() !== 'idle') return false;
       if (cursorTrail.length < 4) return false;
       if (hitTestPet(pointerX, pointerY)) return false;
@@ -4008,7 +1912,6 @@ window.PetApp = window.PetApp || {};
     }
 
     function update(dt) {
-      tickStatusHost();
       // R59: typing-stop + idle timeline poll (4Hz is plenty; the
       // vocab engine owns last-input time and stage transitions).
       if (inputVocab && started && !document.hidden) {
@@ -4020,6 +1923,7 @@ window.PetApp = window.PetApp || {};
       }
       const groundY = getGroundY();
       const sz = getSpriteSize();
+      pet.depth = petDepth; pet.depthDir = petDepthDir;
       const nowMs = performance.now();
       pet.animTime += dt;
 
@@ -4034,15 +1938,13 @@ window.PetApp = window.PetApp || {};
         const canGaze = cursorKnown &&
           !quietMode &&
           !focusMode &&
-          !thunderboltMode &&
           !pet.isDragging &&
           !pet.isLifted &&
           (pet.state === 'idle' || pet.state === 'walk' || pet.state === 'climb');
         if (canGaze) {
           const dx = pointerX - pet.x;
           const dy = pointerY - (pet.y - sz * 0.55);
-          const gazeMods = townModifiers();
-          const gazeR = director.config.gazeRadius * (gazeMods ? gazeMods.gazeMultiplier : 1);
+          const gazeR = director.config.gazeRadius;
           if (Math.hypot(dx, dy) < gazeR) {
             gazePayload.dx = dx;
             gazePayload.dy = dy;
@@ -4059,7 +1961,7 @@ window.PetApp = window.PetApp || {};
         stepSpatial(dt, groundY, sz);
         const prevGesture = director.getGestureState();
         directorTickCtx.reducedMotion = prefersReducedMotion;
-        directorTickCtx.blockLift = quietMode || thunderboltMode;
+        directorTickCtx.blockLift = quietMode;
         directorTickCtx.petState = pet.state;
         directorTickCtx.vx = pet.vx;
         directorTickCtx.vy = pet.vy;
@@ -4074,9 +1976,8 @@ window.PetApp = window.PetApp || {};
           Math.abs(pet.x - pet.targetFood.x) > 34) knownSpeed = 135;
         directorTickCtx.speed = Math.max(knownSpeed,
           (pet.state === 'walk' || knownSpeed > 0) ? measuredSpeed : 0);
-        const townModsNow = townModifiers();
-        directorTickCtx.townTailEmotion = townModsNow ? townModsNow.idleTailEmotion : '';
-        directorTickCtx.mood = townSnap ? townSnap.state.mood : 60; directorTickCtx.energy = townSnap ? townSnap.state.energy : 60; directorTickCtx.focus = focusMode;
+        directorTickCtx.townTailEmotion = '';
+        directorTickCtx.mood = 60; directorTickCtx.energy = 60; directorTickCtx.focus = focusMode;
         director.tick(dt, directorTickCtx);
         if (prevGesture === 'pending' && director.getGestureState() === 'lifted') {
           clearBatch3Motion();
@@ -4090,7 +1991,6 @@ window.PetApp = window.PetApp || {};
           approachReq &&
           !quietMode &&
           !focusMode &&
-          !thunderboltMode &&
           !pet.isDragging &&
           !pet.isLifted &&
           !dodgeMotion &&
@@ -4104,6 +2004,7 @@ window.PetApp = window.PetApp || {};
           const nextTarget = Math.min(Math.max(pet.x + approachReq.dir * approachReq.stepDist, lo), hi);
           if (Math.abs(nextTarget - pet.x) >= 6) {
             approachTargetX = nextTarget;
+            approachTargetDepth = petDepth;
             pet.state = 'walk';
             pet.dir = nextTarget >= pet.x ? 1 : -1;
             pet.stateTimer = Math.max(0.25, Math.abs(nextTarget - pet.x) / 66 + 0.05);
@@ -4116,12 +2017,6 @@ window.PetApp = window.PetApp || {};
           tryDetectNearbyPat(nowMs);
         }
       }
-
-      // R6 duo tick: companion FSM + skit director (primary patch wins
-      // over idle/walk below via duoOwnsPrimary branch).
-      stepDuo(dt);
-      stepMischief(dt); // R7: after duo so actor patch wins this frame
-      stepSeasonEnv(dt, groundY); // R9 ambient field + holiday prop anchor
 
       // Continuous blink envelope (close/hold/open eased, secondary-motion);
       // isBlinking kept as derived compat flag for older consumers.
@@ -4147,21 +2042,22 @@ window.PetApp = window.PetApp || {};
 
       for (let i = foods.length - 1; i >= 0; i--) {
         const f = foods[i];
-        if (f.y < groundY - 12) {
+        const fGroundY = ground25.groundYAt(f.depth !== undefined ? f.depth : petDepth, getPlane());
+        if (f.y < fGroundY - 12) {
           f.vy += 900 * dt;
           f.y += f.vy * dt;
-          if (f.y >= groundY - 12) {
-            f.y = groundY - 12;
+          if (f.y >= fGroundY - 12) {
+            f.y = fGroundY - 12;
             f.vy = 0;
           }
         }
       }
 
-      // Priority: food only claims pet from interruptible ground states (never interrupts drag/pending-hold/airborne/thunderbolt/actions)
+      // Priority: food only claims pet from interruptible ground states (never interrupts drag/pending-hold/airborne/actions)
       const isPointerPending = Boolean(director && director.getGestureState() === 'pending');
       const isAirborne = pet.y < groundY || pet.vy < 0;
-      const canChaseFood = !pet.isDragging && !isPointerPending && !isAirborne && !thunderboltMode
-        && !spatialOwnsPet() && !duoOwnsPrimary() && !mischiefOwnsPrimary()
+      const canChaseFood = !pet.isDragging && !isPointerPending && !isAirborne
+        && !spatialOwnsPet()
         && (pet.state === 'idle' || pet.state === 'walk' || pet.state === 'nap');
       if (canChaseFood && foods.length > 0) {
         if (pet.state === 'nap') wakeFromNap({ immediate: true });
@@ -4170,6 +2066,7 @@ window.PetApp = window.PetApp || {};
         pet.eatTimer = 0;
       }
 
+      const boneOwns = stepBoneCat(dt, groundY);
       let contactSquashApplied = false;
 
       if (isPointerPending && !pet.isDragging) {
@@ -4181,36 +2078,36 @@ window.PetApp = window.PetApp || {};
         pet.state = 'drag';
         pet.idleTime = 0;
         if (pet.isLifted) {
-          const minLiftY = Math.max(90, Math.min(liftHeadAnchorOffset, groundY - 12));
-          const maxLiftY = Math.max(minLiftY, groundY - 10);
+          const minLiftY = Math.max(90, Math.min(liftHeadAnchorOffset, getNearGroundY() - 12));
+          const maxLiftY = Math.max(minLiftY, getNearGroundY() - 10);
           const targetX = Math.min(Math.max(pointerX, 55), W - 55);
           const targetY = Math.min(Math.max(pointerY + liftHeadAnchorOffset, minLiftY), maxLiftY);
           const follow = 1 - Math.exp(-dt * 22);
           pet.x += (targetX - pet.x) * follow;
           pet.y += (targetY - pet.y) * follow;
         }
+        // Carrying the pet up/down the screen carries it far/near.
+        setPetDepth(ground25.depthAtY(pet.y, getPlane()));
         if (performance.now() - pet.lastDragTime > 30) {
           const dragDecay = Math.exp(-dt * 12);
           pet.vx *= dragDecay;
           pet.vy *= dragDecay;
         }
         pet.hatLagY = Math.max(-2, Math.min(2, -pet.vy * 0.003));
+      } else if (boneOwns) {
+        // R65: bone-cat motion system owns position (chase/yarn).
       } else if (spatialOwnsPet()) {
         // R1: position/state owned by stepSpatial above (climb/hang/sit/
         // chase). Drop/land hand back to gravity + squash spring below.
         pet.vx = 0;
         pet.vy = 0;
-      } else if (duoOwnsPrimary()) {
-        // R6: duo director owns primary position/pose this frame.
-        pet.vx = 0;
-        pet.vy = 0;
-        pet.bounceCount = 0;
-      } else if (mischiefOwnsPrimary()) {
-        // R7: mischief act owns primary position this frame (lane only).
-        pet.vx = 0;
-        pet.vy = 0;
-        pet.bounceCount = 0;
       } else if (isAirborne) {
+        // Parabola in height, drift in depth when thrown far/near.
+        if (petVDepth !== 0) {
+          setPetDepth(petDepth + petVDepth * dt);
+          petVDepth *= Math.exp(-dt * 1.6);
+          if (Math.abs(petVDepth) < 0.01) petVDepth = 0;
+        }
         pet.vy += 1550 * dt;
         pet.x += pet.vx * dt;
         pet.y += pet.vy * dt;
@@ -4236,8 +2133,8 @@ window.PetApp = window.PetApp || {};
           }
         }
 
-        if (pet.y >= groundY) {
-          pet.y = groundY;
+        if (pet.y >= getGroundY()) {
+          pet.y = getGroundY(); petVDepth = 0;
           const impactVy = Math.abs(pet.vy);
           if (impactVy >= LAND_MIN_IMPACT_VY) {
             const u = Math.min(1, (impactVy - LAND_MIN_IMPACT_VY) / 1120);
@@ -4286,7 +2183,7 @@ window.PetApp = window.PetApp || {};
           }
         }
       } else {
-        pet.y = groundY;
+        pet.y = getGroundY();
         pet.vy = 0;
         pet.bounceCount = 0;
         pet.vx *= Math.pow(0.05, dt);
@@ -4296,11 +2193,11 @@ window.PetApp = window.PetApp || {};
         }
 
         // Follow-cursor mode: steer toward stand-off target; suppressed by
-        // quiet/focus/thunderbolt/drag/lift/nap/eat/dodge (see cursor-follow).
+        // quiet/focus/drag/lift/nap/eat/dodge (see cursor-follow).
         let followSteer = null;
         if (cursorFollow && !cursorFollow.followSuppressed({
           enabled: followCursorEnabled, quiet: quietMode, focus: focusMode,
-          thunderbolt: thunderboltMode, dragging: pet.isDragging, lifted: pet.isLifted,
+          dragging: pet.isDragging, lifted: pet.isLifted,
           pending: isPointerPending, dodging: Boolean(dodgeMotion), state: pet.state,
           hidden: document.hidden || (panel && !panel.classList.contains('hidden')) || (ctxMenu && !ctxMenu.classList.contains('hidden')), cursorKnown, cursorInside: pointerInsideWindow
         }) && foods.length === 0) {
@@ -4309,17 +2206,20 @@ window.PetApp = window.PetApp || {};
             margin: Math.max(58, sz * 0.45), cursorSpeed
           });
         }
-        if (followSteer && followSteer.shouldMove && (pet.state === 'idle' || pet.state === 'walk')) {
+        const followTargetDepth = followSteer ? ground25.followDepthTarget(pointerY, getPlane()) : null;
+        const followDepthGapPx = followSteer ? Math.abs(followTargetDepth - petDepth) * getPlane().spanY : 0;
+        if (followSteer && (followSteer.shouldMove || followDepthGapPx > 26) && (pet.state === 'idle' || pet.state === 'walk')) {
           followWalkActive = true;
           followWalkSpeed = followSteer.speed;
           approachTargetX = followSteer.targetX;
-          pet.dir = followSteer.dir;
+          approachTargetDepth = followTargetDepth;
+          if (Math.abs(followSteer.targetX - pet.x) > 4) pet.dir = followSteer.dir;
           pet.state = 'walk';
           pet.stateTimer = Math.max(pet.stateTimer, 0.6);
           pet.idleTime = 0;
-        } else if (followWalkActive && (!followSteer || !followSteer.shouldMove)) {
+        } else if (followWalkActive && (!followSteer || (!followSteer.shouldMove && followDepthGapPx <= 26))) {
           followWalkActive = false;
-          approachTargetX = null;
+          approachTargetX = null; approachTargetDepth = null;
           if (pet.state === 'walk') { pet.state = 'idle'; pet.stateTimer = 3; }
         }
 
@@ -4344,14 +2244,19 @@ window.PetApp = window.PetApp || {};
             pet.stateTimer = 2;
             pet.eatTimer = 0;
           } else {
-            const dx = pet.targetFood.x - pet.x;
-            if (Math.abs(dx) > 34) {
-              pet.dir = dx >= 0 ? 1 : -1;
-              pet.x += pet.dir * 135 * dt;
+            const foodDepth = pet.targetFood.depth !== undefined ? pet.targetFood.depth : petDepth;
+            const foodDist = ground25.distancePx({ x: pet.x, depth: petDepth },
+              { x: pet.targetFood.x, depth: foodDepth }, getPlane());
+            if (foodDist > 34 * getDepthScale()) {
+              const st = ground25.stepToward({ x: pet.x, depth: petDepth, dir: pet.dir },
+                { x: pet.targetFood.x, depth: foodDepth },
+                ground25.speedAt(petDepth, 135), dt, getPlane());
+              pet.x = st.x; setPetDepth(st.depth); pet.dir = st.dir;
+              petDepthDir = st.depthDir; pet.y = getGroundY();
             } else {
               pet.eatTimer += dt;
               if (pet.eatTimer > 0.35 && Math.random() < dt * 8) {
-                spawnParticles('crumb', 2, pet.targetFood.x, groundY - 18);
+                spawnParticles('crumb', 2, pet.targetFood.x, getGroundY() - 18 * getDepthScale());
               }
               if (pet.eatTimer >= 1.15) {
                 if (!quietMode) audio.eat();
@@ -4361,67 +2266,49 @@ window.PetApp = window.PetApp || {};
                 pet.targetFood.eaten = true;
                 pet.targetFood = null;
                 pet.eatTimer = 0;
-                // R4: shop food applies preference gains; free apple/bamboo
-                // small gains, both under the 30min satiety cooldown.
-                let townFeedLine = '';
-                if (townStore) {
-                  try {
-                    const fr = (eatenKind === 'apple' || eatenKind === 'bamboo')
-                      ? townStore.completeBasicFeed(eatenKind, activeChar.id)
-                      : townStore.completeFeed(eatenKind, activeChar.id);
-                    if (fr && fr.line) townFeedLine = fr.line;
-                    townAnnounce(fr);
-                  } catch (_) {}
-                }
                 if (typeof activeChar.onEatComplete === 'function' && activeChar.onEatComplete(api)) {
                   // Handled by character hook
                 } else {
                   spawnParticles('heart', 4);
                   pet.state = 'petted';
                   pet.stateTimer = 1.4;
-                  say(townFeedLine || getActiveLines().eat || '啊呜~ 真香！', 2600);
+                  say(getActiveLines().eat || '啊呜~ 真香！', 2600);
                 }
               }
             }
           }
         } else if (pet.state === 'walk') {
           if (quietMode || focusMode) {
-            approachTargetX = null;
+            approachTargetX = null; approachTargetDepth = null;
             pet.state = 'idle';
             pet.stateTimer = 4;
           } else {
-            pet.x += pet.dir * (followWalkActive ? followWalkSpeed : 66) * dt;
-            pet.stateTimer -= dt;
-            const margin = Math.max(58, sz * 0.45);
+            // 2.5D locomotion: plane step toward (targetX, targetDepth);
+            // wander / stare / follow share it, facing follows x.
+            const margin = Math.max(48, sz * 0.45);
             const lo = Math.min(margin, W * 0.5);
             const hi = Math.max(lo, W - margin);
-            let flipped = false;
-            if (pet.x < lo) { pet.x = lo; pet.dir = 1; flipped = true; approachTargetX = null; }
-            if (pet.x > hi) { pet.x = hi; pet.dir = -1; flipped = true; approachTargetX = null; }
-            if (flipped && director) {
-              hatImpulsePayload.strength = 0.48;
-              hatImpulsePayload.reducedMotion = prefersReducedMotion;
-              director.emit('pet.hat.impulse', hatImpulsePayload);
+            if (approachTargetX === null) {
+              const wt = ground25.wanderTarget(Math.random, W, margin);
+              approachTargetX = wt.x;
+              approachTargetDepth = wt.depth;
             }
-            const reachedApproach = approachTargetX !== null &&
-              ((pet.dir > 0 && pet.x >= approachTargetX) || (pet.dir < 0 && pet.x <= approachTargetX));
-            if (reachedApproach) {
-              pet.x = Math.min(Math.max(approachTargetX, lo), hi);
-              approachTargetX = null;
-              followWalkActive = false;
+            const baseSpeed = followWalkActive ? followWalkSpeed : 66;
+            const st = ground25.stepToward({ x: pet.x, depth: petDepth, dir: pet.dir },
+              { x: Math.min(Math.max(approachTargetX, lo), hi),
+                depth: approachTargetDepth !== null ? approachTargetDepth : petDepth },
+              ground25.speedAt(petDepth, baseSpeed), dt, getPlane());
+            pet.x = Math.min(Math.max(st.x, lo), hi);
+            setPetDepth(st.depth); pet.dir = st.dir; petDepthDir = st.depthDir;
+            pet.y = getGroundY();
+            pet.stateTimer -= dt;
+            if (st.arrived || (pet.stateTimer <= 0 && !followWalkActive)) {
+              approachTargetX = null; approachTargetDepth = null;
+              followWalkActive = false; petDepthDir = 0;
               pet.state = 'idle';
-              pet.stateTimer = 3 + Math.random() * 2.5;
+              pet.stateTimer = 3 + Math.random() * (st.arrived ? 2.5 : 4);
               if (director) {
-                hatImpulsePayload.strength = 0.4;
-                hatImpulsePayload.reducedMotion = prefersReducedMotion;
-                director.emit('pet.hat.impulse', hatImpulsePayload);
-              }
-            } else if (pet.stateTimer <= 0 && !followWalkActive) {
-              approachTargetX = null;
-              pet.state = 'idle';
-              pet.stateTimer = 3 + Math.random() * 4;
-              if (director) {
-                hatImpulsePayload.strength = 0.55;
+                hatImpulsePayload.strength = st.arrived ? 0.4 : 0.55;
                 hatImpulsePayload.reducedMotion = prefersReducedMotion;
                 director.emit('pet.hat.impulse', hatImpulsePayload);
               }
@@ -4459,13 +2346,10 @@ window.PetApp = window.PetApp || {};
           pet.idleTime += dt;
           pet.stateTimer -= dt;
           const poseBusy = Boolean(pet.pose && (pet.pose.reaction || pet.pose.idleVariant));
-          if (thunderboltMode) {
-            pet.dir = pointerX >= pet.x ? 1 : -1;
-            pet.stateTimer = 2;
-          } else if (pet.idleTime > 26 && !inputVocab && !followCursorEnabled && !focusMode && !quietMode && !poseBusy && !duoOwnsPrimary() && !mischiefOwnsPrimary()) {
+          if (pet.idleTime > 26 && !inputVocab && !followCursorEnabled && !focusMode && !quietMode && !poseBusy) {
             startNap(45 + Math.random() * 45, getActiveLines().nap || '打个盹… Zzz');
           } else {
-            if (behaviorEngine && !quietMode && !isPointerPending && !poseBusy && !duoOwnsPrimary() && !mischiefActive()) {
+            if (behaviorEngine && !quietMode && !isPointerPending && !poseBusy) {
               // R3: 2s decision tick (never per-frame). In focus only the
               // focus-companion behavior can pass the engine filters.
               behaviorTickAccumSec += dt;
@@ -4498,7 +2382,7 @@ window.PetApp = window.PetApp || {};
             } else if (!focusMode && !quietMode && !isPointerPending && !poseBusy && director && director.canTryIdleVariant(pet.idleTime)) {
               idleVariantOpts.idleSec = pet.idleTime;
               idleVariantOpts.hour = new Date().getHours();
-              idleVariantOpts.weightMultipliers = townModifiers() ? townModifiers().multipliers : null;
+              idleVariantOpts.weightMultipliers = null;
               delete idleVariantOpts.variant;
               const vRes = director.tryTriggerIdleVariant(idleVariantOpts);
               if (vRes.accepted) {
@@ -4513,12 +2397,17 @@ window.PetApp = window.PetApp || {};
                 pet.stateTimer = 1.5;
               } else if (!focusMode && !quietMode && typeof activeChar.onIdleCheck === 'function' && activeChar.onIdleCheck(api)) {
                 // Handled by character autonomous idle behavior (e.g., late-night wine sip)
-              } else if (!followCursorEnabled && !focusMode && !quietMode && !duoOwnsPrimary() && tryAutonomousSpatial()) {
+              } else if (!followCursorEnabled && !focusMode && !quietMode && tryAutonomousSpatial()) {
                 // R1 spatial trick started (climb / sit-edge / tumbleweed)
-              } else if (!followCursorEnabled && !focusMode && !quietMode && !duoOwnsPrimary() && Math.random() < 0.65) {
+              } else if (!followCursorEnabled && !focusMode && !quietMode && Math.random() < 0.65) {
+                const wt = ground25.wanderTarget(Math.random, W, Math.max(48, sz * 0.45));
+                approachTargetX = wt.x;
+                approachTargetDepth = wt.depth;
                 pet.state = 'walk';
-                pet.dir = Math.random() < 0.5 ? -1 : 1;
-                pet.stateTimer = 2.2 + Math.random() * 3.5;
+                pet.dir = wt.x >= pet.x ? 1 : -1;
+                const wanderDist = ground25.distancePx({ x: pet.x, depth: petDepth }, wt, getPlane());
+                pet.stateTimer = Math.min(9, Math.max(1.6,
+                  wanderDist / Math.max(20, ground25.speedAt(petDepth, 66)) + 0.4));
               } else {
                 pet.stateTimer = 3 + Math.random() * 3;
               }
@@ -4527,7 +2416,7 @@ window.PetApp = window.PetApp || {};
         }
       }
 
-      maybeSpawnPawPrint(groundY);
+      maybeSpawnPawPrint(getGroundY());
 
       // Spring equilibrium offset for lift / drag / airborne stretch (cleared immediately on ground settle).
       // Skip spring integration on the exact impact contact frame so peak squish renders for one frame.
@@ -4563,45 +2452,6 @@ window.PetApp = window.PetApp || {};
         }
       }
 
-      // Continuous sweeping Thunderbolt when holding left mouse button
-      if (thunderboltMode && thunderboltHolding) {
-        thunderboltHoldTimer += dt;
-        const sweepInterval = prefersReducedMotion ? 0.18 : 0.068;
-        if (thunderboltHoldTimer >= sweepInterval) {
-          thunderboltHoldTimer = 0;
-          fireThunderboltAt(pointerX, pointerY, true);
-        }
-      }
-
-      // Update active lightning bolts & dynamic crackle re-jitter (disabled under reduced-motion)
-      for (let i = lightningBolts.length - 1; i >= 0; i--) {
-        const b = lightningBolts[i];
-        b.life += dt;
-        if (b.life >= b.maxLife) {
-          lightningBolts.splice(i, 1);
-          continue;
-        }
-        if (!prefersReducedMotion) {
-          b.rejitTimer += dt;
-          if (b.rejitTimer >= 0.045) {
-            b.rejitTimer = 0;
-            const ox = pet.x + pet.dir * sz * 0.16;
-            const oy = pet.y - sz * 0.52;
-            b.x1 = ox;
-            b.y1 = oy;
-            const g = buildBoltGeometry(ox, oy, b.x2, b.y2, b.isSweep);
-            b.main = g.main;
-            b.branches = g.branches;
-          }
-        }
-      }
-
-      for (let i = impactRings.length - 1; i >= 0; i--) {
-        const r = impactRings[i];
-        r.life += dt;
-        if (r.life >= r.maxLife) impactRings.splice(i, 1);
-      }
-
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.life += dt;
@@ -4617,37 +2467,8 @@ window.PetApp = window.PetApp || {};
           p.vy += 110 * dt;
         } else if (p.type === 'waterDrop') {
           p.vy += 160 * dt;
-        } else if (p.type === 'electricSpark') {
-          p.vx *= Math.pow(0.18, dt);
-          p.vy += 260 * dt;
         }
       }
-    }
-
-    function drawThunderboltReticle(mx, my, t) {
-      ctx.save();
-      const pulse = 1 + 0.14 * Math.sin(t * 14);
-      const r = 13 * pulse;
-      ctx.strokeStyle = 'rgba(255, 224, 40, 0.92)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(mx, my, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
-      ctx.lineWidth = 1.5;
-      const g = 6;
-      const l = 19;
-      ctx.beginPath();
-      ctx.moveTo(mx - l, my); ctx.lineTo(mx - g, my);
-      ctx.moveTo(mx + g, my); ctx.lineTo(mx + l, my);
-      ctx.moveTo(mx, my - l); ctx.lineTo(mx, my - g);
-      ctx.moveTo(mx, my + g); ctx.lineTo(mx, my + l);
-      ctx.stroke();
-
-      ctx.fillStyle = '#fff566';
-      ctx.fillRect(Math.round(mx - 2), Math.round(my - 2), 4, 4);
-      ctx.restore();
     }
 
     const drawCharOpts = {
@@ -4655,7 +2476,6 @@ window.PetApp = window.PetApp || {};
       isFocus: false,
       accessories: null,
       accessoryAdjust: null,
-      thunderboltReady: false,
       reducedMotion: false
     };
 
@@ -4688,20 +2508,6 @@ window.PetApp = window.PetApp || {};
       const petTopSpan = sz * 2.0 + 90;
       const petBottomY = Math.max(groundY, pet.y) + 48;
       include(pet.x - petHalfW, pet.y - petTopSpan, pet.x + petHalfW, petBottomY);
-      // R6 companion + duo props join the same dirty union (tight box:
-      // companion is 0.875 scale, no accessory halo).
-      if (duoFrame && duoFrame.secondary && duoFrame.secondary.visible) {
-        const dHalf = sz * 0.95 + 46;
-        include(duoPet.x - dHalf, duoPet.y - sz * 1.55 - 46,
-          duoPet.x + dHalf, Math.max(groundY, duoPet.y) + 40);
-        for (const prop of duoFrame.props || []) {
-          if (prop && Number.isFinite(prop.x) && Number.isFinite(prop.y)) {
-            const pr = prop.id === 'sunset_glow' ? 150 : 64;
-            include(prop.x - pr, prop.y - pr - 30, prop.x + pr, prop.y + pr);
-          }
-        }
-      }
-
       // Float preset draws up to 4 lagging afterimages in spriteRenderer while moving
       const isFloat = Boolean(activeChar && activeChar.isStaticSingle && activeChar.motionPreset === 'float');
       if (isFloat) {
@@ -4749,92 +2555,26 @@ window.PetApp = window.PetApp || {};
         include(f.x - 56, f.y - 56, f.x + 56, f.y + 56);
       }
 
-      // R4 desk decor slots (fixed ground slots, bottom-right)
-      if (townSnap && townSnap.inventory && Array.isArray(townSnap.inventory.deskDecors)) {
-        townSnap.inventory.deskDecors.forEach((id, i) => {
-          const dx = W - 70 - i * 68;
-          include(dx - 44, groundY - 96, dx + 44, groundY + 16);
-        });
-      }
-
       if (pawPrints) {
         const prints = pawPrints.list;
         for (let i = 0; i < prints.length; i++) {
           include(prints[i].x - 18, prints[i].y - 14, prints[i].x + 18, prints[i].y + 10);
         }
       }
-      if (mischiefFrame) {
-        for (const prop of mischiefFrame.props || []) {
-          if (prop && Number.isFinite(prop.x) && Number.isFinite(prop.y)) {
-            include(prop.x - 70, prop.y - 84, prop.x + 70, prop.y + 30);
-          }
-        }
-        for (const pr of mischiefFrame.prints || []) {
-          if (pr && Number.isFinite(pr.x) && Number.isFinite(pr.y)) {
-            include(pr.x - 18, pr.y - 14, pr.x + 18, pr.y + 10);
-          }
-        }
-        // Fake-cursor string reaches back to the actor.
-        if (mischiefFrame.active && mischiefFrame.actor) {
-          include(mischiefFrame.actor.x - 40, groundY - 120,
-            mischiefFrame.actor.x + 40, groundY + 16);
-        }
-      }
       if (spatialWeed) {
         const wr = spatialWeed.r + 10;
         include(spatialWeed.x - wr, spatialWeed.y - wr, spatialWeed.x + wr, spatialWeed.y + wr);
+      }
+      if (yarnBall) {
+        const ys = boneScale();
+        const yr = yarnBall.r * ys + 16;
+        include(yarnBall.x * ys - yr, yarnBall.y * ys - yr,
+          yarnBall.x * ys + yr * 2, yarnBall.y * ys + yr);
       }
 
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         include(p.x - 56, p.y - 56, p.x + 56, p.y + 56);
-      }
-
-      // R9 ambient field box + holiday prop + lantern halo join the union.
-      if (ambientField && ambientPlan.total > 0) {
-        const halfW = Math.max(120, Math.min(260, W * 0.28));
-        const cx = Math.max(halfW * 0.4, Math.min(W - halfW * 0.4, pet.x));
-        include(cx - halfW - 20, Math.max(0, groundY - 340), cx + halfW + 20, groundY + 16);
-      }
-      if (holidayPropX !== null) {
-        include(holidayPropX - 56, groundY - 104, holidayPropX + 72, groundY + 16);
-      }
-      const envNow = getSeasonEnv();
-      if (envNow && envNow.nightFactor > 0.02 && seasonPrefs.enabled && !quietMode) {
-        const lr = sz * 1.3;
-        include(pet.x - lr - sz, groundY - sz * 0.4 - lr, pet.x + lr + sz, groundY + 16);
-      }
-
-      for (let i = 0; i < lightningBolts.length; i++) {
-        const b = lightningBolts[i];
-        include(
-          Math.min(b.x1, b.x2) - 72,
-          Math.min(b.y1, b.y2) - 72,
-          Math.max(b.x1, b.x2) + 72,
-          Math.max(b.y1, b.y2) + 72
-        );
-        // Branches can extend >72px past endpoints; include actual polyline vertices too
-        if (b.main) {
-          for (let j = 0; j < b.main.length; j++) {
-            const pt = b.main[j];
-            include(pt.x - 24, pt.y - 24, pt.x + 24, pt.y + 24);
-          }
-        }
-        if (b.branches) {
-          for (let j = 0; j < b.branches.length; j++) {
-            const br = b.branches[j];
-            for (let k = 0; k < br.length; k++) {
-              const pt = br[k];
-              include(pt.x - 24, pt.y - 24, pt.x + 24, pt.y + 24);
-            }
-          }
-        }
-      }
-
-      for (let i = 0; i < impactRings.length; i++) {
-        const r = impactRings[i];
-        const pad = (Number(r.maxR) || 0) + 24;
-        include(r.x - pad, r.y - pad, r.x + pad, r.y + pad);
       }
 
       if (invalid || !Number.isFinite(minX) || !Number.isFinite(maxX)) return null;
@@ -4847,15 +2587,14 @@ window.PetApp = window.PetApp || {};
       if (x2 <= x1 || y2 <= y1) return null;
       return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
     }
-
     function render() {
       const nextDpr = displayLayout.effectiveDpr(window.devicePixelRatio, W, H);
       if (nextDpr !== dpr) resizeCanvas();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       // Clear only previous frame's dirty rect; fall back to full clear on first frame,
-      // post-resize, or while/immediately after Thunderbolt's full-screen veil is active.
-      if (thunderboltMode || !prevDirtyRect) {
+      // post-resize.
+      if (!prevDirtyRect) {
         ctx.clearRect(0, 0, W, H);
       } else {
         ctx.clearRect(prevDirtyRect.x, prevDirtyRect.y, prevDirtyRect.w, prevDirtyRect.h);
@@ -4864,81 +2603,43 @@ window.PetApp = window.PetApp || {};
       prevDirtyRect = null;
       ctx.imageSmoothingEnabled = false;
 
-      // CRITICAL for Windows Electron transparent windows:
-      // Pixels with alpha === 0 are treated as click-through by Windows DWM even when
-      // setIgnoreMouseEvents(false) is set. A 0.012 alpha veil is invisible to human eyes
-      // yet guarantees 100% of screen pixels catch left/right clicks during Thunderbolt mode!
-      if (thunderboltMode) {
-        ctx.fillStyle = 'rgba(255, 238, 110, 0.014)';
-        ctx.fillRect(0, 0, W, H);
-      }
-
       const groundY = getGroundY();
       const sz = getSpriteSize();
-      const floatShadowLift = (activeChar.isStaticSingle && activeChar.motionPreset === 'float') ? 48 * userScale : 0;
-      const heightAbove = Math.max(0, groundY - pet.y) + floatShadowLift;
+      const heightAbove = Math.max(0, groundY - pet.y);
 
-      // Soft natural oval shadow
+      // Soft natural oval shadow, glued to the depth ground line
       drawSoftGroundShadow(pet.x, groundY, sz, heightAbove);
-      drawPawPrints();
-      drawMischiefPrints();
+      drawPawPrints(groundY, false);
       drawTumbleweed(spatialWeed);
       drawSpatialContactCues(sz);
 
-      for (const f of foods) {
-        if (f.kind === 'apple') drawPixelApple(f.x, f.y);
-        else if (f.kind === 'bamboo') drawPixelBamboo(f.x, f.y);
-        else drawTownFoodParcel(f.x, f.y, f.kind);
-      }
-      drawTownDecor(groundY);
-      drawAmbientParticles(); // R9 seasonal field (behind characters)
-      drawHolidayProp(groundY);
-      drawNightLantern(sz, groundY);
-
-      // R6 companion (zIndex 11 default = slightly in front; skits may
-      // flip it). Props under/over handled in drawDuoProps order below.
-      const duoSec = duoFrame && duoFrame.secondary;
-      const duoVisible = Boolean(duoDirector && duoChar && duoSec && duoSec.visible);
-      const duoInFront = !duoSec || (duoSec.zIndex || 11) >= 10;
-      const drawCompanion = () => {
-        if (!duoVisible) return;
-        drawSoftGroundShadow(duoPet.x, groundY, sz * 0.875, Math.max(0, groundY - duoPet.y));
-        window.PetApp.spriteRenderer.drawCharacter(ctx, duoChar, duoPet, {
-          userScale: userScale * 0.875,
-          isFocus: focusMode,
-          accessories: {},
-          accessoryAdjust: null,
-          thunderboltReady: false,
-          reducedMotion: prefersReducedMotion
-        });
+      // Depth sort: far food under pet, near food over, own scale each.
+      const drawFood = (f) => {
+        const k = ground25.scaleAt(f.depth !== undefined ? f.depth : petDepth);
+        ctx.save();
+        ctx.translate(f.x, f.y); ctx.scale(k, k); ctx.translate(-f.x, -f.y);
+        if (f.kind === 'bamboo') drawPixelBamboo(f.x, f.y); else drawPixelApple(f.x, f.y);
+        ctx.restore();
       };
-      if (!duoInFront) drawCompanion();
-      drawDuoProps(groundY, true); // sunset glow behind characters
-      drawCharOpts.userScale = userScale;
+      const foodGroundY = (f) => ground25.groundYAt(f.depth !== undefined ? f.depth : petDepth, getPlane());
+      for (const f of ground25.sortByGroundY(foods, foodGroundY)) if (foodGroundY(f) <= groundY) drawFood(f);
+      drawCharOpts.userScale = userScale * getDepthScale();
       drawCharOpts.isFocus = focusMode;
       drawCharOpts.accessories = getCharAccessories();
       drawCharOpts.accessoryAdjust = getCharAccessoryAdjust(activeChar.id);
-      drawCharOpts.thunderboltReady = thunderboltMode;
       drawCharOpts.reducedMotion = prefersReducedMotion;
+      drawCharOpts.boneCat = isBoneChar() ? ensureBoneCat() : null;
+      drawCharOpts.boneMotion = boneMotionOwns;
       window.PetApp.spriteRenderer.drawCharacter(ctx, activeChar, pet, drawCharOpts);
-      if (duoInFront) drawCompanion();
-      drawDuoProps(groundY, false); // hat/scarf/biscuit in front
-      drawMischiefProps(groundY);
-      drawTownWearables(sz);
-      drawStatusOverlay(sz);
-
-      drawLightningFX();
-      if (thunderboltMode) {
-        drawThunderboltReticle(pointerX, pointerY, pet.animTime);
+      for (const f of ground25.sortByGroundY(foods, foodGroundY)) if (foodGroundY(f) > groundY) drawFood(f);
+      drawPawPrints(groundY, true);
+      if (yarnBall && isBoneChar() && window.PetApp.boneCat) {
+        window.PetApp.boneCat.drawYarnBall(ctx, yarnBall, boneScale());
       }
 
       for (const p of particles) {
         const alpha = Math.max(0, 1 - p.life / p.maxLife);
         if (p.type === 'heart') drawPixelHeart(p.x, p.y, alpha);
-        else if (p.type === 'electricSpark') drawElectricSpark(p, alpha);
-        else if (p.type === 'crimsonHeart') drawCrimsonHeart(p.x, p.y, alpha);
-        else if (p.type === 'bat') drawPixelBat(p.x, p.y, alpha, p.life);
-        else if (p.type === 'arcane') drawArcaneSparkle(p.x, p.y, alpha, p.life);
         else if (p.type === 'star') drawPixelStar(p.x, p.y, alpha);
         else if (p.type === 'zzz') {
           ctx.save();
@@ -5013,11 +2714,7 @@ window.PetApp = window.PetApp || {};
         }
       }
 
-      // Leave prevDirtyRect null while Thunderbolt veil covers the entire screen
-      // so the first frame after exiting Thunderbolt always clears the full viewport.
-      if (!thunderboltMode) {
-        prevDirtyRect = computeDirtyRect(sz, groundY);
-      }
+      prevDirtyRect = computeDirtyRect(sz, groundY);
 
       updateBubblePosition();
     }
@@ -5026,7 +2723,6 @@ window.PetApp = window.PetApp || {};
     let rafId = null;
     let loopTimer = null;
     let onboardingTimer = null;
-    let licenseUnsub = null;
 
     // Progressive first-run onboarding: one hint at a time, advanced only by
     // actually doing the action, persisted per step so an interrupted first
@@ -5040,7 +2736,6 @@ window.PetApp = window.PetApp || {};
     let onboardingRetries = 0;
     let onboardingShownStepId = null;
     let onboardingCongratsPending = false;
-
     function getOnboardingDone() {
       const raw = storage.get('onboardingDoneSteps', null);
       if (Array.isArray(raw)) {
@@ -5053,11 +2748,9 @@ window.PetApp = window.PetApp || {};
       }
       return new Set();
     }
-
     function isOnboardingComplete() {
       return getOnboardingDone().size >= ONBOARDING_STEPS.length;
     }
-
     function scheduleOnboardingHint(delayMs) {
       clearTimeout(onboardingTimer);
       onboardingTimer = setTimeout(() => {
@@ -5084,7 +2777,6 @@ window.PetApp = window.PetApp || {};
         say(window.PetApp.getUiLocale && window.PetApp.getUiLocale() === 'en' ? next.hintEn : next.hint, 6500, true);
       }, Math.max(0, delayMs || 0));
     }
-
     function completeOnboardingStep(id, hintDelayMs) {
       // R57: legacy greet/menu completions finish the one sentence.
       if (id === 'greet' || id === 'menu') id = 'welcome';
@@ -5124,7 +2816,6 @@ window.PetApp = window.PetApp || {};
       const date = now instanceof Date ? now : new Date();
       const todayKey = getLocalDateKey(date);
       const todayNum = parseLocalDateDayNum(todayKey);
-
       const rawFirst = storage.get(DAILY_KEYS.firstDate, null);
       const rawLastOpen = storage.get(DAILY_KEYS.lastOpenDate, null);
       const rawShown = storage.get(DAILY_KEYS.lastShownDate, null);
@@ -5350,26 +3041,10 @@ window.PetApp = window.PetApp || {};
           hasSlowParticles = true;
         } else { hasActiveParticles = true; break; }
       }
-      // R6 duo frame tiers, but never throttle primary physics/drag:
-      // airborne, spatial, foods, companion drag stay full-rate below.
-      if (mischiefFrame && mischiefFrame.active && !quietMode) return FRAME_MS.duoActive;
-      const duoGroundCalm = duoFrame && duoFrame.active && !pet.isDragging &&
-        !duoDrag && duoFrame.phase !== 'held' && !thunderboltMode &&
-        lightningBolts.length === 0 && !hasActiveParticles &&
-        foods.length === 0 && pet.y >= getGroundY() - 0.5 &&
-        !spatialOwnsPet() && Math.abs(pet.vy) <= 1;
-      if (duoGroundCalm) {
-        if (duoFrame.skit || duoFrame.phase === 'entering' ||
-            duoFrame.phase === 'leaving' || duoFrame.phase === 'follow') return FRAME_MS.duoActive;
-        if (duoFrame.phase === 'nap_sync' || quietMode) return FRAME_MS.duoNap;
-        if (pet.state === 'idle') return FRAME_MS.calm;
-      }
       if (
+        boneMotionOwns ||
         pet.isDragging ||
         dodgeMotion !== null ||
-        thunderboltMode ||
-        lightningBolts.length > 0 ||
-        impactRings.length > 0 ||
         hasActiveParticles ||
         foods.length > 0 ||
         pet.y < getGroundY() - 0.5 ||
@@ -5391,20 +3066,10 @@ window.PetApp = window.PetApp || {};
         Math.abs(pet.squashX - 1) >= 0.001 ||
         Math.abs(pet.squashY - 1) >= 0.001 ||
         hasSlowParticles ||
-        pet.state === 'walk'
+        pet.state === 'walk' ||
+        (isBoneChar() && pet.state !== 'nap')
       ) {
-        return FRAME_MS.duoActive;
-      }
-      // R5: thinking/waiting overlay animates at ~15fps; static otherwise.
-      if (statusSM && statusState && !quietMode && !prefersReducedMotion) {
-        const primary = statusSM.getPrimaryAgent(statusState);
-        if (primary && (primary.status === 'thinking' || primary.status === 'waiting')) return FRAME_MS.calm;
-      }
-      // R56 H4: ambient-only (no rain layer) drops to idle 100ms;
-      // rain keeps calm 66ms so streaks stay smooth.
-      if (ambientPlan.total > 0 && pet.state !== 'nap') {
-        const hasRain = (ambientPlan.layers || []).some((l) => l && l.kind === 'rain');
-        return hasRain ? FRAME_MS.calm : FRAME_MS.idle;
+        return FRAME_MS.slow;
       }
       return pet.state === 'nap' ? FRAME_MS.nap : FRAME_MS.idle; // nap 5fps, idle 10fps
     }
@@ -5464,11 +3129,7 @@ window.PetApp = window.PetApp || {};
       if (!started) return;
       if (document.hidden) {
         // P1-3: same reset as the blur path — a hidden window must not keep
-        // thunderbolt sweep armed or a pointer gesture half-open, or it
-        // auto-fires / blocks the desktop when shown again.
-        thunderboltHolding = false;
-        thunderboltHoldTimer = 0;
-        mischiefInterrupt('hidden');
+        // a pointer gesture half-open, or it blocks the desktop when shown again.
         abortSpatial('suppress');
         cancelActivePointer();
         cancelScheduledFrame();
@@ -5510,7 +3171,7 @@ window.PetApp = window.PetApp || {};
 
     function hitTestPet(mx, my) {
       if (window.PetApp.spriteRenderer && typeof window.PetApp.spriteRenderer.getHitBounds === 'function') {
-        const b = window.PetApp.spriteRenderer.getHitBounds(activeChar, pet, userScale);
+        const b = window.PetApp.spriteRenderer.getHitBounds(activeChar, pet, userScale * getDepthScale());
         return mx >= b.left - 4 && mx <= b.right + 4 && my >= b.top - 4 && my <= b.bottom + 4;
       }
       const sz = getSpriteSize();
@@ -5520,7 +3181,7 @@ window.PetApp = window.PetApp || {};
 
     function isOverHead(mx, my) {
       if (window.PetApp.spriteRenderer && typeof window.PetApp.spriteRenderer.getHitBounds === 'function') {
-        const b = window.PetApp.spriteRenderer.getHitBounds(activeChar, pet, userScale);
+        const b = window.PetApp.spriteRenderer.getHitBounds(activeChar, pet, userScale * getDepthScale());
         return mx >= b.left && mx <= b.right && my >= b.top - 4 && my <= b.headBottom;
       }
       const sz = getSpriteSize();
@@ -5531,48 +3192,8 @@ window.PetApp = window.PetApp || {};
 
     stage.addEventListener('mousedown', (e) => {
       hideCtxMenu();
-      if (thunderboltMode) {
-        if (performance.now() < thunderboltArmedAt) return;
-        if (e.button === 2) {
-          e.preventDefault();
-          setThunderboltMode(false);
-          return;
-        }
-        if (e.button === 0) {
-          pointerX = e.clientX;
-          pointerY = e.clientY;
-          thunderboltHolding = true;
-          thunderboltHoldTimer = 0;
-          fireThunderboltAt(e.clientX, e.clientY, false);
-          return;
-        }
-        return;
-      }
       if (e.button !== 0) return;
-      // R7: clicking the mischief actor shoos it (ends the act, no
-      // penalty). Clicking anyone else keeps normal behaviour.
-      if (mischiefActive()) {
-        const actorHit = mischiefFrame.actorRole === 'secondary'
-          ? hitTestCompanion(e.clientX, e.clientY)
-          : hitTestPet(e.clientX, e.clientY);
-        if (actorHit) { mischiefShoo(); return; }
-        if (hitTestPet(e.clientX, e.clientY) ||
-            hitTestCompanion(e.clientX, e.clientY)) {
-          mischiefInterrupt('grab'); // grabbing anyone ends the prank
-        }
-      }
-      if (!hitTestPet(e.clientX, e.clientY) && hitTestCompanion(e.clientX, e.clientY)) {
-        // R6 companion direct touch: click=poke, drag=hold-place.
-        duoInterrupt(1);
-        if (duoDodgeTimer) { clearTimeout(duoDodgeTimer); duoDodgeTimer = null; }
-        duoDrag = { moved: false, startX: e.clientX, startY: e.clientY, offX: duoPet.x - e.clientX };
-        pointerX = e.clientX; pointerY = e.clientY;
-        setStageCursor('grabbing');
-        wakeLoopNow();
-        return;
-      }
       if (!hitTestPet(e.clientX, e.clientY)) return;
-      duoInterrupt(1); // grabbing primary interrupts a skit (no penalty)
       abortSpatial('poke'); // grabbing the pet always wins over a trick
       clearBatch3Motion();
       pointerX = e.clientX;
@@ -5601,6 +3222,10 @@ window.PetApp = window.PetApp || {};
     });
 
     function handleCursorSample(x, y) {
+      if (isBoneChar() && followCursorEnabled && !boneSuppressed() &&
+          (pet.state === 'idle' || pet.state === 'walk')) {
+        boneSetCursorTarget(x);
+      }
       // R59: cursor movement is activity for the idle timeline and
       // feeds the shake detector (speed + direction reversals; not
       // dependent on grabbing the pet). Suppression matrix applies.
@@ -5614,29 +3239,7 @@ window.PetApp = window.PetApp || {};
       }
       // Friendly cursor feedback when hovering pet (only writes DOM style on change)
       const overPetNow = hitTestPet(x, y);
-      setStageCursor((overPetNow || hitTestCompanion(x, y)) ? 'grab' : 'default');
-      // R6 companion reflex dodge: fast cursor sweep near companion ->
-      // single hop aside via hold API (no second listener, same poll).
-      if (duoDirector && duoFrame && duoFrame.active && !duoFrame.skit &&
-          !quietMode && !focusMode && cursorSpeed > 900 &&
-          Math.abs(x - duoPet.x) < 90 && Math.abs(y - (duoPet.y - 60)) < 90 &&
-          Date.now() > (duoPet._dodgeUntil || 0)) {
-        duoPet._dodgeUntil = Date.now() + 1400;
-        const away = x >= duoPet.x ? -1 : 1;
-        const nx = Math.min(Math.max(duoPet.x + away * 72, 60), Math.max(60, W - 60));
-        if (typeof duoDirector.holdSecondary === 'function') {
-          try { duoDirector.holdSecondary(nx, getGroundY(), Date.now()); } catch (_) {}
-          if (duoDodgeTimer) clearTimeout(duoDodgeTimer);
-          duoDodgeTimer = setTimeout(() => {
-            duoDodgeTimer = null;
-            if (!duoDrag) { try { duoDirector.releaseHold(Date.now()); } catch (_) {} }
-          }, 650);
-        }
-        duoPet.squashX = 0.9; duoPet.squashY = 1.12;
-        spawnParticles('dust', prefersReducedMotion ? 1 : 3, duoPet.x, getGroundY() - 4);
-        wakeLoopNow();
-      }
-
+      setStageCursor(overPetNow ? 'grab' : 'default');
       // Batch 3: cursor velocity & trajectory sampling (reuses existing mousemove forwarding)
       const sampleNow = performance.now();
       if (lastCursorSampleX !== null) {
@@ -5670,7 +3273,6 @@ window.PetApp = window.PetApp || {};
         director &&
         !quietMode &&
         !focusMode &&
-        !thunderboltMode &&
         !pet.isDragging &&
         !pet.isLifted &&
         !dodgeMotion &&
@@ -5693,7 +3295,7 @@ window.PetApp = window.PetApp || {};
         const dRes = director.emit('cursor.dodge', dodgePayload);
         if (dRes && dRes.accepted) {
           dodgedNow = true;
-          approachTargetX = null;
+          approachTargetX = null; approachTargetDepth = null;
           cursorTrail.length = 0;
           if (pet.state === 'walk') pet.state = 'idle';
           pet.dir = dRes.awayDir || pet.dir;
@@ -5739,7 +3341,6 @@ window.PetApp = window.PetApp || {};
             pet.petRubScore = 0;
             pet.petCooldownUntil = now + 3000;
             pet.idleTime = 0;
-            townInteract('pet_head');
             completeOnboardingStep('greet', 3600);
             wakeLoopNow();
             if (pet.state !== 'eat' && typeof activeChar.onPet === 'function' && activeChar.onPet(api)) {
@@ -5763,34 +3364,16 @@ window.PetApp = window.PetApp || {};
     }
 
     window.addEventListener('mousemove', (e) => {
-      if (duoDrag) {
-        pointerX = e.clientX; pointerY = e.clientY;
-        if (Math.hypot(e.clientX - duoDrag.startX, e.clientY - duoDrag.startY) > 5) {
-          duoDrag.moved = true;
-          const nx = Math.min(Math.max(e.clientX + duoDrag.offX, 55), Math.max(55, W - 55));
-          if (duoDirector && typeof duoDirector.holdSecondary === 'function') {
-            try { duoDirector.holdSecondary(nx, getGroundY(), Date.now()); } catch (_) {}
-          }
-          duoPet.x = nx;
-          wakeLoopNow();
-        }
-        return;
-      }
       // Polling is authoritative on desktop: forwarded mousemove only
-      // drives drag/pending/thunderbolt (real button-down interactions)
+      // drives drag/pending (real button-down interactions)
       // or acts as fallback when polling is stale/absent.
       const pollFresh = cursorPollIsFresh();
-      if (!pollFresh || pet.isDragging || thunderboltMode ||
+      if (!pollFresh || pet.isDragging ||
           (director && director.getGestureState() === 'pending')) {
         pointerX = e.clientX;
         pointerY = e.clientY;
         pointerInsideWindow = true;
         cursorKnown = true;
-      }
-      if (thunderboltMode) {
-        pet.dir = pointerX >= pet.x ? 1 : -1;
-        setStageCursor('crosshair');
-        return;
       }
       if (director && director.getGestureState() === 'pending') {
         const res = director.pointerMove(e.clientX, e.clientY);
@@ -5810,7 +3393,8 @@ window.PetApp = window.PetApp || {};
           pet.vx = (dx / dtMs) * 1000 * 0.55;
           pet.vy = (dy / dtMs) * 1000 * 0.55;
           pet.x = Math.min(Math.max(e.clientX + pet.dragOffsetX, 55), W - 55);
-          pet.y = Math.min(Math.max(e.clientY + pet.dragOffsetY, 90), getGroundY());
+          pet.y = Math.min(Math.max(e.clientY + pet.dragOffsetY, 90), getNearGroundY());
+          setPetDepth(ground25.depthAtY(pet.y, getPlane()));
           if (Math.abs(dx) > 1.5) pet.dir = dx > 0 ? 1 : -1;
           pet.lastMouseX = e.clientX;
           pet.lastMouseY = e.clientY;
@@ -5831,11 +3415,12 @@ window.PetApp = window.PetApp || {};
 
         if (pet.isLifted) {
           if (director) director.pointerMove(e.clientX, e.clientY);
-          const groundY = getGroundY();
+          const groundY = getNearGroundY();
           const minLiftY = Math.max(90, Math.min(liftHeadAnchorOffset, groundY - 12));
           const maxLiftY = Math.max(minLiftY, groundY - 10);
           pet.x = Math.min(Math.max(e.clientX, 55), W - 55);
           pet.y = Math.min(Math.max(e.clientY + liftHeadAnchorOffset, minLiftY), maxLiftY);
+          setPetDepth(ground25.depthAtY(pet.y, getPlane()));
         } else {
           // Cumulative displacement from drag origin so slow drags are never misread as clicks
           if (!pet.dragMoved && Math.hypot(e.clientX - pet.dragStartX, e.clientY - pet.dragStartY) > 4) {
@@ -5846,7 +3431,8 @@ window.PetApp = window.PetApp || {};
             }
           }
           pet.x = Math.min(Math.max(e.clientX + pet.dragOffsetX, 55), W - 55);
-          pet.y = Math.min(Math.max(e.clientY + pet.dragOffsetY, 90), getGroundY());
+          pet.y = Math.min(Math.max(e.clientY + pet.dragOffsetY, 90), getNearGroundY());
+          setPetDepth(ground25.depthAtY(pet.y, getPlane()));
         }
         if (Math.abs(dx) > 1.5) pet.dir = dx > 0 ? 1 : -1;
 
@@ -5877,26 +3463,6 @@ window.PetApp = window.PetApp || {};
     });
 
     window.addEventListener('mouseup', () => {
-      if (duoDrag) {
-        const wasDrag = duoDrag.moved;
-        duoDrag = null;
-        if (duoDirector && typeof duoDirector.releaseHold === 'function') {
-          try { duoDirector.releaseHold(Date.now()); } catch (_) {}
-        }
-        if (!wasDrag && duoDirector && typeof duoDirector.pokeSecondary === 'function') {
-          let pokeRes = null;
-          try { pokeRes = duoDirector.pokeSecondary(Date.now(), duoEnv()); } catch (_) {}
-          if (pokeRes && pokeRes.ok && !quietMode) {
-            audio.pop();
-            spawnParticles('heart', prefersReducedMotion ? 1 : 2, duoPet.x, duoPet.y - getSpriteSize() * 0.75);
-            townInteract('poke');
-          }
-        }
-        setStageCursor('default');
-        wakeLoopNow();
-        return;
-      }
-      thunderboltHolding = false;
       const gState = director ? director.getGestureState() : (pet.isDragging ? (pet.dragMoved ? 'drag' : 'pending') : 'idle');
       if (gState === 'idle' && !pet.isDragging) return;
 
@@ -5917,8 +3483,6 @@ window.PetApp = window.PetApp || {};
         const upRes = director ? director.pointerUp({ reducedMotion: prefersReducedMotion }) : null;
         const poke = (upRes && upRes.pokeResult) || { accepted: true, tapCount: 1, annoyedTriggered: false, wokeFromNap: false };
         if (poke.accepted) {
-          if (poke.annoyedTriggered || poke.tapCount >= 4) townInteract('poke_combo');
-          else townInteract('poke');
           const wokeSmoothly = Boolean(pet.state === 'nap' && poke.wokeFromNap && director);
           if (pet.state === 'nap' && !wokeSmoothly) {
             pet.state = 'idle';
@@ -5989,6 +3553,7 @@ window.PetApp = window.PetApp || {};
         const decay = Math.exp(-pauseSec * 14);
         pet.vx = Math.max(-LIFT_THROW_MAX_VX, Math.min(LIFT_THROW_MAX_VX, pet.vx * decay));
         pet.vy = Math.max(LIFT_THROW_MIN_VY, Math.min(LIFT_THROW_MAX_VY, pet.vy * decay));
+        petVDepth = Math.max(-0.7, Math.min(0.7, pet.vy / getPlane().spanY));
         completeOnboardingStep('drag', 3000);
         wakeLoopNow();
         return;
@@ -6003,29 +3568,18 @@ window.PetApp = window.PetApp || {};
       const decay = Math.exp(-pauseSec * 14);
       pet.vx = Math.max(-750, Math.min(750, pet.vx * decay));
       pet.vy = Math.max(-850, Math.min(600, pet.vy * decay));
+      petVDepth = Math.max(-0.7, Math.min(0.7, pet.vy / getPlane().spanY));
       completeOnboardingStep('drag', 3000);
     });
 
     window.addEventListener('blur', () => {
       cancelActivePointer();
-      thunderboltHolding = false;
-      setStageCursor(thunderboltMode ? 'crosshair' : 'default');
-    });
-
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && thunderboltMode) {
-        setThunderboltMode(false);
-      }
+      setStageCursor('default');
     });
 
     stage.addEventListener('contextmenu', (e) => {
-      if (thunderboltMode) {
-        e.preventDefault();
-        setThunderboltMode(false);
-        return;
-      }
       cancelActivePointer();
-      if (!hitTestPet(e.clientX, e.clientY) && !hitTestCompanion(e.clientX, e.clientY)) return;
+      if (!hitTestPet(e.clientX, e.clientY)) return;
       e.preventDefault();
       showContextMenu(e.clientX, e.clientY);
     });
@@ -6053,6 +3607,7 @@ window.PetApp = window.PetApp || {};
       cancelActivePointer();
       wakeFromNap({ immediate: true });
       pet.x = W * 0.5;
+      setPetDepth(ground25.CONFIG.homeDepth);
       pet.y = getGroundY();
       pet.vx = 0;
       pet.vy = 0;
@@ -6063,231 +3618,6 @@ window.PetApp = window.PetApp || {};
       pet.idleTime = 0;
       say('咻——瞬间回到中央！', 2000, true);
       wakeLoopNow();
-    }
-
-    let shareCardBusy = false;
-
-    function getShareCropRect() {
-      let left, right, top, bottom;
-      if (window.PetApp.spriteRenderer && typeof window.PetApp.spriteRenderer.getHitBounds === 'function') {
-        const b = window.PetApp.spriteRenderer.getHitBounds(activeChar, pet, userScale);
-        if (b && Number.isFinite(b.left) && Number.isFinite(b.right) && Number.isFinite(b.top) && Number.isFinite(b.bottom)) {
-          left = b.left;
-          right = b.right;
-          top = b.top;
-          bottom = b.bottom;
-        }
-      }
-      if (!Number.isFinite(left)) {
-        const sz = Math.max(16, Number(getSpriteSize()) || 160);
-        const halfW = sz * 0.4;
-        left = pet.x - halfW;
-        right = pet.x + halfW;
-        top = pet.y - sz + 8;
-        bottom = pet.y + 8;
-      }
-
-      const minX = Math.min(left, right);
-      const maxX = Math.max(left, right);
-      const minY = Math.min(top, bottom);
-      const maxY = Math.max(top, bottom);
-      const bw = Math.max(16, maxX - minX);
-      const bh = Math.max(16, maxY - minY);
-      const pad = Math.max(bw, bh) * 0.45;
-
-      const cssX1 = Math.max(0, Math.min(W, minX - pad));
-      const cssY1 = Math.max(0, Math.min(H, minY - pad));
-      const cssX2 = Math.max(0, Math.min(W, maxX + pad));
-      const cssY2 = Math.max(0, Math.min(H, maxY + pad));
-
-      const sx = Math.max(0, Math.min(stage.width, Math.floor(cssX1 * dpr)));
-      const sy = Math.max(0, Math.min(stage.height, Math.floor(cssY1 * dpr)));
-      const sx2 = Math.max(0, Math.min(stage.width, Math.ceil(cssX2 * dpr)));
-      const sy2 = Math.max(0, Math.min(stage.height, Math.ceil(cssY2 * dpr)));
-      const sw = sx2 - sx;
-      const sh = sy2 - sy;
-      if (sw <= 0 || sh <= 0) throw new Error('empty crop bounds');
-      return { sx, sy, sw, sh };
-    }
-
-    function fitShareCardText(cardCtx, rawText, maxChars, maxWidth, fallback) {
-      const clean = (typeof rawText === 'string' ? rawText.trim() : '') || fallback;
-      let chars = Array.from(clean);
-      let clipped = false;
-      if (chars.length > maxChars) {
-        chars = chars.slice(0, maxChars);
-        clipped = true;
-      }
-      let out = clipped ? `${chars.join('')}…` : chars.join('');
-      while (chars.length > 1 && cardCtx.measureText(out).width > maxWidth) {
-        chars.pop();
-        out = `${chars.join('')}…`;
-      }
-      return out;
-    }
-
-    async function generateShareCard() {
-      if (shareCardBusy) return;
-      shareCardBusy = true;
-      try {
-        if (!stage || stage.width <= 0 || stage.height <= 0 || W <= 0 || H <= 0) {
-          throw new Error('stage unavailable');
-        }
-        const { sx, sy, sw, sh } = getShareCropRect();
-
-        const CARD_SIZE = 900;
-        const cardCanvas = document.createElement('canvas');
-        cardCanvas.width = CARD_SIZE;
-        cardCanvas.height = CARD_SIZE;
-        const cardCtx = cardCanvas.getContext('2d');
-        if (!cardCtx) throw new Error('2d context unavailable');
-
-        // Warm paper gradient background
-        const bgGrad = cardCtx.createLinearGradient(0, 0, CARD_SIZE, CARD_SIZE);
-        bgGrad.addColorStop(0, '#FBF6EE');
-        bgGrad.addColorStop(0.55, '#F5ECE0');
-        bgGrad.addColorStop(1, '#ECE0CF');
-        cardCtx.fillStyle = bgGrad;
-        cardCtx.fillRect(0, 0, CARD_SIZE, CARD_SIZE);
-
-        // Soft warm spotlight behind pet
-        const spot = cardCtx.createRadialGradient(450, 366, 30, 450, 366, 340);
-        spot.addColorStop(0, 'rgba(255, 252, 246, 0.85)');
-        spot.addColorStop(1, 'rgba(255, 252, 246, 0)');
-        cardCtx.fillStyle = spot;
-        cardCtx.fillRect(32, 32, CARD_SIZE - 64, 676);
-
-        // Restrained inner hairline frame
-        cardCtx.save();
-        cardCtx.strokeStyle = 'rgba(120, 92, 66, 0.16)';
-        cardCtx.lineWidth = 1.5;
-        if (typeof cardCtx.roundRect === 'function') {
-          cardCtx.beginPath();
-          cardCtx.roundRect(32, 32, CARD_SIZE - 64, CARD_SIZE - 64, 20);
-          cardCtx.stroke();
-        } else {
-          cardCtx.strokeRect(32, 32, CARD_SIZE - 64, CARD_SIZE - 64);
-        }
-        cardCtx.restore();
-
-        // Crop pet only from #stage (never captures desktop) and aspect-fit into hero zone
-        const heroX = 72;
-        const heroY = 58;
-        const heroW = 756;
-        const heroH = 618;
-        const fitScale = Math.min(heroW / sw, heroH / sh);
-        const dw = Math.max(1, Math.round(sw * fitScale));
-        const dh = Math.max(1, Math.round(sh * fitScale));
-        const dx = Math.round(heroX + (heroW - dw) / 2);
-        const dy = Math.round(heroY + (heroH - dh) / 2);
-
-        cardCtx.save();
-        cardCtx.imageSmoothingEnabled = Boolean(activeChar && activeChar.isStaticSingle);
-        if (cardCtx.imageSmoothingEnabled) cardCtx.imageSmoothingQuality = 'high';
-        cardCtx.drawImage(stage, sx, sy, sw, sh, dx, dy, dw, dh);
-        cardCtx.restore();
-
-        // Footer divider
-        cardCtx.strokeStyle = 'rgba(120, 92, 66, 0.18)';
-        cardCtx.lineWidth = 1;
-        cardCtx.beginPath();
-        cardCtx.moveTo(68, 708);
-        cardCtx.lineTo(832, 708);
-        cardCtx.stroke();
-
-        const sansFont = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-        const monoFont = 'ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", sans-serif';
-        const openDays = parseSafeNonNegInt(storage.get(DAILY_KEYS.openDays, 0));
-        const dateKey = getLocalDateKey(new Date());
-
-        // Left footer: character name + optional companionship days
-        cardCtx.textAlign = 'left';
-        cardCtx.textBaseline = 'alphabetic';
-        cardCtx.font = `600 40px ${sansFont}`;
-        cardCtx.fillStyle = '#3B2E26';
-        const displayName = fitShareCardText(cardCtx, activeChar && activeChar.name, 16, 480, '团子');
-        cardCtx.fillText(displayName, 68, openDays > 0 ? 768 : 792);
-
-        if (openDays > 0) {
-          cardCtx.font = `500 24px ${sansFont}`;
-          cardCtx.fillStyle = '#8C6B54';
-          cardCtx.fillText(`陪伴第 ${openDays} 天`, 68, 818);
-        }
-
-        // Right footer: local date + subtle brand watermark
-        cardCtx.textAlign = 'right';
-        cardCtx.font = `500 22px ${monoFont}`;
-        cardCtx.fillStyle = '#8C7768';
-        cardCtx.fillText(dateKey, 832, 766);
-
-        cardCtx.font = `500 20px ${sansFont}`;
-        cardCtx.fillStyle = 'rgba(110, 88, 72, 0.62)';
-        cardCtx.fillText('团子桌宠 DangoPet', 832, 818);
-
-        // Export PNG blob (catches sync SecurityError on tainted canvas and null blob)
-        const blob = await new Promise((resolve, reject) => {
-          try {
-            if (typeof cardCanvas.toBlob !== 'function') {
-              reject(new Error('toBlob unavailable'));
-              return;
-            }
-            cardCanvas.toBlob((b) => {
-              if (b) resolve(b);
-              else reject(new Error('toBlob returned null'));
-            }, 'image/png');
-          } catch (blobErr) {
-            reject(blobErr);
-          }
-        });
-
-        // Primary delivery: copy PNG to clipboard
-        let copied = false;
-        if (
-          navigator.clipboard &&
-          typeof navigator.clipboard.write === 'function' &&
-          typeof window.ClipboardItem === 'function'
-        ) {
-          try {
-            await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
-            copied = true;
-          } catch (_clipErr) {
-            copied = false;
-          }
-        }
-
-        if (copied) {
-          say('分享卡已复制，去粘贴分享吧~', 3600, true);
-          return;
-        }
-
-        // Fallback delivery: download PNG file
-        if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-          throw new Error('createObjectURL unavailable');
-        }
-        const fileName = `dango-share-${dateKey}.png`;
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        try {
-          a.href = url;
-          a.download = fileName;
-          a.style.display = 'none';
-          document.body.appendChild(a);
-          a.click();
-        } finally {
-          if (a.parentNode) a.parentNode.removeChild(a);
-          setTimeout(() => {
-            try { URL.revokeObjectURL(url); } catch (_e) {}
-          }, 1500);
-        }
-        say(`分享卡已下载（${fileName}）`, 3800, true);
-      } catch (err) {
-        const msg = (err && err.name === 'SecurityError')
-          ? '分享卡生成失败：当前图片受安全限制无法导出'
-          : '分享卡生成失败，请稍后重试';
-        say(msg, 3600, true);
-      } finally {
-        shareCardBusy = false;
-      }
     }
 
     // Electron Smart Mouse Passthrough (sync logic hoisted above;
@@ -6318,31 +3648,22 @@ window.PetApp = window.PetApp || {};
         setTimeout(() => syncMouseIgnoreFromPoint(pointerX, pointerY), 0);
       });
       document.documentElement.addEventListener('mouseleave', () => {
-        if (!electronPointerDown && !thunderboltMode) setElectronIgnoreMouse(true);
+        if (!electronPointerDown) setElectronIgnoreMouse(true);
       });
       window.addEventListener('blur', () => {
         clearElectronPointerDown();
-        // Never restore mouse passthrough while Thunderbolt aiming is active!
-        if (!thunderboltMode) {
-          setElectronIgnoreMouse(true);
-        } else {
-          setElectronIgnoreMouse(false, true);
-        }
+        setElectronIgnoreMouse(true);
       });
       // P1-3: hiding the window (tray) mid-press must clear the captured
       // electronPointerDown flag too, else click-through stays disabled on re-show.
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
           clearElectronPointerDown();
-          if (!thunderboltMode) setElectronIgnoreMouse(true);
+          setElectronIgnoreMouse(true);
         }
       });
 
       window.addEventListener('mousemove', (e) => {
-        if (thunderboltMode) {
-          setElectronIgnoreMouse(false);
-          return;
-        }
         // R55 A1: released outside the window => no mouseup arrives;
         // a move with no buttons held proves the press is over.
         if (electronPointerDown && e.buttons === 0) {
@@ -6376,65 +3697,27 @@ window.PetApp = window.PetApp || {};
       setIgnoreMouse: (flag) => setElectronIgnoreMouse(flag, true),
       storage,
       audio,
-      town: townStore,
-      townCatalog,
-      feedTownFood,
-      townResting() { return Boolean(townSnap && townSnap.state && townSnap.state.resting); },
-      getTownSnapshot() { return townSnap; }, setDialoguePacks: (p) => Boolean(behaviorEngine && behaviorEngine.setDialoguePacks && behaviorEngine.setDialoguePacks(p)), setContentLines: (duo, mischief, food) => { let ok = true; if (duoDirector && duoDirector.setLines) ok = duoDirector.setLines(duo || (window.PetApp.duoDialogue || {}).lines) && ok; if (mischiefDirector && mischiefDirector.setLines) ok = mischiefDirector.setLines(mischief || (window.PetApp.mischiefDialogue || {}).lines) && ok; if (townStore && townStore.setFoodLines) townStore.setFoodLines(food || null); return ok; }, // R27 locale content swap; nulls restore Chinese pools
-      townAnnounce,
+      setDialoguePacks: (p) => Boolean(behaviorEngine && behaviorEngine.setDialoguePacks && behaviorEngine.setDialoguePacks(p)),
       say,
       spawnParticles,
       triggerAction,
       emitEvent: emitPetEvent,
-      // R5 status hook host API (telegraph station tool + builtins)
-      emitStatusEvent(partial) { return ingestBuiltinStatus(partial || {}); },
-      getStatusSnapshot,
-      setStatusConfig(partial) {
-        const p = (partial && typeof partial === 'object') ? partial : {};
-        const merged = {
-          soundEnabled: p.soundEnabled !== undefined ? p.soundEnabled : statusConfig.soundEnabled,
-          builtins: Object.assign({}, statusConfig.builtins,
-            (p.builtins && typeof p.builtins === 'object') ? p.builtins : {})
-        };
-        statusConfig = statusSM ? statusSM.sanitizeStatusConfig(merged) : merged;
-        storage.set('statusHook.config', statusConfig);
-        emitStatusChanged();
-        return getStatusSnapshot();
-      },
-      clearStatusAgent(agentId) { statusInteraction({ type: 'CLEAR_AGENT', agentId }); },
-      clearStatusLog() {
-        statusRecentEvents = [];
-        storage.set('statusHook.recentEvents', statusRecentEvents);
-        emitStatusChanged();
-      },
-      onStatusChanged(fn) { return addListener(statusListeners, fn); },
-      // R6 duo station host API (all free; no Pro gate anywhere here)
-      getDuoSnapshot,
-      duoSummon,
-      duoSetMode,
-      duoDismiss,
-      duoSwap,
-      duoSetSecondary,
-      duoPlaySkit,
-      onDuoChanged(fn) { return addListener(duoListeners, fn); },
-      // R7 mischief host API (free, default off, one-key stop)
-      getMischiefSnapshot,
-      mischiefSetIntensity,
-      mischiefStopAll,
-      mischiefPreview,
-      onMischiefChanged(fn) { return addListener(mischiefListeners, fn); },
-      // R8 pet-pack host API (post-office tab; export is Pro-gated in UI,
-      // install/enable/share-card/GIF are free)
-      getPackSnapshot,
-      installPack,
-      setPackEnabled,
-      uninstallPack,
-      getPackRecord,
-      onPackChanged(fn) { return addListener(packListeners, fn); },
       getOpenDays() {
         return parseSafeNonNegInt(storage.get(DAILY_KEYS.openDays, 0));
       },
       resetPetPosition,
+      // 2.5D floor state (demo/QA).
+      getGround25State() {
+        const plane = getPlane();
+        return { depth: petDepth, depthDir: petDepthDir, scale: getDepthScale(),
+          groundY: getGroundY(), horizonY: plane.horizonY, nearY: plane.nearY,
+          spriteSize: getSpriteSize(), x: pet.x, y: pet.y, state: pet.state };
+      },
+      setPetDepth(d) {
+        setPetDepth(d);
+        if (!pet.isDragging && !pet.isLifted) pet.y = getGroundY();
+        wakeLoopNow(); return petDepth;
+      },
       startSpatialPlay(kind) { return startSpatial(kind, true); },
       summonTumbleweed() { return startSpatial('weed', true); },
       getSpatialState() {
@@ -6453,7 +3736,6 @@ window.PetApp = window.PetApp || {};
       },
       setFocusMode(flag) {
         const nextFocus = Boolean(flag);
-        const prevStatusEnv = statusEnv();
         const focusChanged = nextFocus !== focusMode;
         focusMode = nextFocus;
         focusStartedAtMs = focusMode ? Date.now() : 0;
@@ -6462,8 +3744,6 @@ window.PetApp = window.PetApp || {};
         // Tool-completion reactions and direct poke/lift still pass.
         if (director) director.emit(focusMode ? 'sys.focus.on' : 'sys.focus.off');
         if (focusMode) {
-          mischiefInterrupt('focus');
-          duoInterrupt(0); // focus: no duo skit continues (highfive is event-only)
           abortSpatial('suppress');
           clearBatch3Motion();
           if (pet.state === 'walk' || pet.state === 'nap') {
@@ -6476,14 +3756,6 @@ window.PetApp = window.PetApp || {};
         if (!focusMode && dailyGreetingPending) {
           dailyGreetingRetries = 0;
           scheduleDailyGreeting(1200);
-        }
-        if (focusChanged) {
-          // R5 focus state: start = badge/dot only (env focus suppresses
-          // the bubble; pomodoro line already spoke), end = silent star
-          // badge + deferred Q1 flush via onEnvChange after 5s.
-          statusEnvChanged(prevStatusEnv);
-          if (focusMode) ingestBuiltinStatus({ type: 'focus.start', source: 'pomodoro' });
-          else ingestBuiltinStatus({ type: 'focus.end', source: 'pomodoro', silent: true });
         }
         wakeLoopNow();
       },
@@ -6507,13 +3779,9 @@ window.PetApp = window.PetApp || {};
       },
       getQuietMode() { return quietMode; },
       setQuietMode(flag) {
-        const prevStatusEnv = statusEnv();
         quietMode = Boolean(flag);
         storage.set('quietMode', quietMode);
         if (quietMode) {
-          mischiefInterrupt('quiet');
-          duoInterrupt(0);
-          if (duoBubbleEl) duoBubbleEl.classList.remove('visible');
           abortSpatial('suppress');
           if (pawPrints) pawPrints.clear();
           cancelActivePointer();
@@ -6530,20 +3798,27 @@ window.PetApp = window.PetApp || {};
             scheduleDailyGreeting(2800);
           }
         }
-        // R5: quiet on hides any status bubble + clears its queue at once
-        // (agents/badges/tray dot stay as the silent channel).
-        statusEnvChanged(prevStatusEnv);
         syncCursorPollState();
         emitPrefChange();
         wakeLoopNow();
       },
+      getBoneStickerEnabled() { return boneStickerEnabled; },
+      setBoneStickerEnabled(flag) {
+        boneStickerEnabled = Boolean(flag);
+        storage.set('boneStickerEnabled', boneStickerEnabled);
+        if (boneCat) boneCat.setSticker(boneStickerEnabled);
+        emitPrefChange();
+        wakeLoopNow();
+      },
+      toggleYarnBall,
+      getYarnActive() { return Boolean(yarnBall); },
       getFollowCursorEnabled() { return followCursorEnabled; },
       setFollowCursorEnabled(flag) {
         followCursorEnabled = Boolean(flag);
         storage.set('followCursorEnabled', followCursorEnabled);
         if (!followCursorEnabled) {
           followWalkActive = false;
-          approachTargetX = null;
+          approachTargetX = null; approachTargetDepth = null;
           if (pet.state === 'walk') { pet.state = 'idle'; pet.stateTimer = 3; }
         } else if (pet.state === 'nap') {
           wakeFromNap({ immediate: true });
@@ -6587,22 +3862,6 @@ window.PetApp = window.PetApp || {};
         storage.set('dayNightEnabled', dayNightEnabled);
         applyDayNightTheme();
         emitPrefChange();
-      },
-      getSeasonEnvPrefs() { return Object.assign({}, seasonPrefs); },
-      getSeasonEnv() {
-        const env = getSeasonEnv();
-        return env ? Object.assign({}, env) : null;
-      },
-      setSeasonEnvPrefs(partial) {
-        if (!seasonApi || !partial || typeof partial !== 'object') return Object.assign({}, seasonPrefs);
-        seasonPrefs = seasonApi.sanitizePrefs(Object.assign({}, seasonPrefs, partial));
-        storage.set('seasonEnv.v1', seasonPrefs);
-        seasonEnvCache = null; // re-resolve under new prefs immediately
-        refreshAmbientPlan();
-        if (!seasonPrefs.enabled && ambientField) ambientField.clear();
-        emitPrefChange();
-        wakeLoopNow();
-        return Object.assign({}, seasonPrefs);
       },
       getHourlyChimeEnabled() { return hourlyChimeEnabled; },
       setHourlyChimeEnabled(flag) {
@@ -6689,40 +3948,24 @@ window.PetApp = window.PetApp || {};
         emitListeners(affectionListeners, info);
       },
       onAffectionChanged(fn) { return addListener(affectionListeners, fn); },
-      getThunderboltMode() { return thunderboltMode; },
-      setThunderboltMode,
-      toggleThunderboltMode() { setThunderboltMode(!thunderboltMode); },
-      fireThunderboltAt,
-      onThunderboltChanged(fn) { return addListener(thunderboltListeners, fn); },
-      isCharacterLocked: isCharLocked,
       getCharacter() { return activeChar; },
       setCharacter(charId) {
-        const allowHidden = Boolean(storage.get('showHiddenChars', false));
-        const next = window.PetApp.characters.get(charId, allowHidden);
+        const next = window.PetApp.characters.get(charId);
         if (!next) return false;
-        if (isCharLocked(next)) {
-          if (!quietMode) audio.pop();
-          say(next.proTeaser || `「${next.name}」为 Pro 专属角色，输入激活码即可解锁！`, 3400, true);
-          return false;
-        }
-        if (thunderboltMode && !next.hasThunderbolt) {
-          setThunderboltMode(false);
-        }
-        duoInterrupt(0);
         abortSpatial('switch');
+        if (yarnBall) { yarnBall = null; if (boneCat) boneCat.clearYarnBall(); }
+        boneMotionOwns = false;
         cancelActivePointer();
         wakeFromNap({ immediate: true });
         activeChar = next;
-        if (duoDirector) { duoResolveChar(); duoPersist(); duoEmitChanged(); }
         invalidateAccessoryCache();
         storage.set('characterId', activeChar.id);
         characterListeners.slice().forEach((fn) => { try { fn(activeChar); } catch (_) {} });
-        panelTitle.textContent = activeChar.shortTitle || `${activeChar.name}`;
+        panelTitle.textContent = String(activeChar.name || '').split('·')[0].trim();
         pet.state = 'salute';
         pet.stateTimer = 1.2;
         applySquash(0.88, 1.14);
-        spawnParticles(next.id === 'lilith-succubus' ? 'crimsonHeart' : 'star', 5);
-        if (next.id === 'lilith-succubus') spawnParticles('bat', 2);
+        spawnParticles('star', 5);
         if (!quietMode) audio.happy();
         say(getActiveLines().greeting || `你好，我是 ${activeChar.name}！`, 2800, true);
         wakeLoopNow();
@@ -6730,21 +3973,7 @@ window.PetApp = window.PetApp || {};
       },
       getAccessories() { return Object.assign({}, getCharAccessories()); },
       toggleAccessory(accId) {
-        // R4 shop items share this channel: equip/unequip via town store.
-        if (townStore && townItemById(accId)) {
-          const res = townStore.equipItem(accId);
-          if (res && res.ok) {
-            if (!quietMode) audio.pop();
-            spawnParticles('star', 3);
-          } else if (res && res.reason === 'decor_full') {
-            say('桌面摆件位满啦，亲密度提升后能多摆一件~', 2800, true);
-          } else if (res && res.reason === 'not_owned') {
-            say('这件还没买下，去「小镇」杂货铺看看~', 2800, true);
-          }
-          wakeLoopNow();
-          return res;
-        }
-        if (!(activeChar.accessories || []).some((a) => a.id === accId)) return; // imported PNG: no accessories
+        if (!(activeChar.accessories || []).some((a) => a.id === accId)) return;
         const cur = Object.assign({}, getCharAccessories());
         cur[accId] = !cur[accId];
         accessoriesMap[activeChar.id] = cur;
@@ -6789,44 +4018,6 @@ window.PetApp = window.PetApp || {};
         if (!quietMode) audio.pop();
         wakeLoopNow();
       },
-      purgeCharacterData(charId) {
-        if (!charId) return null;
-        const snap = {
-          accessories: Object.prototype.hasOwnProperty.call(accessoriesMap, charId)
-            ? Object.assign({}, accessoriesMap[charId])
-            : null,
-          accessoryAdjust: Object.prototype.hasOwnProperty.call(accessoryAdjustMap, charId)
-            ? JSON.parse(JSON.stringify(accessoryAdjustMap[charId]))
-            : null
-        };
-        let changedAcc = false;
-        let changedAdj = false;
-        if (Object.prototype.hasOwnProperty.call(accessoriesMap, charId)) {
-          delete accessoriesMap[charId];
-          changedAcc = true;
-        }
-        if (Object.prototype.hasOwnProperty.call(accessoryAdjustMap, charId)) {
-          delete accessoryAdjustMap[charId];
-          changedAdj = true;
-        }
-        if (changedAcc || changedAdj) invalidateAccessoryCache();
-        if (changedAcc) storage.set('accessories', accessoriesMap);
-        if (changedAdj) storage.set('accessoryAdjust', accessoryAdjustMap);
-        duoResolveChar(); // deleted custom may have been the companion
-        return snap;
-      },
-      restoreCharacterData(charId, snap) {
-        if (!charId || !snap) return;
-        if (snap.accessories) {
-          accessoriesMap[charId] = snap.accessories;
-          storage.set('accessories', accessoriesMap);
-        }
-        if (snap.accessoryAdjust) {
-          accessoryAdjustMap[charId] = snap.accessoryAdjust;
-          storage.set('accessoryAdjust', accessoryAdjustMap);
-        }
-        invalidateAccessoryCache();
-      },
       getScale() { return userScale; },
       setScale(val) {
         userScale = Math.max(0.5, Math.min(2.0, Number(val) || 1.0));
@@ -6840,14 +4031,7 @@ window.PetApp = window.PetApp || {};
       start() {
         if (started) return;
         started = true;
-        if (window.PetApp.license && window.PetApp.license.onChange) {
-          licenseUnsub = window.PetApp.license.onChange((st) => {
-            if (!st.isPro && activeChar && activeChar.proOnly) {
-              api.setCharacter('cowboy-panda');
-            }
-          });
-        }
-        panelTitle.textContent = activeChar.shortTitle || `${activeChar.name}`;
+        panelTitle.textContent = String(activeChar.name || '').split('·')[0].trim();
         window.addEventListener('resize', resizeCanvas);
         document.addEventListener('visibilitychange', onVisibilityLoopControl);
         resizeCanvas();
@@ -6859,11 +4043,6 @@ window.PetApp = window.PetApp || {};
         applyDayNightTheme();
         if (dayNightTimer) clearInterval(dayNightTimer);
         dayNightTimer = setInterval(applyDayNightTheme, 5 * 60 * 1000);
-        // R9: holiday greeting shortly after start, then re-check each
-        // minute (date rollover / quiet-off deferral both resolve here).
-        setTimeout(maybeHolidayGreeting, 12000);
-        if (seasonTimer) clearInterval(seasonTimer);
-        seasonTimer = setInterval(() => { refreshAmbientPlan(); maybeHolidayGreeting(); }, 60000);
         if (hourlyChimeEnabled) scheduleHourlyChime();
         if (IS_ELECTRON && window.desktopPet) {
           syncCursorPollState();
@@ -6882,8 +4061,8 @@ window.PetApp = window.PetApp || {};
               // too — forwarded mousemove alone left the window stuck
               // ignoring clicks when forwarding failed on Windows.
               if (point.inside) { electronPointerOutsideSince = 0; syncMouseIgnoreFromPoint(point.x, point.y); }
-              else if (!electronPointerDown && !thunderboltMode) setElectronIgnoreMouse(true);
-              else if (electronPointerDown && !thunderboltMode) {
+              else if (!electronPointerDown) setElectronIgnoreMouse(true);
+              else if (electronPointerDown) {
                 // R55 A1: press held outside >800ms = released out there
                 // (or abandoned); clear so the transparent window stops
                 // blocking desktop clicks. Inside drags unaffected.
@@ -6894,7 +4073,7 @@ window.PetApp = window.PetApp || {};
                 }
               }
               if (!changed) return;
-              if (!pet.isDragging && !thunderboltMode &&
+              if (!pet.isDragging &&
                   !(director && director.getGestureState() === 'pending')) {
                 handleCursorSample(point.x, point.y);
               }
@@ -6904,7 +4083,6 @@ window.PetApp = window.PetApp || {};
               // and inside-boundary transitions wake immediately.
               // Click-through sync above is NOT gated (R42 lesson).
               if (followCursorEnabled || pet.isDragging || pet.isLifted ||
-                  thunderboltMode ||
                   (director && director.getGestureState() === 'pending')) {
                 wakeLoopNow();
               }
@@ -6937,65 +4115,6 @@ window.PetApp = window.PetApp || {};
           }
           refreshAutoLaunch(); // R61 settings state + day-2 invite gate
         }
-        // R5 status hook wiring: external events (main-process loopback
-        // server, opt-in), agent clear, wake signal, network online/offline.
-        // Nothing here reads screen/keyboard/files; network uses the
-        // renderer's own online/offline events with 3s debounce.
-        syncStatusEnvFlags();
-        statusLastTickAt = Date.now();
-        if (statusIntervalTimer) clearInterval(statusIntervalTimer);
-        statusIntervalTimer = setInterval(tickStatusHost, 1000);
-        if (IS_ELECTRON && window.desktopPet) {
-          if (typeof window.desktopPet.onStatusEvent === 'function') {
-            statusUnsubs.push(window.desktopPet.onStatusEvent((event) => ingestStatusEvent(event)));
-          }
-          if (typeof window.desktopPet.onStatusAgentCleared === 'function') {
-            statusUnsubs.push(window.desktopPet.onStatusAgentCleared((payload) => {
-              if (payload && payload.agentId) {
-                statusInteraction({ type: 'CLEAR_AGENT', agentId: payload.agentId });
-              } else if (statusState) {
-                // Station switched off: clear all external agent visuals.
-                Object.keys(statusState.agents).forEach((id) =>
-                  statusInteraction({ type: 'CLEAR_AGENT', agentId: id }));
-              }
-            }));
-          }
-          if (typeof window.desktopPet.onStatusSystemSignal === 'function') {
-            statusUnsubs.push(window.desktopPet.onStatusSystemSignal((signal) => {
-              if (!signal || signal.kind !== 'wake') return;
-              if (!statusConfig.builtins.powerIdle) return;
-              if (!(signal.awayDurationMs >= 1800000)) return;
-              if (Date.now() < statusWakeCooldownUntil) return;
-              statusWakeCooldownUntil = Date.now() + 3600000;
-              ingestBuiltinStatus({ type: 'custom', subtype: 'system.wake', source: 'system' });
-            }));
-          }
-        }
-        const onNetOffline = () => {
-          if (statusNetTimer) clearTimeout(statusNetTimer);
-          statusNetTimer = setTimeout(() => {
-            statusNetTimer = null;
-            if (navigator.onLine) return; // transient blip, stay silent
-            statusNetWasOffline = true;
-            if (statusConfig.builtins.network) {
-              ingestBuiltinStatus({ type: 'custom', subtype: 'net.offline', source: 'network' });
-            }
-          }, 3000);
-        };
-        const onNetOnline = () => {
-          if (statusNetTimer) { clearTimeout(statusNetTimer); statusNetTimer = null; }
-          if (!statusNetWasOffline) return;
-          statusNetWasOffline = false;
-          if (statusConfig.builtins.network) {
-            ingestBuiltinStatus({ type: 'custom', subtype: 'net.online', source: 'network' });
-          }
-        };
-        window.addEventListener('offline', onNetOffline);
-        window.addEventListener('online', onNetOnline);
-        statusUnsubs.push(() => {
-          window.removeEventListener('offline', onNetOffline);
-          window.removeEventListener('online', onNetOnline);
-        });
         // Always record real open dates (even before onboarding completes) so day counts stay accurate
         dailyGreetingSession = recordDailyVisit(new Date());
         if (isOnboardingComplete()) {
@@ -7025,8 +4144,6 @@ window.PetApp = window.PetApp || {};
         onboardingTimer = null;
         clearTimeout(globalInputDisclosureTimer);
         globalInputDisclosureTimer = null;
-        clearTimeout(first60InviteTimer);
-        first60InviteTimer = null;
         clearTimeout(first60FailureTimer);
         first60FailureTimer = null;
         clearTimeout(first60AutostartTimer);
@@ -7034,26 +4151,9 @@ window.PetApp = window.PetApp || {};
         clearTimeout(dailyGreetingTimer);
         dailyGreetingTimer = null;
         if (dayNightTimer) { clearInterval(dayNightTimer); dayNightTimer = null; }
-        if (seasonTimer) { clearInterval(seasonTimer); seasonTimer = null; }
         if (behaviorPersistTimer) { clearInterval(behaviorPersistTimer); behaviorPersistTimer = null; }
         persistBehaviorState();
-        if (townHeartbeatTimer) { clearInterval(townHeartbeatTimer); townHeartbeatTimer = null; }
-        if (duoPersistTimer) { clearInterval(duoPersistTimer); duoPersistTimer = null; }
-        if (duoBootTimer) { clearTimeout(duoBootTimer); duoBootTimer = null; }
-        if (duoDodgeTimer) { clearTimeout(duoDodgeTimer); duoDodgeTimer = null; }
-        duoDrag = null;
-        duoInterrupt(0);
-        duoPersist();
-        clearTimeout(duoBubbleTimeout);
-        refundUneatenTownFoods();
-        if (townStore) { try { townStore.flush(); } catch (_) {} }
         clearHourlyChimeTimer();
-        if (statusIntervalTimer) { clearInterval(statusIntervalTimer); statusIntervalTimer = null; }
-        if (statusNetTimer) { clearTimeout(statusNetTimer); statusNetTimer = null; }
-        statusSnoozeTimers.forEach((t) => clearTimeout(t));
-        statusSnoozeTimers = [];
-        statusUnsubs.forEach((fn) => { try { fn(); } catch (_) {} });
-        statusUnsubs = [];
         clearBatch3Motion();
         if (typeof cursorUnsub === 'function') {
           cursorUnsub();
@@ -7078,10 +4178,6 @@ window.PetApp = window.PetApp || {};
         stopAutoUpdatePoller();
         if (audio && typeof audio.suspend === 'function') {
           audio.suspend();
-        }
-        if (typeof licenseUnsub === 'function') {
-          licenseUnsub();
-          licenseUnsub = null;
         }
       }
     };

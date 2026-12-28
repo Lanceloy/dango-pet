@@ -10,7 +10,7 @@ function env(patch) {
   return Object.assign({
     W: 1920, H: 1080, groundY: 1080, sz: 160, petX: 960, petY: 1080,
     quiet: false, focus: false, dragging: false, lifted: false, nap: false,
-    thunderbolt: false, hidden: false, panelOpen: false, menuOpen: false,
+    hidden: false, panelOpen: false, menuOpen: false,
     follow: false, foodPresent: false, gestureBusy: false, poseBusy: false,
     reducedMotion: false, lazy: false, summoned: false
   }, patch || {});
@@ -46,7 +46,7 @@ test('spatialSuppressed + canStart: every ambient/user gate blocks start', () =>
   assert.equal(sp.canStart(env(), 'climb'), true);
   for (const patch of [
     { quiet: true }, { focus: true }, { dragging: true }, { lifted: true },
-    { nap: true }, { thunderbolt: true }, { hidden: true },
+    { nap: true }, { hidden: true },
     { panelOpen: true }, { menuOpen: true }, { gestureBusy: true },
     { poseBusy: true }
   ]) {

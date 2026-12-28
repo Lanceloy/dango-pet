@@ -4,14 +4,13 @@
  * Three product-completeness pieces that share one catalog mindset:
  *
  *  1. Full-save backup / restore. One JSON file carries every save key
- *     (companion, town, tools, packs, prefs) with a CRC32 checksum over
+ *     (companion, tools, prefs) with a CRC32 checksum over
  *     a canonical serialization, so a truncated or hand-edited file is
- *     rejected before anything is overwritten. The `license` key is
- *     deliberately EXCLUDED: it holds the Pro token + device id, and a
- *     backup file is exactly the thing users mail to themselves or drop
- *     in a cloud drive — credentials never ride along. Pro/trial state
- *     therefore does not migrate; the UI says so plainly and re-activation
- *     on the new machine is the path. Unknown future keys (valid name,
+ *     rejected before anything is overwritten. The legacy `license`
+ *     key (from the cut paid tier) is deliberately EXCLUDED: it may
+ *     hold an old token + device id, and a backup file is exactly the
+ *     thing users mail to themselves or drop in a cloud drive —
+ *     credentials never ride along. Unknown future keys (valid name,
  *     not excluded) are carried as "other" so a newer save restored into
  *     this build does not silently lose them.
  *
@@ -128,31 +127,22 @@
   var SAVE_GROUPS = Object.freeze([
     Object.freeze({ id: 'companion', label: '伙伴与外观', keys: Object.freeze([
       'characterId', 'petDisplayName', 'accessories', 'accessoryAdjust',
-      'scale', 'showShadow', 'showHiddenChars', 'storybookFinish'
-    ]) }),
-    Object.freeze({ id: 'town', label: '小镇养成', keys: Object.freeze([
-      'town.state', 'town.wallet', 'town.inventory', 'town.mail',
-      'town.journal', 'town.archive'
+      'scale', 'showShadow', 'storybookFinish'
     ]) }),
     Object.freeze({ id: 'tools', label: '工具记录', keys: Object.freeze([
       'todos', 'todos.archiveVersion', 'water', 'pomodoro'
     ]) }),
-    Object.freeze({ id: 'social', label: '角色与宠物包', keys: Object.freeze([
-      'customCharacters', 'petPacks.v1', 'duo.state.v1', 'mischief.state.v1'
-    ]) }),
     Object.freeze({ id: 'prefs', label: '偏好与陪伴记录', keys: Object.freeze([
-      'quietMode', 'followCursorEnabled', 'dayNightEnabled', 'seasonEnv.v1',
-      'seasonEnv.lastHolidayGreet', 'hourlyChimeEnabled', 'volumeReactEnabled',
+      'quietMode', 'followCursorEnabled', 'boneStickerEnabled', 'dayNightEnabled', 'hourlyChimeEnabled', 'volumeReactEnabled',
       'globalInputEnabled', 'globalInputDisclosed',
-      'globalInputFailureDisclosed', 'first60InviteShown',
-      'first60AutostartInviteShown',
+      'globalInputFailureDisclosed',       'first60AutostartInviteShown',
       'autoHotUpdate', 'sfx.v1', 'muted', 'shortcuts.v1', 'shortcutsEnabled.v1',
-      'firstRun.v1', 'onboardingDoneSteps', 'hasSeenOnboarding',
+      'onboardingDoneSteps', 'hasSeenOnboarding',
       'dailyGreetingFirstDate', 'dailyGreetingLastOpenDate',
       'dailyGreetingOpenDays', 'dailyGreetingLastShownDate',
       'dailyGreetingLastMilestone', 'dailyGreetingPendingGap',
-      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1', 'toolbox.moreOpen.v1', 'showToolboxPill',
-      'statusHook.config', 'statusHook.recentEvents', 'ui.locale.v1',
+      'pet.behavior.daily.v1', 'toolbox.usage.v1', 'showToolboxPill',
+      'ui.locale.v1',
       'a11y.announce.v1'
     ]) })
   ]);
@@ -163,7 +153,7 @@
   SAVE_KEYS.forEach(function (k) { SAVE_KEY_SET[k] = true; });
 
   // Never exported, never restored — even if a crafted backup contains
-  // them. `license` carries the Pro token + device id (see header).
+  // them. Legacy `license` may carry an old paid-tier token (see header).
   var EXCLUDED_KEYS = Object.freeze(['license']);
   var KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
   function isBackupKey(key) {
@@ -269,11 +259,7 @@
       return { id: g.id, label: g.label, present: present.length, total: g.keys.length };
     });
     var other = Object.keys(data).filter(function (k) { return !SAVE_KEY_SET[k]; });
-    var wallet = isPlainObject(data['town.wallet']) ? data['town.wallet'] : {};
-    var chars = Array.isArray(data.customCharacters) ? data.customCharacters : [];
     var todos = Array.isArray(data.todos) ? data.todos : [];
-    var packs = isPlainObject(data['petPacks.v1']) && Array.isArray(data['petPacks.v1'].packs)
-      ? data['petPacks.v1'].packs : [];
     return {
       createdAt: cleanText(backup && backup.createdAt, 40),
       appVersion: cleanText(backup && backup.appVersion, 32),
@@ -282,12 +268,10 @@
       otherKeys: other.sort(),
       petDisplayName: cleanText(data.petDisplayName, 16),
       characterId: cleanText(data.characterId, 64),
-      stars: Number.isFinite(wallet.stars) ? Math.max(0, Math.floor(wallet.stars)) : null,
+      stars: null,
       openDays: Number.isFinite(data.dailyGreetingOpenDays)
         ? Math.max(0, Math.floor(data.dailyGreetingOpenDays)) : null,
-      customCharacters: chars.length,
-      todos: todos.length,
-      petPacks: packs.length
+      todos: todos.length
     };
   }
 
@@ -319,7 +303,7 @@
   // focusId: element to scroll to + flash inside the wardrobe tab.
   // Entries without focusId deep-link to their tab only.
   var SETTINGS = Object.freeze([
-    { id: 'character', label: '切换角色', tabId: 'wardrobe', focusId: 'char-list', blurb: '团子 / 橘子 / 导入的角色之间切换', keywords: '角色 切换 换宠 团子 橘子 character' },
+    { id: 'character', label: '切换角色', tabId: 'wardrobe', focusId: 'char-list', blurb: '团子 / 橘子之间切换', keywords: '角色 切换 换宠 团子 橘子 character' },
     { id: 'accessories', label: '配件与对齐', tabId: 'wardrobe', focusId: 'acc-section', blurb: '墨镜、帽子等配件开关与位置微调', keywords: '配件 墨镜 帽子 饰品 对齐 微调 accessory' },
     { id: 'scale', label: '宠物缩放大小', tabId: 'wardrobe', focusId: 'scale-row', blurb: '75% / 100% / 125% / 150% 四档', keywords: '大小 缩放 尺寸 scale zoom' },
     { id: 'shadow', label: '脚底阴影', tabId: 'wardrobe', focusId: 'btn-pref-shadow', blurb: '脚底柔和椭圆形阴影开关', keywords: '阴影 影子 shadow' },
@@ -328,22 +312,13 @@
     { id: 'follow', label: '跟随光标', tabId: 'wardrobe', focusId: 'btn-pref-follow', blurb: '走到光标附近待着（默认关）', keywords: '跟随 光标 鼠标 follow cursor' },
     { id: 'volkeys', label: '音量键反应', tabId: 'wardrobe', focusId: 'btn-pref-volkeys', blurb: '系统音量键让它竖耳，并同步音效音量（默认关）', keywords: '音量键 系统音量 volume keys' },
     { id: 'daynight', label: '昼夜色温', tabId: 'wardrobe', focusId: 'btn-pref-daynight', blurb: '工具箱随时间切昼色 / 夜巡色', keywords: '昼夜 深色 夜间 主题 颜色 theme dark' },
-    { id: 'season', label: '季节环境', tabId: 'wardrobe', focusId: 'btn-pref-season', blurb: '花瓣 / 萤火 / 落叶 / 雪与夜间马灯', keywords: '季节 环境 粒子 雪 花瓣 马灯 season' },
-    { id: 'weather', label: '小镇天气', tabId: 'wardrobe', focusId: 'btn-pref-weather', blurb: '自动推导或手动晴 / 多云 / 雨 / 雪', keywords: '天气 下雨 下雪 晴 weather rain' },
-    { id: 'seasonpick', label: '锁定季节', tabId: 'wardrobe', focusId: 'btn-pref-seasonpick', blurb: '手动锁定春 / 夏 / 秋 / 冬', keywords: '季节 春夏秋冬 锁定' },
     { id: 'finish', label: '绘本描边', tabId: 'wardrobe', focusId: 'btn-pref-finish', blurb: '绘本描边 / 贴纸白边 / 原像素三档', keywords: '描边 绘本 贴纸 像素 画风 finish' },
     { id: 'sfx', label: '像素音效', tabId: 'wardrobe', focusId: 'btn-pref-sfx', blurb: '互动像素声开关（默认关）', keywords: '音效 声音 静音 sfx sound mute' },
     { id: 'sfxvol', label: '音效音量', tabId: 'wardrobe', focusId: 'btn-pref-sfxvol', blurb: '像素音效音量档位', keywords: '音量 大小声 volume' },
     { id: 'autoupd', label: '空闲自动热更', tabId: 'wardrobe', focusId: 'btn-pref-autoupd', blurb: '空闲时自动无感升级（关则只提醒）', keywords: '更新 热更新 升级 自动 update' },
     { id: 'backup', label: '存档备份与恢复', tabId: 'wardrobe', focusId: 'save-vault-box', blurb: '全存档一键导出 / 导入，带校验', keywords: '备份 恢复 存档 导出 导入 迁移 换机 backup restore export' },
     { id: 'shortcuts', label: '快捷键自定义', tabId: 'wardrobe', focusId: 'shortcut-box', blurb: '全局快捷键改绑与逐个开关（默认只开工具箱/安静/音效）', keywords: '快捷键 热键 键盘 改绑 shortcut hotkey' },
-    { id: 'pro', label: 'Pro 与试用', tabId: 'wardrobe', focusId: 'license-box', blurb: '价值页、7 天试用、激活与解绑', keywords: 'pro 试用 激活 价格 买断 license trial' },
-    { id: 'mischief', label: '通缉模式强度', tabId: 'mischief', blurb: '恶作剧三档：关 / 轻 / 闹（默认关）', keywords: '通缉 恶作剧 强度 关闭 mischief' },
-    { id: 'duo', label: '双宠搭档模式', tabId: 'duo-station', blurb: '常驻 / 串门、交换主副位、双人戏点播', keywords: '双宠 搭档 副宠 召唤 duo' },
-    { id: 'telegraph', label: '电报站本地入口', tabId: 'status-hook', blurb: '脚本 / AI 助手报信入口（默认关）', keywords: '电报 agent 状态入口 token 通知' },
-    { id: 'import', label: '导入自定义角色', tabId: 'importer', blurb: '图片 / 精灵图去底上桌', keywords: '导入 图片 自定义 上传 import' },
-    { id: 'rename', label: '给它改名', tabId: 'wardrobe', blurb: '点工具箱右上角 ? 打开帮助中心，底部重看入镇仪式即可改名', keywords: '改名 名字 起名 rename name' },
-    { id: 'language', label: '界面语言', tabId: 'wardrobe', focusId: 'btn-pref-lang', blurb: '中文 / English / Deutsch，英文含台词与内容，德语核心界面加 190 句台词、分享卡绘字三语', keywords: '语言 英文 english 德语 deutsch german language i18n 中文 台词 分享卡' },
+    { id: 'language', label: '界面语言', tabId: 'wardrobe', focusId: 'btn-pref-lang', blurb: '中文 / English / Deutsch', keywords: '语言 英文 english 德语 deutsch german language i18n 中文' },
     { id: 'announce', label: '屏幕阅读器播报', tabId: 'wardrobe', focusId: 'btn-pref-announce', blurb: 'aria-live 播报宠物状态（默认关）', keywords: '无障碍 屏幕阅读器 播报 aria accessibility screen reader' }
   ].map(function (s) { return Object.freeze(s); }));
 
@@ -370,10 +345,9 @@
     { id: 'toggle-toolbox', label: '开关工具箱', defaultBinding: 'Alt+T', defaultEnabled: true, blurb: '打开 / 收起工具箱面板' },
     { id: 'quiet', label: '安静勿扰开关', defaultBinding: 'Alt+Q', defaultEnabled: true, blurb: '原地安静陪伴与恢复活泼之间切换' },
     { id: 'mute', label: '音效开关', defaultBinding: 'Alt+M', defaultEnabled: true, blurb: '像素音效开 / 关' },
-    { id: 'duo', label: '召唤 / 收回搭档', defaultBinding: 'Alt+D', defaultEnabled: false, blurb: '第二只同屏或回驿站休息' },
     { id: 'reset-position', label: '宠物回桌面中央', defaultBinding: 'Alt+R', defaultEnabled: false, blurb: '找不到它时一键召回' },
-    { id: 'help', label: '打开帮助中心', defaultBinding: 'Alt+H', defaultEnabled: false, blurb: '玩法指南与设置入口' },
-    { id: 'settings-search', label: '搜索设置', defaultBinding: 'Alt+F', defaultEnabled: false, blurb: '跳到换装页的设置搜索框' },
+    { id: 'help', label: '打开帮助', defaultBinding: 'Alt+H', defaultEnabled: false, blurb: '玩法指南与设置入口' },
+    { id: 'settings-search', label: '搜索设置', defaultBinding: 'Alt+F', defaultEnabled: false, blurb: '跳到高级里的设置搜索框' },
     { id: 'salute', label: '敬礼互动', defaultBinding: 'Alt+S', defaultEnabled: false, blurb: '让它敬个礼打招呼' }
   ].map(function (a) { return Object.freeze(a); }));
   var ACTION_IDS = {};

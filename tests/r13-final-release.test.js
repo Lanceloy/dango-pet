@@ -48,16 +48,15 @@ test('r13: web bundle stamp uniform and note names 1.2.0', () => {
   assert.equal(ver.minShellVersion, '1.0.1', 'old shell still hot-updates (degraded panel)');
 });
 
-test('r13: bat files ASCII+CRLF, self-use IP excluded from build and manifest', () => {
+test('r13: bat files ASCII+CRLF, self-use IP deleted from source and manifest', () => {
   for (const bat of ['1_run_test.bat', '2_build_exe.bat', '3_publish_update.bat']) {
     const buf = fs.readFileSync(path.join(ROOT, bat));
     assert.ok(buf.every((c) => c < 128), `${bat} pure ASCII`);
     const text = buf.toString('latin1');
     assert.ok(!/(?<!\r)\n/.test(text), `${bat} CRLF only, no bare LF`);
   }
-  const pkg = JSON.parse(read('package.json'));
-  assert.ok(pkg.build.files.includes('!web/characters/reborn/**'));
-  assert.ok(pkg.build.files.includes('!web/characters/lilith/**'));
+  assert.ok(!fs.existsSync(path.join(ROOT, 'web/characters/reborn')), 'reborn deleted');
+  assert.ok(!fs.existsSync(path.join(ROOT, 'web/characters/lilith')), 'lilith deleted');
   const ver = JSON.parse(read('web/version.json'));
   for (const rel of Object.keys(ver.files)) {
     assert.ok(!rel.startsWith('characters/reborn/'), `manifest excludes ${rel}`);

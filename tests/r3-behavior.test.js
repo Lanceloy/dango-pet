@@ -227,12 +227,7 @@ test('r3 engine: chime dedupe, poke combo segments, voice separation', () => {
 });
 
 test('r3 validator: builtin assets clean, hostile pack rejected', () => {
-  // R9: builtin pools = core dialogue scenes + seasonal/holiday scenes.
-  const SEASON_DIALOGUES = require(path.join(root, 'web/data/season-dialogue.js'));
-  const pools = new Set([
-    ...Object.keys(DIALOGUES.packs.tuanzi.scenes),
-    ...Object.keys(SEASON_DIALOGUES.packs.tuanzi.scenes)
-  ]);
+  const pools = new Set(Object.keys(DIALOGUES.packs.tuanzi.scenes));
   const rb = V.validateBehaviors(BEHAVIORS, {
     mode: 'builtin', knownActions: V.KNOWN_ACTION_REFS, knownPools: pools
   });
@@ -291,7 +286,7 @@ test('r3 engine: pack register/unregister isolation (R8 seam)', () => {
   assert.ok(!after || !after.behaviorId.startsWith('pack.'), 'unregistered pack gone');
 });
 
-test('r3 data: 192-line core pool + town copy merged, scenes complete', () => {
+test('r3 data: core pool scenes complete', () => {
   const core = ['idle_chatter', 'morning_early', 'afternoon', 'dusk',
     'late_night', 'monday', 'friday', 'focus_companion', 'focus_end',
     'react_pet', 'react_poke', 'react_pickup', 'weather_rain', 'reunion_away'];
@@ -309,10 +304,6 @@ test('r3 data: 192-line core pool + town copy merged, scenes complete', () => {
     const texts = Object.values(scenes).flat().map((l) => l.text);
     assert.equal(new Set(texts).size, texts.length, voice + ' no dup lines');
   }
-  const allText = JSON.stringify(DIALOGUES);
-  assert.ok(allText.includes('帽子戴好，出发巡逻'), 'town copy focus line merged');
-  assert.ok(allText.includes('通缉令撕了'), 'town copy todo line merged');
-  assert.ok(allText.includes('椅子都快长出年轮'), 'town copy sedentary line merged');
   assert.ok(DIALOGUES.packs.tuanzi.scenes.sedentary.length >= 3);
   assert.ok(DIALOGUES.packs.neutral.scenes.todo_done.length >= 1, 'neutral fallback pool');
 });
@@ -338,15 +329,7 @@ test('r3 wiring: events, baseline values, script order, no weather API', () => {
     assert.ok(!/pocket_watch|hold_canteen|check_stamp/.test(b.actionRef),
       b.id + ' no un-drawn emote refs');
   }
-  const rain = byId['talk.weather_rain'];
-  assert.deepEqual(rain.conditions, { field: 'env.weather', op: 'eq', value: 'rain' });
-  const host = fs.readFileSync(path.join(root, 'web/engine/pet-engine.js'), 'utf8');
-  // R9: weather now resolves from the local season-env derivation/manual
-  // pick (still no weather API anywhere in the env layer).
-  assert.ok(host.includes('getSeasonEnv()'), 'env wired from season-env');
-  assert.ok(!/fetch\(|XMLHttpRequest/.test(
-    fs.readFileSync(path.join(root, 'web/engine/season-env.js'), 'utf8')),
-    'season-env has no network');
+  assert.ok(!byId['talk.weather_rain'], 'season/weather talk deleted in R65');
   assert.ok(!/fetch\(|XMLHttpRequest/.test(
     fs.readFileSync(path.join(root, 'web/engine/behavior-engine.js'), 'utf8')));
   const index = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');

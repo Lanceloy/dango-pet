@@ -26,9 +26,8 @@
 // parameter with its own time constant (eyes fast, brows slower), so
 // even a preemption cannot move the face in one frame.
 //
-// Honest ceiling: this parametrises the flagship procedural face.
-// Sprite/imported characters keep their authored pixels; they consume
-// the same vector only through overlay intensity (sprite-anchors).
+// Honest ceiling: this parametrises the flagship procedural face;
+// the bone cat consumes the same vector through overlay intensity.
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -104,7 +103,7 @@
   });
   const STATE_EMOTION = Object.freeze({
     petted: 'shy', salute: 'proud', dance: 'excited', eat: 'eating',
-    walk: 'content', drag: 'surprised', thunderbolt: 'focused'
+    walk: 'content', drag: 'surprised'
   });
   // 'playful' is happy at lower arousal; derived, not a second anchor.
   function emotionAnchor(name) {

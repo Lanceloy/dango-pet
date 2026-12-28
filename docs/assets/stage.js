@@ -1,6 +1,6 @@
 /* DangoPet live stage — shared by landing Hero (attract) and playground.
    Reuses the real character rendering: cowboy-panda procedural draw() and
-   pixel-cat spritesheet from ../web/characters/. The stage itself is a
+   the bone-cat skeleton (橘子, R65) from ../web/engine/. The stage itself is a
    simplified web performance; the Windows app runs the full engine.
    Zero network: no fetch/XHR/beacon anywhere in this file. */
 (function (root, factory) {
@@ -136,34 +136,8 @@
      img: {data:Uint8ClampedArray,width,height}. Mutates alpha in place.
      Only near-white pixels connected to the border are cleared, so white
      fur enclosed by outline survives. Returns cleared pixel count. */
-  function floodFillWhiteRemoval(img, tolerance) {
-    var w = img.width, h = img.height, d = img.data;
-    var tol = tolerance == null ? 28 : Math.max(0, Math.min(120, tolerance));
-    var seen = new Uint8Array(w * h);
-    var stack = [];
-    function nearWhite(i) {
-      var o = i * 4;
-      return d[o] >= 255 - tol && d[o + 1] >= 255 - tol && d[o + 2] >= 255 - tol;
-    }
-    function push(i) { if (!seen[i] && nearWhite(i)) { seen[i] = 1; stack.push(i); } }
-    for (var x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
-    for (var y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
-    var cleared = 0;
-    while (stack.length) {
-      var i = stack.pop();
-      d[i * 4 + 3] = 0;
-      cleared++;
-      var px = i % w, py = (i / w) | 0;
-      if (px > 0) push(i - 1);
-      if (px < w - 1) push(i + 1);
-      if (py > 0) push(i - w);
-      if (py < h - 1) push(i + w);
-    }
-    return cleared;
-  }
 
-  var api = { ACTIONS: ACTIONS, GROUPS: GROUPS, floodFillWhiteRemoval: floodFillWhiteRemoval,
-    createInputReactor: createInputReactor };
+  var api = { ACTIONS: ACTIONS, GROUPS: GROUPS, createInputReactor: createInputReactor };
   if (typeof document === 'undefined') return api;
 
   var REDUCED = typeof matchMedia !== 'undefined' &&
@@ -200,8 +174,8 @@
     var bubbleUntil = 0, attractIdx = 0, attractNext = 0, lastInteract = 0;
     var drag = null;
     var off = document.createElement('canvas'); off.width = 160; off.height = 160;
-    var catImg = new Image();
-    catImg.src = (opts.assetBase || '../web/') + 'characters/pixel-cat/sheet.png';
+    var boneCat = (window.PetApp && window.PetApp.boneCat)
+      ? window.PetApp.boneCat.createBoneCat({ reducedMotion: REDUCED }) : null;
     var cowboyDef = null;
     function findCowboy() {
       var chars = window.PetApp && window.PetApp.characters;
@@ -254,7 +228,14 @@
     /* ---- action timelines: fn(t01, dt) mutates pets ---- */
     function setState(pet, s, row, fps) {
       pet.state = s;
-      if (pet.kind === 'cat') { pet.catRow = row == null ? 0 : row; pet.catFps = fps || 1.8; }
+      if (pet.kind === 'cat' && boneCat) {
+        // Legacy sheet rows map onto bone states (1 walk, 2 petted, 4 nap).
+        if (row === 1) boneCat.walk();
+        else if (row === 4) boneCat.sleep();
+        else if (row === 2) boneCat.headTilt(pet.dir);
+        else if (boneCat.state === 'sleep-curl') boneCat.wake();
+        else boneCat.idle();
+      }
     }
     var TIMELINES = {
       head_pat: function (t) {
@@ -615,19 +596,16 @@
     }
     function drawCat(pet) {
       var size = pet.size;
+      if (boneCat) {
+        // R65: real bone cat with sticker outline, same size as before.
+        boneCat.draw(ctx, pet.x, pet.y + 4, size / 200,
+          { facing: pet.dir, shadow: false });
+        return;
+      }
       ctx.save();
       ctx.translate(pet.x, pet.y);
-      ctx.scale(pet.dir * pet.squashX, pet.squashY);
-      ctx.imageSmoothingEnabled = false;
-      if (catImg.complete && catImg.naturalWidth > 0) {
-        var frames = pet.catRow === 1 ? 4 : 2;
-        var frame = Math.floor(pet.animTime * pet.catFps) % frames;
-        ctx.drawImage(catImg, frame * 32, pet.catRow * 32, 32, 32,
-          -size / 2, -size + 8, size, size);
-      } else {
-        ctx.fillStyle = '#E8913A';
-        ctx.beginPath(); ctx.ellipse(0, -size * .4, size * .3, size * .32, 0, 0, Math.PI * 2); ctx.fill();
-      }
+      ctx.fillStyle = '#E8913A';
+      ctx.beginPath(); ctx.ellipse(0, -size * .4, size * .3, size * .32, 0, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
     function drawParticles(dt) {
@@ -667,6 +645,7 @@
       var dt = Math.min(.05, (now - last) / 1000); last = now;
       if (paused || !visible || document.hidden) { draw(now, 0); return; }
       var sdt = dt * speed;
+      if (boneCat && partner.visible) boneCat.update(sdt);
       [main, partner].forEach(function (p) {
         p.animTime += sdt;
         p.nextBlink -= sdt;

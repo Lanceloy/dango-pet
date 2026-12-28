@@ -1,6 +1,6 @@
 'use strict';
 // R12 full audit regression: security (hot-update fetch caps/deadline,
-// status agent TTL), a11y (tab semantics/keyboard, Escape layers),
+// a11y (tab semantics/keyboard, Escape layers),
 // anti-slop (bond/skill tokenized), consistency (unique tab order).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,59 +11,14 @@ const http = require('node:http');
 
 const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const serverMod = require(path.join(ROOT, 'status-hook-server.js'));
 
-const TOKEN = 'b'.repeat(64);
-let portSeq = 49700 + Math.floor(Math.random() * 200);
-
-function req(port, opts) {
-  const o = opts || {};
-  return new Promise((resolve, reject) => {
-    const body = o.body === undefined ? null : JSON.stringify(o.body);
-    const headers = { Authorization: 'Bearer ' + TOKEN };
-    if (body !== null) {
-      headers['Content-Type'] = 'application/json';
-      headers['Content-Length'] = Buffer.byteLength(body);
-    }
-    const r = http.request({
-      host: '127.0.0.1', port, path: o.path || '/v1/events',
-      method: o.method || 'POST', headers
-    }, (res) => {
-      let data = '';
-      res.on('data', (c) => { data += c; });
-      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(data) }));
-    });
-    r.on('error', reject);
-    if (body !== null) r.write(body);
-    r.end();
-  });
-}
-
-test('r12 security: agent event with explicit ttl expires and DELETE reports cleared', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dango-r12-'));
-  const srv = serverMod.createStatusHookServer({
-    token: TOKEN,
-    preferredPort: portSeq += 20,
-    discoveryPath: path.join(dir, 'runtime', 'status-hook.json'),
-    onEvent: () => {}, onAgentClear: () => {}
-  });
-  const { port } = await srv.start();
-  try {
-    // Explicit ttl used to produce NaN expiry (CONFIG.TTL_* undefined):
-    // DELETE then always reported cleared:false.
-    const post = await req(port, {
-      body: { type: 'agent.waiting', agentId: 'ttl-agent', source: 's', ttl: 60000 }
-    });
-    assert.equal(post.status, 202);
-    const del = await req(port, { method: 'DELETE', path: '/v1/agent/ttl-agent' });
-    assert.equal(del.json.cleared, true, 'agent with explicit ttl must be tracked');
-  } finally {
-    await srv.stop();
-    fs.rmSync(dir, { recursive: true, force: true });
+test('r65 security: telegraph shell deleted with the game layer', () => {
+  assert.ok(!fs.existsSync(path.join(ROOT, 'status-hook-server.js')),
+    'status-hook-server.js deleted');
+  for (const f of ['main.js', 'preload.js', 'package.json']) {
+    assert.ok(!read(f).includes('status-hook'), f + ' has no status-hook wiring');
+    assert.ok(!read(f).includes('statusGetRuntime'), f + ' has no status bridges');
   }
-  const src = read('status-hook-server.js');
-  assert.ok(!src.includes('CONFIG.TTL_MIN_MS') && !src.includes('CONFIG.TTL_MAX_MS'),
-    'undefined CONFIG keys must not return');
 });
 
 test('r12 security: hot-update fetches are size-capped with an overall manifest deadline', () => {
@@ -114,33 +69,26 @@ test('r12 a11y: Escape closes help overlay then panel; dialog/region roles prese
   assert.match(index, /id="toolbox-panel"[^>]*role="region"/);
 });
 
-test('r12 ux: ten tab orders are unique 1..10 in the shipped visual sequence', () => {
-  const files = ['pomodoro', 'water', 'todo', 'wardrobe', 'town', 'importer',
-    'status-hook', 'duo-station', 'mischief', 'post-office'];
+test('r12 ux: four tool orders are unique 1..4 in the shipped visual sequence', () => {
+  const files = ['pomodoro', 'water', 'todo', 'wardrobe'];
   const orders = files.map((f) => {
     const m = read(`web/tools/${f}.js`).match(/order: (\d+),/);
     assert.ok(m, `${f} declares order`);
     return Number(m[1]);
   });
-  assert.deepEqual(orders, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(orders, [1, 2, 3, 4]);
 });
 
-test('r12 anti-slop: bond/skill boxes tokenized, no pink-purple gradient remains', () => {
+test('r12 anti-slop: no pink-purple gradient remains; skill/lock/tuner CSS deleted', () => {
   const css = read('web/css/style.css');
   for (const slop of ['#fff0f6', '#f8ebff', '#e91e63', '#9c27b0', '#5e1a4a']) {
     assert.ok(!css.toLowerCase().includes(slop), `legacy slop colour ${slop} gone`);
   }
-  const bond = css.slice(css.indexOf('.bond-box {'), css.indexOf('.bond-hint {'));
-  assert.match(bond, /var\(--surface-raised/);
-  assert.match(bond, /var\(--town-sunset/);
-  assert.match(css, /\.bond-hint \{[^}]*font-size: 11px/);
-  assert.match(css, /\.skill-hint \{[^}]*font-size: 11px/);
-  // Round-2 screenshot audit: legacy light slabs that survived into the
-  // indigo night panel (locked card text was near-invisible).
-  assert.match(css, /\.char-card\.locked \{[^}]*background: var\(--surface-recessed/);
+  assert.ok(!css.includes('.skill-hint'), 'thunderbolt skill box CSS deleted');
+  assert.ok(!css.includes('.char-card.locked'), 'Pro lock card CSS deleted');
+  assert.ok(!css.includes('.acc-tune'), 'accessory tuner CSS deleted');
   assert.ok(!css.includes('#faf3ea'), 'locked-card light slab gone');
   assert.ok(!css.includes('#ffe8c8'), 'dropzone/advanced light slab gone');
-  assert.match(css, /\.acc-tune-tab\.selected \{[^}]*background: var\(--surface-hover/);
 });
 
 test('r12 contrast: effective day/night text token pairs stay >= 4.5:1', () => {

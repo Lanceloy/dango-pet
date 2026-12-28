@@ -87,11 +87,6 @@ function makeHost(overrides) {
     activeChar: { customActions: [{ id: 'wave', label: '<img src=x onerror=alert(1)>' }] },
     quietMode: false,
     followCursorEnabled: false,
-    townSnap: { wallet: { stars: 42 }, state: { mood: 70.4, energy: 55.6 }, bondLevel: 2, bondTitle: '老友' },
-    duoDirector: { getState: () => ({ active: false }) },
-    duoChar: { name: '橘子·搭档' },
-    mischiefDirector: { getState: () => ({ intensity: 'light', active: false }) },
-    statusBubbleEventId: null,
     getSpriteSize: () => 160,
     getActiveLines: () => ({ wake: '醒啦', nap: '晚安' }),
     spawnFood: rec('spawnFood'),
@@ -99,14 +94,7 @@ function makeHost(overrides) {
     startSpatial: rec('startSpatial'),
     startNap: rec('startNap'),
     wakeFromNap: rec('wakeFromNap'),
-    duoResolveChar: rec('duoResolveChar'),
-    getDuoSnapshot: () => ({ active: false, askedMode: true }),
-    duoSummon: rec('duoSummon'),
-    duoDismiss: rec('duoDismiss'),
-    mischiefStopAll: rec('mischiefStopAll'),
-    statusInteraction: rec('statusInteraction'),
     completeOnboardingStep: rec('completeOnboardingStep'),
-    generateShareCard: rec('generateShareCard'),
     resetPetPosition: rec('resetPetPosition')
   };
   Object.assign(host, overrides || {});
@@ -117,7 +105,7 @@ const itemByAction = (mb, action) =>
   mb.getCtxMenuItems().find((el) => el.dataset.action === action);
 
 // ---------- bubble ----------
-test('r18 bubble: say shows, quiet gate, status slot, timer hides', async () => {
+test('r18 bubble: say shows, quiet gate, timer hides', async () => {
   const { host, calls, bubbleEl } = makeHost();
   const mb = createMenuBubble(host);
   mb.say('你好', 5);
@@ -134,13 +122,11 @@ test('r18 bubble: say shows, quiet gate, status slot, timer hides', async () => 
   assert.equal(bubbleEl.textContent, '强制反馈');
 
   host.quietMode = false;
-  host.statusBubbleEventId = 'ev1';
   mb.say('普通闲聊让行', 1000);
-  assert.equal(bubbleEl.textContent, '强制反馈', 'status bubble owns slot');
-  mb.say('系统反馈抢占', 1000, true);
-  assert.equal(bubbleEl.textContent, '系统反馈抢占');
-  assert.deepEqual(calls.filter((c) => c[0] === 'statusInteraction'),
-    [['statusInteraction', { type: 'DISMISS' }]]);
+  assert.equal(bubbleEl.textContent, '强制反馈', 'forced bubble owns slot');
+  mb.clearBubbleTimer();
+  mb.say('普通闲聊', 1000, true);
+  assert.equal(bubbleEl.textContent, '普通闲聊');
   mb.clearBubbleTimer();
 });
 
@@ -165,18 +151,18 @@ test('r18 bubble: position clamps to stage and dedupes unchanged frames', () => 
 });
 
 // ---------- menu build ----------
-test('r57 menu: four items feed/quiet/mischief-stop/settings/quit', () => {
+test('r57 menu: four items feed/quiet/settings/quit', () => {
   const { host, ctxMenu } = makeHost();
   const mb = createMenuBubble(host);
   mb.buildContextMenu();
   const items = mb.getCtxMenuItems();
   const actions = items.map((el) => el.dataset.action || ('custom:' + el.dataset.custom));
   assert.deepEqual(actions, [
-    'feed-apple', 'quiet', 'mischief-stop', 'toolbox', 'quit'
+    'feed-apple', 'quiet', 'toolbox', 'quit'
   ]);
   const labels = items.map((el) => el.textContent);
   assert.match(labels[1], /安静勿扰：关/);
-  assert.equal(labels[3], '设置…');
+  assert.equal(labels[2], '设置…');
   // Separators are aria-hidden, items are menuitems with roving tabindex.
   const seps = ctxMenu.children.filter((el) => el.className === 'ctx-sep');
   assert.equal(seps.length, 1);
@@ -187,16 +173,15 @@ test('r57 menu: four items feed/quiet/mischief-stop/settings/quit', () => {
   // Live host reads: flipping state changes the next build (getter parity).
   host.quietMode = true;
   host.pet.state = 'nap';
-  host.mischiefDirector = { getState: () => ({ intensity: 'off', active: false }) };
   mb.buildContextMenu();
   const labels2 = mb.getCtxMenuItems().map((el) => el.textContent);
   assert.ok(labels2.some((l) => l === '安静勿扰：开'));
   assert.ok(!labels2.some((l) => l === '叫醒伙伴'), 'nap item cut in R57');
-  assert.ok(!itemByAction(mb, 'mischief-stop'), 'stop item only when mischief on');
+  assert.ok(!itemByAction(mb, 'mischief-stop'), 'mischief item deleted in R65');
 });
 
 test('r18 menu: non-electron build has no quit item', () => {
-  const { host } = makeHost({ isElectron: false, duoDirector: null, townSnap: null });
+  const { host } = makeHost({ isElectron: false });
   const mb = createMenuBubble(host);
   mb.buildContextMenu();
   assert.ok(!itemByAction(mb, 'quit'));
@@ -220,9 +205,6 @@ test('r57 menu: activate dispatches feed/quiet/quit (nap/custom handlers retaine
   assert.deepEqual(calls.at(-1), ['startNap', 180, '晚安', true]);
   mb.activateCtxMenuItem({ dataset: { custom: 'wave' } });
   assert.deepEqual(calls.at(-1), ['triggerAction', 'wave', 1.4, 'star', undefined, 'happy']);
-  mb.buildContextMenu();
-  mb.activateCtxMenuItem(itemByAction(mb, 'mischief-stop'));
-  assert.ok(calls.some((c) => c[0] === 'mischiefStopAll'));
   mb.buildContextMenu();
   mb.activateCtxMenuItem(itemByAction(mb, 'quit'));
   assert.deepEqual(calls.at(-1), ['quitApp']);
@@ -309,21 +291,13 @@ test('r18 type: no font-size below 11px anywhere in style.css', () => {
   assert.ok(sizes.length > 50, 'font-size declarations present');
   assert.ok(Math.min(...sizes) >= 11, 'smallest font-size is ' + Math.min(...sizes));
   const captionUses = (css.match(/font-size: var\(--fs-caption, 11px\)/g) || []).length;
-  assert.ok(captionUses >= 39, 'raised sites use caption token: ' + captionUses);
+  assert.ok(captionUses >= 7, 'raised sites use caption token: ' + captionUses); // 15 before paid/import CSS cut
   assert.match(css, /--fs-caption: 11px/, 'caption token stays 11px');
 });
 
 test('r18 type: layout guards for raised fixed-width labels survive', () => {
   const css = read('web/css/style.css');
-  // 2-char tune labels fit the 26px basis at 11px; values are <=4 mono chars in 34px.
-  assert.match(css, /\.acc-tune-lbl \{\n  flex: 0 0 26px;/);
-  assert.match(css, /\.acc-tune-val \{\n  flex: 0 0 34px;/);
-  // Long town effect lines ellipsis instead of overflowing the card.
-  assert.match(css, /\.town-item-effect \{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
-  // Wax-seal title clamps to two lines inside its 50px cap.
-  assert.match(css, /\.duo-wax-title \{[^}]*max-width: 50px;[^}]*-webkit-line-clamp: 2;/);
-  // Role tag is a fixed 16px disc: single glyph still fits at 11px.
-  assert.match(css, /\.duo-role-tag \{[^}]*width: 16px;[^}]*height: 16px;/);
+  assert.ok(!css.includes('.acc-tune'), 'accessory tuner CSS deleted with import pipeline');
   // Panel width unchanged: raised captions wrap inside the same toolbox.
   assert.match(css, /#toolbox-panel \{[^}]*width: 332px;/);
 });

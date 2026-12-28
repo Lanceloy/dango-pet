@@ -417,7 +417,7 @@
      },
      {
       "id": "tz_mon_03",
-      "text": "新一周通缉令空白，好兆头。",
+      "text": "新的一周，清单空白，好兆头。",
       "dailyCap": 1,
       "conditions": {
        "field": "time.weekday",
@@ -492,7 +492,7 @@
      },
      {
       "id": "tz_morty_monday_2",
-      "text": "小镇醒了。先巡逻一小圈，热热身。",
+      "text": "醒了。先活动活动，热热身。",
       "weight": 160,
       "dailyCap": 1,
       "conditions": {
@@ -503,7 +503,7 @@
      },
      {
       "id": "tz_morty_monday_3",
-      "text": "新的一周，通缉令上见。别怕，一张一张撕。",
+      "text": "新的一周，待办一件一件来，别怕。",
       "weight": 160,
       "dailyCap": 1,
       "conditions": {
@@ -701,7 +701,7 @@
      },
      {
       "id": "tz_morty_focus_companion_1",
-      "text": "帽子戴好，出发巡逻。这段时间，小镇交给我。",
+      "text": "帽子戴好，开始专注。这段时间，我陪你。",
       "weight": 160,
       "dailyCap": 2,
       "conditions": {
@@ -782,13 +782,13 @@
      },
      {
       "id": "tz_morty_focus_end_1",
-      "text": "巡逻结束，小镇平安。盖章。",
+      "text": "专注结束，收工。",
       "weight": 160,
       "dailyCap": 2
      },
      {
       "id": "tz_morty_focus_end_2",
-      "text": "干得漂亮，搭档。赏金入账。",
+      "text": "干得漂亮，搭档。",
       "weight": 160,
       "dailyCap": 2
      },
@@ -829,7 +829,7 @@
      },
      {
       "id": "tz_morty_water_remind_2",
-      "text": "喉咙冒烟了吧？小镇的水井可不等人。",
+      "text": "喉咙冒烟了吧？喝口水。",
       "weight": 160,
       "dailyCap": 2
      },
@@ -900,7 +900,7 @@
      },
      {
       "id": "tz_morty_todo_done_1",
-      "text": "通缉令撕了。又一个麻烦被你解决了。",
+      "text": "待办划掉。又一个麻烦被你解决了。",
       "weight": 160,
       "dailyCap": 2
      },
@@ -918,7 +918,7 @@
      },
      {
       "id": "tz_morty_todo_done_4",
-      "text": "这一张，归档。小镇今晚能睡个好觉了。",
+      "text": "这一条，归档。今晚能睡个好觉了。",
       "weight": 160,
       "dailyCap": 2
      }
@@ -1199,7 +1199,7 @@
      },
      {
       "id": "tz_morty_sedentary_2",
-      "text": "巡逻暂停。活动活动筋骨，小镇不会跑。",
+      "text": "暂停一下。活动活动筋骨，我不会跑。",
       "weight": 160,
       "dailyCap": 2
      },

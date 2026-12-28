@@ -230,29 +230,21 @@ test('r25 wiring: startup no longer serializes probe/retry', () => {
   const app = read('web/app.js');
   assert.ok(app.includes('script.async = false'), 'parallel fetch, ordered execution');
   assert.ok(app.includes('Promise.all(missing'), 'cache-bust retry parallel');
-  assert.ok(app.includes('const optionalCharacterReady = loadOptionalCharacter();'));
-  assert.ok(app.indexOf('await storage.init();') <
-    app.indexOf('await optionalCharacterReady;'),
-    'storage init overlaps the optional-character probe');
+  assert.ok(!app.includes('loadOptionalCharacter'), 'optional self-use character probe deleted');
   assert.ok(app.includes("health.startup.mark('started'"));
 });
 
-test('r25 wiring: leak fixes — GIF preview URL, download revoke, readback', () => {
-  const post = read('web/tools/post-office.js');
-  assert.ok(post.includes('gifPreviewUrl'));
-  assert.ok(post.includes('URL.revokeObjectURL(gifPreviewUrl)'));
-  const importer = read('web/tools/importer.js');
-  assert.ok(importer.includes('setTimeout(() => { try { URL.revokeObjectURL(url); }'),
-    'pack download revoke delayed');
-  const sprite = read('web/engine/sprite-renderer.js');
-  assert.ok(sprite.includes("scanCanvas.getContext('2d', { willReadFrequently: true })"));
-  assert.ok(importer.includes('willReadFrequently: true'));
+test('r25 wiring: leak fixes — backup download revoke delayed', () => {
+  const care = read('web/tools/settings-care.js');
+  assert.ok(care.includes('setTimeout(() => URL.revokeObjectURL(url), 4000)'),
+    'backup download revoke delayed');
+  assert.ok(!require('node:fs').existsSync('web/tools/importer.js'), 'importer deleted');
 });
 
 test('r25 wiring: feedback report carries scrubbed diagnostics', () => {
-  const guide = read('web/tools/guide-ui.js');
-  assert.ok(guide.includes('health.formatReport'));
-  assert.ok(guide.includes('本地诊断摘要'));
+  const care = read('web/tools/settings-care.js');
+  assert.ok(care.includes('health.formatReport'));
+  assert.ok(care.includes('本地诊断摘要'));
 });
 
 test('r25 perf-audit script exists and package exposes it', () => {

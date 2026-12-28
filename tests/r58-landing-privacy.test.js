@@ -179,8 +179,8 @@ test('r58 pending stated plainly: no fake download, price or SHA anywhere', () =
       `${rel} button does not promise a download that does not exist`);
   }
   const index = read('docs/index.html');
-  assert.match(index, /尚未开售/, 'price pending stated');
-  assert.match(index, /预计 ¥18–30/, 'price band labelled as planned');
+  assert.match(index, /全部免费/, 'everything-free stated');
+  assert.ok(!index.includes('¥18'), 'no fake price anywhere');
   assert.match(index, /防仿冒/, 'anti-counterfeit note');
   assert.match(index, /任何自称「团子桌宠」的安装包都不是官方的/, 'counterfeit warning concrete');
   assert.match(read('docs/privacy.html'), /还没定的事（明示 pending）/);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, net, globalShortcut, powerMonitor, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, net, globalShortcut, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -6,7 +6,6 @@ const { fileURLToPath } = require('url');
 const cursorFollow = require('./web/engine/cursor-follow.js');
 const displayLayout = require('./web/engine/display-layout.js');
 const healthLog = require('./web/engine/health-log.js'); // R25 scrub + recovery guard
-const statusHook = require('./status-hook-server.js');
 const shortcutRegistry = require('./shortcut-registry.js');
 const { createGlobalInputHook } = require('./global-input-hook.js');
 const { fetchFollowingSameOriginRedirects } = require('./hot-update-fetch.js');
@@ -659,7 +658,7 @@ function writePetData(data) {
 }
 
 // Procedurally generate a 16x16 pixel cowboy red panda tray icon
-function createTrayIcon(dotColor) {
+function createTrayIcon() {
   const size = 16;
   const buf = Buffer.alloc(size * size * 4);
   const setPx = (x, y, r, g, b, a = 255) => {
@@ -698,19 +697,6 @@ function createTrayIcon(dotColor) {
   setPx(7, 10, 30, 18, 13);
   setPx(8, 10, 30, 18, 13);
   for (let x = 4; x <= 11; x++) setPx(x, 14, 217, 56, 58);
-
-  // R5 status dot: 4x4 px top-right, color whitelisted by the IPC handler.
-  if (typeof dotColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(dotColor)) {
-    const r = parseInt(dotColor.slice(1, 3), 16);
-    const g = parseInt(dotColor.slice(3, 5), 16);
-    const b = parseInt(dotColor.slice(5, 7), 16);
-    for (let y = 0; y <= 3; y++) {
-      for (let x = 12; x <= 15; x++) {
-        if ((x === 12 || x === 15) && (y === 0 || y === 3)) continue;
-        setPx(x, y, r, g, b);
-      }
-    }
-  }
 
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
@@ -1190,9 +1176,9 @@ function createWindow() {
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   setWindowIgnoreMouse(mainWindow, true);
 
-  // R5 audit P0: deny renderer permissions by default. In particular
-  // clipboard-read must never let renderer code read back the status
-  // token that main-process copy actions placed on the clipboard.
+  // Audit P0: deny renderer permissions by default. In particular
+  // clipboard-read must never let renderer code read back clipboard
+  // content placed there by main-process copy actions.
   // clipboard-sanitized-write stays allowed for the share-card PNG copy;
   // paste import uses the paste event, which needs no permission.
   try {
@@ -1234,7 +1220,6 @@ function createWindow() {
   // Restore click-through whenever navigation restarts, the window
   // hides, or the renderer hangs/crashes.
   mainWindow.webContents.on('did-start-navigation', () => {
-    statusRendererReady = false;
     setWindowIgnoreMouse(mainWindow, true);
     // Reload: release pet shortcuts until the new renderer syncs its
     // desired state (an old web build that never syncs stays clean).
@@ -1400,139 +1385,6 @@ function createTray() {
   });
 }
 
-// === R5 local status hook (telegraph station) ===
-// Opt-in only: the HTTP listener starts ONLY when the user enabled it in
-// the toolbox (persisted httpEnabled, default false) or toggles it on.
-// Token lives in userData/status-hook-config.json (never in renderer
-// storage, never logged); discovery file in userData/runtime/ is the
-// single source of truth for scripts. No outbound requests from here.
-const STATUS_CONFIG_FILE = path.join(app.getPath('userData'), 'status-hook-config.json');
-const STATUS_DISCOVERY_PATH = path.join(app.getPath('userData'), 'runtime', 'status-hook.json');
-const STATUS_TRAY_DOT_COLORS = ['#3E4A6B', '#E08A4C', '#7A9B6D', '#B5543F'];
-let statusServer = null;
-let statusEnvFlags = { quietMode: false, focusMode: false };
-let statusTrayDotColor = null;
-let statusAwaySinceMs = 0;
-let statusScreenLocked = false;
-let statusRendererReady = false;
-let statusPendingEvents = [];
-let statusShuttingDown = false;
-
-function loadStatusConfig() {
-  const fallback = { httpEnabled: false, token: null, preferredPort: 47821, firstEnableConsentAt: null };
-  try {
-    const parsed = JSON.parse(fs.readFileSync(STATUS_CONFIG_FILE, 'utf-8'));
-    if (!isPlainObject(parsed)) return fallback;
-    return {
-      httpEnabled: parsed.httpEnabled === true,
-      token: (typeof parsed.token === 'string' && /^[0-9a-f]{64}$/.test(parsed.token)) ? parsed.token : null,
-      preferredPort: (Number.isInteger(parsed.preferredPort) && parsed.preferredPort >= 1024 && parsed.preferredPort <= 65535)
-        ? parsed.preferredPort : 47821,
-      firstEnableConsentAt: (Number.isFinite(parsed.firstEnableConsentAt) && parsed.firstEnableConsentAt > 0)
-        ? parsed.firstEnableConsentAt : null
-    };
-  } catch (_) {
-    return fallback;
-  }
-}
-
-let statusConfig = loadStatusConfig();
-
-function saveStatusConfig() {
-  try {
-    const dir = path.dirname(STATUS_CONFIG_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${STATUS_CONFIG_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(statusConfig, null, 2), { encoding: 'utf-8', mode: 0o600 });
-    try { fs.chmodSync(tmp, 0o600); } catch (_) {}
-    fs.renameSync(tmp, STATUS_CONFIG_FILE);
-    return true;
-  } catch (err) {
-    console.warn('[StatusHook] Failed to save config:', err && err.message);
-    return false;
-  }
-}
-
-function ensureStatusToken() {
-  if (!statusConfig.token) {
-    statusConfig.token = statusHook.generateToken();
-    saveStatusConfig();
-  }
-  return statusConfig.token;
-}
-
-function statusRuntime() {
-  const base = statusServer ? statusServer.getRuntime() : {
-    running: false,
-    host: '127.0.0.1',
-    port: null,
-    tokenMasked: statusConfig.token ? statusHook.maskToken(statusConfig.token) : null,
-    discoveryPath: STATUS_DISCOVERY_PATH,
-    stats: { accepted: 0, rejected: 0, rateLimited: 0 }
-  };
-  return Object.assign({}, base, {
-    httpEnabled: statusConfig.httpEnabled === true,
-    firstEnableConsentAt: statusConfig.firstEnableConsentAt,
-    preferredPort: statusConfig.preferredPort
-  });
-}
-
-function sendStatusToRenderer(channel, payload) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    try { mainWindow.webContents.send(channel, payload); } catch (_) {}
-  }
-}
-
-async function startStatusServer() {
-  if (statusShuttingDown) throw new Error('shutting down');
-  ensureStatusToken();
-  if (!statusServer) {
-    statusServer = statusHook.createStatusHookServer({
-      token: statusConfig.token,
-      preferredPort: statusConfig.preferredPort,
-      discoveryPath: STATUS_DISCOVERY_PATH,
-      onEvent: (event) => {
-        if (!statusRendererReady) {
-          statusPendingEvents.push(event);
-          if (statusPendingEvents.length > 20) statusPendingEvents.shift();
-          return;
-        }
-        sendStatusToRenderer('status-incoming-event', event);
-      },
-      onAgentClear: (agentId) => sendStatusToRenderer('status-agent-cleared', { agentId, clearedAt: Date.now() })
-    });
-    statusServer.setEnvFlags(statusEnvFlags);
-  }
-  await statusServer.start();
-  return statusRuntime();
-}
-
-async function stopStatusServer() {
-  if (statusServer) {
-    try { await statusServer.stop(); } catch (_) {}
-  }
-  // Belt and braces: a stale discovery file must never point scripts at a
-  // dead port (or leak the token after the user switched the station off).
-  if (!statusServer || !statusServer.isRunning()) {
-    try { fs.unlinkSync(STATUS_DISCOVERY_PATH); } catch (_) {}
-    try { fs.unlinkSync(`${STATUS_DISCOVERY_PATH}.tmp`); } catch (_) {}
-  }
-  return statusRuntime();
-}
-
-function setStatusTrayDot(color) {
-  const next = STATUS_TRAY_DOT_COLORS.includes(color) ? color : null;
-  if (next === statusTrayDotColor) return;
-  statusTrayDotColor = next;
-  trayIcon = createTrayIcon(next || undefined);
-  if (tray && !(typeof tray.isDestroyed === 'function' && tray.isDestroyed())) {
-    try { tray.setImage(trayIcon); } catch (_) {}
-    try {
-      tray.setToolTip(next ? '像素桌宠 · 团子（有状态等你看）' : '像素桌宠 · 团子');
-    } catch (_) {}
-  }
-}
-
 // IPC Handlers (all validate trusted main-frame sender)
 ipcMain.on('set-ignore-mouse', (event, ignore) => {
   if (!isTrustedIpcSender(event)) return;
@@ -1678,115 +1530,6 @@ ipcMain.handle('set-auto-launch', (event, enabled) => {
   return { ok: true, openAtLogin: setAutoLaunch(enabled) };
 });
 
-// R5 status hook IPC (all trusted-sender gated; token never crosses to the
-// renderer — copy actions write the clipboard here in the main process).
-ipcMain.handle('status-get-runtime', (event) => {
-  if (!isTrustedIpcSender(event)) return null;
-  return statusRuntime();
-});
-
-ipcMain.handle('status-set-http-enabled', async (event, enabled) => {
-  if (!isTrustedIpcSender(event)) return null;
-  if (typeof enabled !== 'boolean') return Object.assign(statusRuntime(), { ok: false, error: 'invalid' });
-  if (!enabled) {
-    statusConfig.httpEnabled = false;
-    saveStatusConfig();
-    const rt = await stopStatusServer();
-    // agentId null = clear all external agent visuals in the renderer.
-    sendStatusToRenderer('status-agent-cleared', { agentId: null, clearedAt: Date.now() });
-    setStatusTrayDot(null);
-    return Object.assign(rt, { ok: true });
-  }
-  if (!statusConfig.firstEnableConsentAt) statusConfig.firstEnableConsentAt = Date.now();
-  try {
-    const rt = await startStatusServer();
-    statusConfig.httpEnabled = true;
-    saveStatusConfig();
-    return Object.assign(statusRuntime(), { ok: true });
-  } catch (err) {
-    console.warn('[StatusHook] Failed to start:', err && err.message);
-    statusConfig.httpEnabled = false;
-    saveStatusConfig();
-    return Object.assign(statusRuntime(), { ok: false, error: 'start-failed' });
-  }
-});
-
-ipcMain.handle('status-rotate-token', (event) => {
-  if (!isTrustedIpcSender(event)) return null;
-  if (!statusConfig.firstEnableConsentAt) {
-    return Object.assign(statusRuntime(), { ok: false, error: 'not-enabled' });
-  }
-  const previousToken = statusConfig.token;
-  statusConfig.token = statusHook.generateToken();
-  if (!saveStatusConfig()) {
-    statusConfig.token = previousToken;
-    return Object.assign(statusRuntime(), { ok: false, error: 'save-failed' });
-  }
-  if (statusServer) {
-    try {
-      statusServer.rotateToken(statusConfig.token);
-    } catch (err) {
-      console.warn('[StatusHook] rotate failed:', err && err.message);
-      statusConfig.token = previousToken;
-      saveStatusConfig();
-      try { if (previousToken) statusServer.rotateToken(previousToken); } catch (_) {}
-      return Object.assign(statusRuntime(), { ok: false, error: 'rotate-failed' });
-    }
-  }
-  return Object.assign(statusRuntime(), { ok: true });
-});
-
-ipcMain.handle('status-copy-token', (event) => {
-  if (!isTrustedIpcSender(event)) return { ok: false };
-  if (!statusConfig.token) return { ok: false, error: 'not-generated' };
-  try {
-    clipboard.writeText(statusConfig.token);
-    return { ok: true };
-  } catch (_) {
-    return { ok: false, error: 'clipboard' };
-  }
-});
-
-ipcMain.handle('status-copy-curl-example', (event) => {
-  if (!isTrustedIpcSender(event)) return { ok: false };
-  // Never mint a token before the user consented to enable the station.
-  if (!statusConfig.firstEnableConsentAt || !statusConfig.token) {
-    return { ok: false, error: 'not-enabled' };
-  }
-  const rt = statusRuntime();
-  const port = rt.port || statusConfig.preferredPort;
-  const example = [
-    `curl -sS -m 2 -X POST "http://127.0.0.1:${port}/v1/events" \\`,
-    `  -H "Authorization: Bearer ${statusConfig.token}" \\`,
-    '  -H "Content-Type: application/json" \\',
-    '  -d \'{"type":"agent.waiting","source":"my-agent","agentId":"task-1","title":"等你点头"}\''
-  ].join('\n');
-  try {
-    clipboard.writeText(example);
-    return { ok: true, port };
-  } catch (_) {
-    return { ok: false, error: 'clipboard' };
-  }
-});
-
-ipcMain.on('status-sync-env-flags', (event, flags) => {
-  if (!isTrustedIpcSender(event)) return;
-  if (!isPlainObject(flags)) return;
-  statusEnvFlags = { quietMode: flags.quietMode === true, focusMode: flags.focusMode === true };
-  if (statusServer) statusServer.setEnvFlags(statusEnvFlags);
-  if (!statusRendererReady) {
-    statusRendererReady = true;
-    const pending = statusPendingEvents;
-    statusPendingEvents = [];
-    for (const queued of pending) sendStatusToRenderer('status-incoming-event', queued);
-  }
-});
-
-ipcMain.on('status-set-tray-dot', (event, color) => {
-  if (!isTrustedIpcSender(event)) return;
-  setStatusTrayDot(typeof color === 'string' ? color : null);
-});
-
 ipcMain.on('cursor-poll-state', (event, payload) => {
   if (!isTrustedIpcSender(event)) return;
   const clean = cursorFollow.sanitizePollState(payload);
@@ -1863,22 +1606,11 @@ app.whenReady().then(() => {
     ' platform=' + process.platform + ' arch=' + process.arch +
     ' electron=' + process.versions.electron);
   try {
-    powerMonitor.on('suspend', () => { cursorSuspended = true; if (!statusAwaySinceMs) statusAwaySinceMs = Date.now(); });
-    powerMonitor.on('lock-screen', () => { cursorSuspended = true; statusScreenLocked = true; if (!statusAwaySinceMs) statusAwaySinceMs = Date.now(); });
-    const onStatusWake = (isUnlock) => {
-      if (!isUnlock && statusScreenLocked) return; // resume before unlock: wait
-      if (isUnlock) statusScreenLocked = false;
-      cursorSuspended = false;
-      cursorLastMoveAt = Date.now();
-      if (statusAwaySinceMs) {
-        const awayDurationMs = Math.max(0, Date.now() - statusAwaySinceMs);
-        statusAwaySinceMs = 0;
-        // Renderer decides (>=30min, toggle, cooldown); never show/focus here.
-        sendStatusToRenderer('status-system-signal', { kind: 'wake', awayDurationMs, ts: Date.now() });
-      }
-    };
-    powerMonitor.on('resume', () => onStatusWake(false));
-    powerMonitor.on('unlock-screen', () => onStatusWake(true));
+    powerMonitor.on('suspend', () => { cursorSuspended = true; });
+    powerMonitor.on('lock-screen', () => { cursorSuspended = true; });
+    const onWake = () => { cursorSuspended = false; cursorLastMoveAt = Date.now(); };
+    powerMonitor.on('resume', onWake);
+    powerMonitor.on('unlock-screen', onWake);
   } catch (_) {}
   createWindow();
   createTray();
@@ -1886,12 +1618,6 @@ app.whenReady().then(() => {
   // IPC right after boot and can turn it off. Load failure is logged
   // and reported, never fatal.
   applyGlobalInputDesired();
-  if (statusConfig.httpEnabled) {
-    // User opted in during a previous session; restore their choice.
-    startStatusServer().catch((err) => {
-      console.warn('[StatusHook] Autostart failed:', err && err.message);
-    });
-  }
 });
 
 app.on('will-quit', () => {
@@ -1902,12 +1628,6 @@ app.on('will-quit', () => {
   } catch (err) {
     console.warn('[Shortcuts] unregisterAll failed on will-quit:', err && err.message);
   }
-  statusShuttingDown = true;
-  if (statusServer) {
-    // Fire-and-forget close; discovery file removal is synchronous below.
-    try { statusServer.stop(); } catch (_) {}
-  }
-  try { fs.unlinkSync(STATUS_DISCOVERY_PATH); } catch (_) {}
 });
 
 app.on('window-all-closed', () => {

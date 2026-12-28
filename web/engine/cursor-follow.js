@@ -110,7 +110,7 @@
   function followSuppressed(state) {
     const s = state || {};
     return Boolean(
-      !s.enabled || s.quiet || s.focus || s.thunderbolt ||
+      !s.enabled || s.quiet || s.focus ||
       s.dragging || s.lifted || s.pending || s.dodging ||
       s.state === 'nap' || s.state === 'eat' || s.state === 'drag' ||
       s.hidden || !s.cursorKnown || !s.cursorInside

@@ -60,23 +60,24 @@ test('r47 renderer: density-independent unit keeps legacy footprint', () => {
 
 test('r47 shipped characters can equip universal accessories', () => {
   const cowboy = read('web/characters/cowboy-panda.js');
-  const cat = read('web/characters/pixel-cat/character.js');
+  const cat = read('web/characters/orange-cat.js');
   for (const id of ['crown', 'halo', 'shades', 'sprout']) {
     assert.match(cowboy, new RegExp("id: '" + id + "'"), 'cowboy ' + id);
     assert.match(cat, new RegExp("id: '" + id + "'"), 'cat ' + id);
   }
-  // Authored anchors on both (cat alpha eye estimate lands on nose).
+  // Panda: authored anchors. Bone cat: dynamic cat.anchors() at draw.
   assert.match(cowboy, /accessoryAnchors: \{/);
-  assert.match(cat, /accessoryAnchors: \{/);
+  assert.match(cat, /anchorNames: \[/);
   // Procedural branch draws universal accessories + thumbnail preview.
   const renderer = read('web/engine/sprite-renderer.js');
   assert.match(renderer, /universal accessories on procedural characters/);
   assert.ok((renderer.match(/drawUniversalAccessories\(ctx/g) || []).length >= 2, 'procedural + thumbnail call sites');
+  assert.match(renderer, /cat\.anchors\(\)/, 'bone accessories ride dynamic anchors');
   // Labels translated in both dictionaries (de keys stay subset of en).
   const en = read('web/data/i18n-en.js');
   const de = read('web/data/i18n-de.js');
   for (const label of ['小皇冠', '天使环', '像素墨镜', '小嫩芽']) {
-    assert.ok(en.includes("'" + label + "'"), 'en ' + label);
+    assert.ok(en.includes('"' + label + '"'), 'en ' + label);
     assert.ok(de.includes('"' + label + '"'), 'de ' + label);
   }
 });

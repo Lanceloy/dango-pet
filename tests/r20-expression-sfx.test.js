@@ -12,7 +12,6 @@ const ROOT = path.join(__dirname, '..');
 const EX = require(path.join(ROOT, 'web/engine/expression.js'));
 const AD = require(path.join(ROOT, 'web/engine/action-director.js'));
 const audio = require(path.join(ROOT, 'web/engine/audio.js'));
-const anchors = require(path.join(ROOT, 'web/engine/sprite-anchors.js'));
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const advance = (dir, sec, ctx) => {
   let t = 0;
@@ -168,14 +167,10 @@ test('r20 audit: generic crouch-in/settle-out fills uncovered squash phases', ()
   }
 });
 
-test('r20 audit: host/duo/mischief/spatial enter-exit phases exist in source', () => {
+test('r20 audit: host/spatial enter-exit phases exist in source', () => {
   const pet = read('web/engine/pet-engine.js');
   assert.match(pet, /R20 anticipation: crouch impulse/);
   assert.match(pet, /stepSquashSpring/);
-  const duo = read('web/engine/duo-engine.js');
-  for (const ph of ['entering', 'leaving', 'skit']) assert.ok(duo.includes(ph), ph);
-  const mischief = read('web/engine/mischief-engine.js');
-  assert.match(mischief, /'out'.*'beat'.*'return'/s);
   const spatial = read('web/engine/spatial-play.js');
   for (const ph of ['toEdge', 'climbUp', 'hang', 'slideDown']) {
     assert.ok(spatial.includes(ph), ph);
@@ -216,20 +211,6 @@ test('r20 cowboy: expression vector drives brow/mouth/eyes continuously', () => 
   assert.ok(half.browAngle > 0.3 && half.browAngle < 0.8);
   assert.ok(drawWith(half).length > 40);
 });
-
-test('r20 sprite: expression read-through for imported/pixel-cat pets', () => {
-  const d = anchors.computePoseDeform({
-    expression: { cheek: 0.8, valence: 0.9, eyeOpen: 0.7, browAngle: -0.1 },
-    starePhase: 'tilt', earPerk: 0.4
-  }, { stateKey: 'idle' }, {});
-  assert.equal(d.exprCheek, 0.8);
-  assert.equal(d.starePerk, 0.4, 'stare perk continuous, not snapped to 1');
-  const renderer = read('web/engine/sprite-renderer.js');
-  assert.match(renderer, /exprCheek/);
-  assert.ok(renderer.split('\n').length - 1 <= 2150, 'renderer ceiling held');
-});
-
-// ---------- pixel SFX ----------
 
 test('r20 sfx: default off, legacy muted migrates, sfx.v1 wins', () => {
   assert.deepEqual(audio.resolveSettings(null, null), { enabled: false, volume: 0.7 });
@@ -297,8 +278,8 @@ test('r20 wiring: load order, registry, wardrobe toggle, host linkage', () => {
   assert.match(app, /PetApp\.expression/);
   const pet = read('web/engine/pet-engine.js');
   assert.match(pet, /audio\.handleVolumeKey\(kind, storage\)/);
-  assert.match(pet, /directorTickCtx\.mood = townSnap/);
-  assert.ok(pet.split('\n').length - 1 <= 7100, 'pet-engine ceiling held');
+  assert.match(pet, /directorTickCtx\.mood = 60/);
+  assert.ok(pet.split('\n').length - 1 <= 4800, 'pet-engine ceiling held');
   const wardrobe = read('web/tools/wardrobe.js');
   assert.match(wardrobe, /btn-pref-sfx/);
   assert.match(wardrobe, /像素音效: 关（默认）/);

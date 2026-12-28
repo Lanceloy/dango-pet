@@ -69,7 +69,7 @@
     }
 
     function refreshUpdateBanner() {
-      const showBanner = updateState.available && !updateState.dismissed && !host.thunderboltMode;
+      const showBanner = updateState.available && !updateState.dismissed;
       updateBanner.classList.toggle('hidden', !showBanner);
       if (showBanner && updTextEl) {
         const shortNote = updateState.note ? `：${updateState.note.slice(0, 22)}` : '';
@@ -107,11 +107,10 @@
 
     function isSafeForAutoReload() {
       if (!updateState.available || !host.autoHotUpdate || updateState.dismissed) return false;
-      if (host.focusMode || host.pet.isDragging || host.thunderboltMode) return false;
-      // R55 I1: never auto-reload over quiet/nap/a performance/typing.
+      if (host.focusMode || host.pet.isDragging) return false;
+      // R55 I1: never auto-reload over quiet/nap/typing.
       if (host.quietMode) return false;
       if (host.petState === 'nap') return false;
-      if (host.duoActive || host.mischiefActive) return false;
       if (host.typingRecently) return false;
       if (host.foods.length > 0) return false;
       if (host.panel && !host.panel.classList.contains('hidden')) return false;

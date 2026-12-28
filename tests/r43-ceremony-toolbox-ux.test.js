@@ -1,10 +1,7 @@
 'use strict';
-// R43: Lance real-machine 2026-12-27 — (1) 入镇仪式 ceremony card
-// buttons dead (ceremony-overlay missing from click-through hit list
-// while toolbox tabs worked); (2) toolbox 十页签三行太复杂. Fix:
-// hit-list completeness + core-tabs-only default with 更多 fold.
-// Principle: 桌宠不是游戏 — default zero-disturbance, shortest path
-// to the common action, depth hidden behind one toggle.
+// R43/R65: click-through hit-list completeness + toolbox minimalism.
+// Ceremony/help-center deleted in R65; the toolbox is settings +
+// one Advanced list, tab bar hidden, deep links retained.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,34 +15,37 @@ test('r43: every dialog/menu surface in index.html is in the click-through hit l
   const listMatch = engine.match(/INTERACTIVE_UI_IDS = \[([\s\S]*?)\]/);
   assert.ok(listMatch, 'INTERACTIVE_UI_IDS exists');
   const listed = [...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
-  // Surfaces rendered outside the toolbox panel need explicit listing;
-  // help-overlay is inside the panel but listed defensively.
-  for (const id of ['ceremony-overlay', 'help-overlay', 'update-banner',
+  for (const id of ['help-overlay', 'update-banner',
     'storage-error-toast', 'startup-error-banner', 'loop-fatal-banner']) {
     assert.ok(listed.includes(id), id + ' in hit list');
   }
+  assert.ok(!listed.includes('ceremony-overlay'), 'ceremony deleted');
+  assert.ok(!html.includes('ceremony-overlay'), 'ceremony DOM deleted');
   const surfaces = [...html.matchAll(/id="([^"]+)"[^>]*role="(?:dialog|menu)"/g)].map((m) => m[1]);
-  assert.ok(surfaces.length >= 3, 'dialog/menu surfaces found: ' + surfaces.join(','));
+  assert.ok(surfaces.length >= 2, 'dialog/menu surfaces found: ' + surfaces.join(','));
   for (const id of surfaces) {
-    const covered = listed.includes(id) || id === 'context-menu';
+    const covered = listed.includes(id) || id === 'context-menu' || id === 'toolbox-advanced-list'; // inside panel
     assert.ok(covered, 'surface #' + id + ' must be click-through interactive');
   }
   assert.match(engine, /INTERACTIVE_UI_IDS\.map\(\(id\) => document\.getElementById\(id\)\)/);
 });
 
-test('r57: toolbox tabs flat, no search/pin/chips/more meta-UI', () => {
+test('r65: toolbox nav is settings + advanced only, tab bar hidden', () => {
+  const html = read('web/index.html');
+  assert.match(html, /id="nav-settings"/);
+  assert.match(html, /id="nav-advanced"/);
+  assert.match(html, /id="toolbox-advanced-list"/);
+  const css = read('web/css/style.css');
+  assert.match(css, /#toolbox-tabs \{ display: none !important; \}/);
   const reg = read('web/tools/registry.js');
-  assert.ok(!reg.includes('tab-more-btn'), 'more fold cut');
-  assert.ok(!reg.includes('tab-search-input'), 'tab search cut');
-  assert.ok(!reg.includes('tab-frequent-chip'), 'frequent chips cut');
-  assert.ok(!reg.includes('置顶当前'), 'pin button cut');
-  assert.match(reg, /layoutBar = \(\) => \{/);
   assert.match(reg, /activateTab\(id\)/); // deep links retained
 });
 
-test('r43: 更多/收起 trilingual entries exist', () => {
-  assert.match(read('web/data/i18n-en.js'), /'更多': 'More'/);
-  assert.match(read('web/data/i18n-de.js'), /'更多': 'Mehr'/);
-  assert.match(read('web/data/i18n-en.js'), /'收起': 'Collapse'/);
-  assert.match(read('web/data/i18n-de.js'), /'收起': 'Einklappen'/);
+test('r43: 设置/高级 trilingual entries exist', () => {
+  const en = require('../web/data/i18n-en.js').DICT;
+  const de = require('../web/data/i18n-de.js').DICT;
+  assert.equal(en['设置'], 'Settings');
+  assert.equal(de['设置'], 'Einstellungen');
+  assert.equal(en['高级'], 'Advanced');
+  assert.equal(de['高级'], 'Mehr');
 });

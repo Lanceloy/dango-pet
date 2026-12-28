@@ -37,13 +37,14 @@ test('r37 harvest: every English-covered web string is German', () => {
       assert.ok(noCjk(deDict.DICT[k]), 'CJK value: ' + k.slice(0, 32));
     }
   }
-  assert.ok(harvested >= 1166, 'harvest sanity: ' + harvested);
+  assert.ok(harvested >= 700, // 850 before paid/import cut
+     'harvest sanity: ' + harvested);
 });
 
-test('r37 dictionary integrity: 1202 entries, subset of English', () => {
-  assert.equal(Object.keys(deDict.DICT).length, 1202);
-  assert.equal(Object.keys(enDict.DICT).length, 1205);
-  assert.equal(deDict.PATTERNS.length, 112);
+test('r37 dictionary integrity: 763 entries, subset of English', () => {
+  assert.equal(Object.keys(deDict.DICT).length, 763);
+  assert.equal(Object.keys(enDict.DICT).length, 763);
+  assert.equal(deDict.PATTERNS.length, 77);
   for (const [k, v] of Object.entries(deDict.DICT)) {
     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
     assert.ok(noCjk(v), 'CJK value for ' + k.slice(0, 24));
@@ -54,17 +55,12 @@ test('r37 dictionary integrity: 1202 entries, subset of English', () => {
   }
 });
 
-test('r37 docs/changelog state the finale honestly', () => {
-  const commerce = require('../web/engine/commerce.js');
+
+test('r37 docs/changelog mirror + dictionary counts honest after cut', () => {
+  const commerce = require('../web/engine/release-info.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 10]; // R38 appended after
-  assert.match(item.zh, /德语长尾收尾/);
-  assert.match(item.zh, /987→1175/);
-  assert.match(item.zh, /仅用户自填内容与未覆盖的动态文本/);
   const page = read('docs/changelog.html');
-  assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
-  assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.match(read('README.md'), /1202 条词典\+112 条动态模式/);
-  assert.match(read('README.md'), /英文已覆盖字符串全覆盖/);
-  assert.match(read('MODULES.md'), /1202 条/);
+  for (const item of items) assert.ok(page.includes(item.zh), 'docs mirrors: ' + item.zh.slice(0, 20));
+  assert.match(read('README.md'), /763 条.*界面词典 \+ 77 条动态模式/);
+  assert.match(read('MODULES.md'), /763 条/);
 });

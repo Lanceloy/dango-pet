@@ -38,18 +38,13 @@ jobs:
             node --check "$f" || exit 1
           done
 
-      # P0-5: release bundle must not contain self-use IP characters.
-      # package.json build.files excludes them; assert the config still does.
-      - name: Assert IP exclusions in build config
+      # Self-use IP characters were deleted from the source tree
+      # (2026-12-28); assert they stay gone.
+      - name: Assert no self-use IP characters
         shell: bash
         run: |
-          node -e "
-            const files = require('./package.json').build.files;
-            for (const p of ['!web/characters/reborn/**', '!web/characters/lilith/**']) {
-              if (!files.includes(p)) { console.error('missing exclusion', p); process.exit(1); }
-            }
-            console.log('IP exclusions present');
-          "
+          test ! -e web/characters/reborn
+          test ! -e web/characters/lilith
 
       - name: Build Portable EXE
         run: npm run build

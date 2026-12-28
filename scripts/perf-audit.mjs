@@ -5,12 +5,12 @@
 //   1. startup payload: every script index.html loads (bytes + gzip) and
 //      V8 parse/compile time for the whole set;
 //   2. pure-subsystem tick averages against perf-budget.js ceilings;
-//   3. long-run retained heap over 100k mixed ticks (duo + behavior +
-//      season + director), the leak tripwire — run with
+//   3. long-run retained heap over 100k mixed ticks (behavior +
+//      director), the leak tripwire — run with
 //      `node --expose-gc scripts/perf-audit.mjs` for a forced-GC reading,
 //      without it the number is an upper bound including uncollected junk;
 //   4. the bounded-structure inventory (caps that keep a weeks-long run
-//      from growing): particles, caches, journal, health log, log file.
+//      from growing): particles, caches, health log, log file.
 //
 // Usage: node scripts/perf-audit.mjs [--json]
 // Exit code is non-zero only when a perf-budget ceiling is breached.
@@ -66,27 +66,13 @@ compileRuns.sort((a, b) => a - b);
 const compileMedianMs = round(compileRuns[2], 1);
 
 // ------------------------------------------------------------- tick costs
-const duo = require(join(ROOT, 'web/engine/duo-engine.js'));
-const duoScripts = require(join(ROOT, 'web/data/duo-scripts.js'));
-const duoLines = require(join(ROOT, 'web/data/duo-dialogue.js'));
 const BE = require(join(ROOT, 'web/engine/behavior-engine.js'));
 const BEHAVIORS = require(join(ROOT, 'web/data/behaviors-base.js'));
 const DIALOGUES = require(join(ROOT, 'web/data/dialogue-pools.js'));
 const DSL = require(join(ROOT, 'web/engine/condition-dsl.js'));
 const AD = require(join(ROOT, 'web/engine/action-director.js'));
-const season = require(join(ROOT, 'web/engine/season-env.js'));
-const town = require(join(ROOT, 'web/engine/town-engine.js'));
 
-const d = duo.createDuoDirector({
-  scripts: duoScripts.scripts, lines: duoLines.lines, rng: seededRng(7), persisted: null
-});
-const env = {
-  nowMs: 1000000, hour: 15, minute: 0, dateKey: '2026-12-27', quiet: false, focus: false,
-  bondLevel: 5, primaryX: 600, primaryY: 900, primaryDir: 1, primaryState: 'idle',
-  primarySpatial: '', primaryVoice: 'tuanzi', secondaryVoice: 'juzi',
-  W: 1600, groundY: 900, reducedMotion: false, primaryBusy: false
-};
-d.setMode('resident'); d.setSecondaryId('pixel-cat'); d.summon(env.nowMs, env);
+let nowMs = 1000000;
 
 const eng = BE.createBehaviorEngine({
   behaviors: BEHAVIORS, dialoguePacks: DIALOGUES.packs, rng: seededRng(42)
@@ -102,23 +88,11 @@ const cond = { all: [
   { field: 'pet.mood', op: 'between', value: [40, 90] }
 ] };
 const director = AD.createActionDirector();
-const field = season.createAmbientField({ rng: seededRng(5) });
-const plan = { layers: [{ kind: 'snow', count: 36 }, { kind: 'star', count: 20 }], total: 56, cap: 36, suppressed: false };
-const box = { cx: 600, groundY: 900, halfW: 260, top: 580 };
-const townMap = Object.create(null);
-let townNow = new Date(2026, 11, 27, 12, 0).getTime();
-const townStore = town.createTownStore({
-  storage: { get: (k, dv) => (k in townMap ? townMap[k] : dv), set: (k, v) => { townMap[k] = v; } },
-  now: () => townNow, rng: seededRng(3), getCharId: () => 'cowboy-panda'
-});
 
 const ticks = {
-  duoTick: avgMs(5000, () => { env.nowMs += 33; d.tick(33, env); }),
   behaviorDecide: avgMs(5000, (i) => eng.tick(snap, 1000000 + i * 1000)),
   dslEvaluate: avgMs(20000, () => DSL.evaluate(cond, snap)),
-  directorTick: avgMs(5000, () => director.tick(0.033, {})),
-  seasonStep: avgMs(5000, () => field.tick(0.066, plan, box)),
-  townStoreOp: avgMs(2000, () => { townNow += 60000; townStore.getSnapshot(); })
+  directorTick: avgMs(5000, () => director.tick(0.033, {}))
 };
 const tickReport = {};
 let breached = false;
@@ -129,16 +103,14 @@ for (const [name, avg] of Object.entries(ticks)) {
 }
 
 // ------------------------------------------------- long-run retained heap
-for (let i = 0; i < 2000; i++) { env.nowMs += 33; d.tick(33, env); }
+for (let i = 0; i < 2000; i++) { nowMs += 33; director.tick(0.033, {}); }
 if (global.gc) global.gc();
 const heapBefore = process.memoryUsage().heapUsed;
 const LONG_TICKS = 100000;
 for (let i = 0; i < LONG_TICKS; i++) {
-  env.nowMs += 33;
-  d.tick(33, env);
+  nowMs += 33;
   director.tick(0.033, {});
-  if (i % 10 === 0) eng.tick(snap, env.nowMs);
-  if (i % 10 === 0) field.tick(0.066, plan, box);
+  if (i % 10 === 0) eng.tick(snap, nowMs);
 }
 if (global.gc) global.gc();
 const heapGrowthBytes = process.memoryUsage().heapUsed - heapBefore;
@@ -151,11 +123,8 @@ if (!heapWithin) breached = true;
 const caps = {
   frameIntervalMs: budget.FRAME_INTERVAL_MS,
   particleCaps: budget.PARTICLE_CAPS,
-  cacheCaps: budget.CACHE_CAPS,
-  meshCaps: budget.MESH_CAPS,
   healthLog: health.CAPS,
-  recovery: health.RECOVERY,
-  ambientParticlesNow: field.particles().length
+  recovery: health.RECOVERY
 };
 
 const report = {
@@ -194,9 +163,7 @@ if (jsonOut) {
     `${report.longRun.heapGrowthMB}MB / budget ${report.longRun.heapBudgetMB}MB ` +
     `(${report.longRun.forcedGc ? 'forced GC' : 'no --expose-gc, upper bound'}) ` +
     `${heapWithin ? 'OK' : 'BREACH'}`);
-  console.log(`caps: fx particles ${caps.particleCaps.fx}, ambient ${caps.particleCaps.ambient} ` +
-    `(now ${caps.ambientParticlesNow}), image cache ${caps.cacheCaps.image}, ` +
-    `bounds cache ${caps.cacheCaps.bounds}, health entries ${caps.healthLog.entries}, ` +
+  console.log(`caps: fx particles ${caps.particleCaps.fx}, health entries ${caps.healthLog.entries}, ` +
     `auto-reload ${caps.recovery.maxReloads}/${caps.recovery.windowMs / 60000}min`);
   console.log(report.ok ? 'perf-audit: OK' : 'perf-audit: BUDGET BREACH');
 }

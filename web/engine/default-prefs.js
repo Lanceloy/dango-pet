@@ -7,8 +7,7 @@
  *               volume-key reaction, gaze, dodge, idle grading)
  *   one-click — default OFF, reachable in one obvious toggle
  *               (sound, follow-cursor, quiet)
- *   deep      — default OFF / never auto-opens, lives in its tab
- *               (town, telegraph station, post office, atlas, mischief)
+ *   (R65: the deep game layer was deleted, not hidden.)
  *
  * This module is the single definition point for the boolean prefs
  * pet-engine reads at boot. Resolution is read-time only: a stored
@@ -17,8 +16,7 @@
  * default. Flipping a default therefore affects fresh saves and
  * never-touched settings, never an explicit user choice.
  *
- * Features owned by other modules (sound in audio.js, mischief in
- * mischief-engine.js, telegraph HTTP in main.js, gaze/dodge/idle
+ * Features owned by other modules (sound in audio.js, gaze/dodge/idle
  * hard-coded in pet-engine) are listed for the table's completeness
  * with `owner` naming where their default actually lives; tests
  * cross-check those owners so the table cannot drift from reality.
@@ -46,6 +44,8 @@
       label: '脚底阴影' },
     { key: 'dayNightEnabled', tier: 'on', def: true, coerce: 'not-false',
       label: '昼夜色温' },
+    { key: 'boneStickerEnabled', tier: 'on', def: true, coerce: 'not-false',
+      label: '橘子贴纸白边（骨骼橘猫描边，设置高级里可关）' },
     { key: 'autoHotUpdate', tier: 'on', def: true, coerce: 'not-false',
       label: '空闲自动热更' },
     // ---- tier: one-click (off, one obvious toggle) ----
@@ -66,16 +66,6 @@
       label: '躲避（光标逼近让开）' },
     { key: 'idleGrading', tier: 'on', def: true, owner: 'pet-engine (hard-coded)',
       label: '闲置分级（发呆/打盹，任意输入唤醒）' },
-    { key: 'town', tier: 'deep', def: false, owner: 'tools/town.js tab',
-      label: '小镇（页签深藏，不自动打开）' },
-    { key: 'statusHook.httpEnabled', tier: 'deep', def: false, owner: 'main.js',
-      label: '电报站 HTTP（默认关，页签内手动接通）' },
-    { key: 'post-office', tier: 'deep', def: false, owner: 'tools/post-office.js tab',
-      label: '邮局（页签深藏）' },
-    { key: 'atlas', tier: 'deep', def: false, owner: 'tools/town.js 成就图鉴',
-      label: '成就图鉴（小镇页签内）' },
-    { key: 'mischief.intensity', tier: 'deep', def: 'off', owner: 'mischief-engine.js',
-      label: '恶作剧（默认关维持，页签内手动开）' }
   ].map(function (p) { return Object.freeze(p); }));
 
   var BY_KEY = {};

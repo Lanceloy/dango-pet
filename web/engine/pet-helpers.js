@@ -3,9 +3,8 @@
  * (UMD, zero dependencies, Node-testable).
  *
  * Verbatim move: version compare for the hot-update poller, accessory-adjust
- * clamping, squash clamp, thunderbolt geometry, and daily-greeting date
- * parsing. pet-engine aliases these exact functions; behaviour is unchanged.
- * buildBoltGeometry/buildJaggedPolyline keep Math.random (visual jitter).
+ * clamping, squash clamp, and daily-greeting date parsing. pet-engine
+ * aliases these exact functions; behaviour is unchanged.
  */
 (function (root, factory) {
   var api = factory();
@@ -51,48 +50,6 @@
 
   function clampSquash(v) {
     return Math.max(SQUASH_MIN, Math.min(SQUASH_MAX, v));
-  }
-
-  function buildJaggedPolyline(x1, y1, x2, y2, segments, spread) {
-    const pts = [{ x: x1, y: y1 }];
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.max(1, Math.hypot(dx, dy));
-    const nx = -dy / len;
-    const ny = dx / len;
-    for (let i = 1; i < segments; i++) {
-      const t = i / segments;
-      // Taper displacement slightly at endpoints so origin & target stay pinpoint accurate
-      const taper = Math.sin(t * Math.PI);
-      const offset = (Math.random() - 0.5) * 2 * spread * taper;
-      pts.push({
-        x: x1 + dx * t + nx * offset,
-        y: y1 + dy * t + ny * offset
-      });
-    }
-    pts.push({ x: x2, y: y2 });
-    return pts;
-  }
-
-  function buildBoltGeometry(x1, y1, x2, y2, isSweep) {
-    const dist = Math.hypot(x2 - x1, y2 - y1);
-    const segs = Math.max(6, Math.min(20, Math.round(dist / 36)));
-    const spread = Math.min(54, Math.max(14, dist * 0.11));
-    const main = buildJaggedPolyline(x1, y1, x2, y2, segs, spread);
-
-    const branches = [];
-    const branchCount = isSweep ? 2 : 4;
-    for (let b = 0; b < branchCount; b++) {
-      const idx = Math.max(1, Math.min(main.length - 2, Math.floor((0.2 + Math.random() * 0.65) * main.length)));
-      const origin = main[idx];
-      const baseAngle = Math.atan2(y2 - y1, x2 - x1);
-      const sideAngle = baseAngle + (Math.random() < 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.65);
-      const bLen = Math.max(28, Math.min(130, dist * (0.18 + Math.random() * 0.2)));
-      const bx2 = origin.x + Math.cos(sideAngle) * bLen;
-      const by2 = origin.y + Math.sin(sideAngle) * bLen;
-      branches.push(buildJaggedPolyline(origin.x, origin.y, bx2, by2, 4, 16));
-    }
-    return { main, branches };
   }
 
   function getLocalDateKey(date) {
@@ -160,8 +117,6 @@
     isNewerVersion: isNewerVersion,
     clampAdjNum: clampAdjNum,
     clampSquash: clampSquash,
-    buildJaggedPolyline: buildJaggedPolyline,
-    buildBoltGeometry: buildBoltGeometry,
     getLocalDateKey: getLocalDateKey,
     parseLocalDateDayNum: parseLocalDateDayNum,
     parseSafeNonNegInt: parseSafeNonNegInt,

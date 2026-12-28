@@ -2,7 +2,7 @@
 // R60 default tier table (roadmap G2): default = finished product.
 // on: hook reactions / volume reaction / gaze / dodge / idle grading
 // one-click: sound / follow / quiet (off, one obvious toggle)
-// deep: town / telegraph / post office / atlas / mischief (off)
+// R65: deep tier deleted with the game layer.
 // Volume reaction default-ON rides the observe-only hook and must
 // never swallow system volume keys (RegisterHotKey path retired).
 const test = require('node:test');
@@ -19,7 +19,7 @@ function freshGet(store) {
   return (k, d) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : d);
 }
 
-test('r60 fresh save: tier defaults exactly (on/one-click/deep)', () => {
+test('r60 fresh save: tier defaults exactly (on/one-click)', () => {
   const p = defaults.resolvePrefs(freshGet({}));
   // default ON — zero-operation reactions
   assert.equal(p.globalInputEnabled, true);
@@ -41,7 +41,7 @@ test('r60 fresh save: tier defaults exactly (on/one-click/deep)', () => {
     assert.equal(tierOf(k), 'one-click', k);
   }
   for (const k of ['town', 'statusHook.httpEnabled', 'post-office', 'atlas', 'mischief.intensity']) {
-    assert.equal(tierOf(k), 'deep', k);
+    assert.equal(tierOf(k), undefined, k + ' deleted in R65');
   }
 });
 
@@ -52,7 +52,7 @@ test('r60 migration: stored settings always win, nothing rewritten', () => {
     globalInputEnabled: false, volumeReactEnabled: false,
     quietMode: true, followCursorEnabled: true, hourlyChimeEnabled: true,
     showShadow: false, dayNightEnabled: false, autoHotUpdate: false,
-    showToolboxPill: true
+    showToolboxPill: true, boneStickerEnabled: false
   };
   assert.deepEqual(defaults.resolvePrefs(freshGet(old)), old);
   // Old save that never touched the flipped default: absent key
@@ -68,17 +68,9 @@ test('r60 migration: stored settings always win, nothing rewritten', () => {
   assert.equal(defaults.resolvePrefs(freshGet({ quietMode: 1 })).quietMode, true);
 });
 
-test('r60 owners: sound/mischief/telegraph defaults match the table', () => {
-  // audio resolveSettings is internal; lock its documented default.
+test('r60 owners: sound default matches the table', () => {
   const audioSrc = read('web/engine/audio.js');
   assert.match(audioSrc, /return \{ enabled: false, volume: DEFAULT_VOLUME \}; \/\/ R20 default off/);
-  const mischief = require('../web/engine/mischief-engine.js');
-  const st = mischief.createMischiefDirector
-    ? mischief.createMischiefDirector({}).getState()
-    : null;
-  if (st) assert.equal(st.intensity, 'off', 'mischief default off maintained');
-  else assert.match(read('web/engine/mischief-engine.js'), /intensity: 'off'/);
-  assert.match(read('main.js'), /httpEnabled: false/, 'telegraph HTTP default off');
 });
 
 test('r60 volume path: hook observes volume keys, identifies nothing else', () => {

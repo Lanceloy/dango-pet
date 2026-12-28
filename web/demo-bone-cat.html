@@ -2,37 +2,43 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>骨骼橘猫原型 · bone-cat demo (R51 route B)</title>
+<title>骨骼橘猫「橘子」· 贴纸流线运动原型 (R65)</title>
 <style>
-  body { margin:0; font-family: system-ui, sans-serif; background:#f7ead9; color:#3a2a1c;
-         display:flex; flex-direction:column; align-items:center; gap:10px; padding:18px; }
-  h1 { font-size:17px; margin:0; }
-  p { margin:0; font-size:13px; opacity:.75; max-width:640px; text-align:center; }
-  #stage { background:linear-gradient(#fdf6ea,#f3dfc2); border:2px solid #e3c9a3;
-           border-radius:16px; cursor:pointer; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
-  button { border:1.5px solid #d97c22; background:#fff8ee; color:#8a4d10; border-radius:999px;
-           padding:6px 14px; font-size:13px; cursor:pointer; }
-  button:hover { background:#ffe9cf; }
-  #state { font:600 13px ui-monospace, monospace; background:#3a2a1c; color:#ffd9a0;
-           padding:4px 12px; border-radius:999px; }
+  body { margin:0; font-family: system-ui, sans-serif; background:#22344a; color:#f3e9d7;
+         display:flex; flex-direction:column; align-items:center; gap:10px; padding:16px 12px 22px; }
+  h1 { font-size:17px; margin:0; letter-spacing:.02em; }
+  p { margin:0; font-size:13px; opacity:.82; max-width:860px; text-align:center; line-height:1.55; }
+  #stage { border-radius:18px; box-shadow:0 14px 44px rgba(0,0,0,.45); cursor:pointer;
+           touch-action:none; max-width:96vw; height:auto; background:#7fb2c9; }
+  #state { font:600 13px ui-monospace, monospace; background:rgba(20,30,44,.85); color:#ffd9a0;
+           padding:4px 14px; border-radius:999px; }
+  /* 底部动作墙 — Cat Cursor playground 式演示墙 */
+  .wall { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; max-width:980px;
+          background:rgba(255,248,238,.08); border:1px solid rgba(255,217,160,.25);
+          border-radius:16px; padding:10px 12px; }
+  .wall button { border:1.5px solid #d97c22; background:#fff8ee; color:#8a4d10; border-radius:999px;
+           padding:7px 16px; font-size:14px; cursor:pointer; font-weight:600; }
+  .wall button:hover { background:#ffe9cf; }
+  .wall button[aria-pressed="true"] { background:#d97c22; color:#fff8ee; }
+  .wall button[aria-pressed="false"] { opacity:.72; }
 </style>
 </head>
 <body>
-<h1>骨骼橘猫「橘子」原型 — R51 路线 B（并行可选，默认关）</h1>
-<p>打字 = 左右交替拍爪 · 滚轮 = 歪头 · 点画布左右 = 对应爪 · 鼠标移动 = 视线跟随。
-   部件全部代码矢量绘制，关节 FK + 弹簧次级运动，零图片素材。</p>
-<canvas id="stage" width="520" height="440"></canvas>
+<h1>骨骼橘猫「橘子」— 贴纸流线 · 追光标运动原型（R65 革新版，非像素）</h1>
+<p>移动鼠标：橘子追光标跑、加速倾斜、翻滚、扑跳、落地压扁；光标停住它就坐下，久了趴卧。
+   拖毛线球逗它（松手可抛），它追球扑球拍球。打字 = 交替拍爪，滚轮 = 歪头。</p>
+<canvas id="stage" width="980" height="560"></canvas>
 <div id="state">idle</div>
-<div class="row">
-  <button data-act="idle">idle 待机</button>
-  <button data-act="walk">walk 走路</button>
-  <button data-act="tap-left">tap-left 左爪</button>
-  <button data-act="tap-right">tap-right 右爪</button>
-  <button data-act="head-tilt">head-tilt 歪头</button>
-  <button data-act="sleep">sleep-curl 蜷睡</button>
-  <button data-act="wake">wake 醒来</button>
-  <button data-act="meow">meow 喵</button>
+<div class="wall" id="wall">
+  <button data-act="walk">走</button>
+  <button data-act="jump">跳</button>
+  <button data-act="roll">翻滚</button>
+  <button data-act="paw">拍爪</button>
+  <button data-act="tilt">歪头</button>
+  <button data-act="yarn">扔毛线球</button>
+  <button data-act="sleep">睡觉</button>
+  <button data-act="chase" aria-pressed="true">追光标</button>
+  <button data-act="sticker" aria-pressed="true">贴纸边</button>
 </div>
 <script src="engine/bone-cat.js"></script>
 <script>
@@ -41,78 +47,254 @@
   var canvas = document.getElementById('stage');
   var ctx = canvas.getContext('2d');
   var label = document.getElementById('state');
-  var cat = window.PetApp.boneCat.createBoneCat({});
+  var bone = window.PetApp.boneCat;
 
-  // Screenshot/QA hooks: ?state=sleep-curl&advance=3 freezes after N seconds
-  // of simulated time so frame captures are deterministic.
   var q = new URLSearchParams(location.search);
+  var scene = q.get('scene');           // QA scenes: chase|jump|roll|land|sticker|yarn|sleep
+  var darkBg = q.get('bg') === 'dark' || scene === 'sticker';
+  var SCALE = scene === 'sticker' ? 1.9 : 1.18;
+  var FLOOR = scene === 'sticker' ? 262 : 428; // design units
+  var W = canvas.width / SCALE;         // design-space stage width
+
+  // Deterministic rng for QA captures; lively rng for play.
+  var seed = 42;
+  var rng = scene ? function () {
+    seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648;
+  } : Math.random;
+
+  var cat = bone.createBoneCat({ rng: rng });
+  cat.setPosition(170, FLOOR);
+  var ball = bone.createYarnBall(640, FLOOR - 26, { bounds: { minX: 30, maxX: W - 30 } });
+  var ballActive = false;               // cat is in yarn mode
+  var chaseOn = true;
+  var cursor = { x: 560, y: FLOOR, seen: false };
+  var lastEvent = '';
+
+  cat.onMotionEvent(function (name) { lastEvent = name; });
+
+  function step(seconds) {
+    for (var t = 0; t < seconds; t += 1 / 60) cat.update(1 / 60);
+  }
+  function stepUntil(cond, maxSeconds) {
+    for (var t = 0; t < maxSeconds; t += 1 / 60) {
+      cat.update(1 / 60);
+      if (cond(cat.motion)) break;
+    }
+  }
+
+  // ---- QA scenes (deterministic, frozen after setup) ---------------------
+  var frozen = false;
+  if (scene) {
+    frozen = true;
+    if (scene === 'chase') {
+      cat.setTarget(760, FLOOR, { kind: 'cursor' });
+      step(0.34);                       // mid-run: lean + stretch
+    } else if (scene === 'jump') {
+      cat.setPosition(300, FLOOR);
+      cat.setTarget(640, FLOOR, { kind: 'cursor' });
+      cat.jump();
+      stepUntil(function (m) { return m.phase === 'air' && m.vy > -260; }, 1.2);
+    } else if (scene === 'roll') {
+      cat.setPosition(320, FLOOR);
+      cat.roll(1);
+      step(0.30);                       // upside-down mid-roll
+    } else if (scene === 'land') {
+      cat.setPosition(300, FLOOR);
+      cat.setTarget(620, FLOOR, { kind: 'cursor' });
+      cat.jump();
+      stepUntil(function (m) { return m.phase === 'land' && m.phaseT > 0.008; }, 2);
+    } else if (scene === 'sticker') {
+      cat.setPosition(W / 2, FLOOR + 6);
+      cat.setGaze(0.35, -0.1);
+      step(1.4);
+    } else if (scene === 'yarn') {
+      cat.setPosition(240, FLOOR);
+      ball.x = 600; ball.y = FLOOR - 26; ball.vx = 0; ball.vy = 0;
+      ballActive = true;
+      cat.setYarnBall(ball);
+      stepUntil(function (m) { return m.phase === 'air'; }, 2.2);
+      step(0.16);                       // pouncing at the ball
+    } else if (scene === 'sleep') {
+      cat.setPosition(W / 2, FLOOR);
+      cat.sleep();
+      step(2.6);
+    }
+  }
+  // Legacy hooks kept: ?state=walk&advance=2&freeze=1
   var want = q.get('state');
   if (want === 'walk') cat.walk();
   else if (want === 'tap-left') cat.tap('left');
   else if (want === 'tap-right') cat.tap('right');
   else if (want === 'head-tilt') cat.headTilt(1);
   else if (want === 'sleep-curl') cat.sleep();
-  if (q.get('gaze')) {
-    var g = q.get('gaze').split(',').map(Number);
-    cat.setGaze(g[0] || 0, g[1] || 0);
+  if (q.get('advance')) step(Number(q.get('advance')) || 0);
+  if (q.get('freeze') === '1') frozen = true;
+
+  // ---- Stage painting ------------------------------------------------------
+  function paintStage() {
+    var g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    if (darkBg) { g.addColorStop(0, '#141c2e'); g.addColorStop(1, '#2c3e5c'); }
+    else { g.addColorStop(0, '#8fc7dd'); g.addColorStop(0.62, '#cfe8d8'); g.addColorStop(1, '#f3dfc2'); }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // Sun / moon
+    ctx.fillStyle = darkBg ? '#f4ecd8' : '#f7c948';
+    ctx.beginPath(); ctx.arc(884, 74, 30, 0, Math.PI * 2); ctx.fill();
+    if (darkBg) {
+      ctx.fillStyle = 'rgba(255,255,255,.85)';
+      [[120,60],[300,110],[520,48],[700,130],[180,170],[620,180]].forEach(function (p) {
+        ctx.beginPath(); ctx.arc(p[0], p[1], 2.2, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    // Hills + ground
+    ctx.fillStyle = darkBg ? '#22344f' : '#a8cf9e';
+    ctx.beginPath();
+    ctx.ellipse(190, FLOOR * SCALE + 66, 360, 96, 0, Math.PI, Math.PI * 2);
+    ctx.ellipse(790, FLOOR * SCALE + 76, 420, 110, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = darkBg ? '#1a2942' : '#8fbf82';
+    ctx.fillRect(0, FLOOR * SCALE + 4, canvas.width, canvas.height - FLOOR * SCALE);
+    ctx.strokeStyle = darkBg ? 'rgba(255,217,160,.35)' : 'rgba(90,120,60,.4)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, FLOOR * SCALE + 4); ctx.lineTo(canvas.width, FLOOR * SCALE + 4);
+    ctx.stroke();
   }
-  var advance = Number(q.get('advance') || 0);
-  for (var t = 0; t < advance; t += 1 / 60) cat.update(1 / 60);
-  var frozen = q.get('freeze') === '1';
 
   function frame(now) {
     if (!frozen) {
       var dt = Math.min(0.05, (now - (frame.last || now)) / 1000);
       frame.last = now;
+      // Target priority: yarn ball (dragged/thrown) > cursor chase.
+      if (ballActive) {
+        if (cat.yarnBall !== ball) cat.setYarnBall(ball);
+      } else if (chaseOn && cursor.seen) {
+        if (cat.yarnBall) cat.clearYarnBall();
+        cat.setTarget(cursor.x, FLOOR, { kind: 'cursor' });
+      } else if (cat.yarnBall) cat.clearYarnBall();
       cat.update(dt);
+      if (!ballActive) bone.updateYarnBall(ball, dt, FLOOR);
     }
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // Western-town ground line + sun, kept minimal.
-    ctx.fillStyle = '#f7c948';
-    ctx.beginPath(); ctx.arc(452, 62, 26, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#d9b380'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(24, 372); ctx.lineTo(496, 372); ctx.stroke();
-    cat.draw(ctx, 260, 372, 1.55);
+    paintStage();
+    bone.drawYarnBall(ctx, ball, SCALE);
+    cat.drawMotion(ctx, SCALE);
     if (cat.state === 'sleep-curl') {
-      ctx.fillStyle = '#8a6a45';
+      var m = cat.motion;
+      ctx.fillStyle = darkBg ? '#cfe0ff' : '#8a6a45';
       ctx.font = '700 26px system-ui';
       var bob = Math.sin(cat.time * 1.6) * 4;
-      ctx.fillText('z', 352, 208 + bob);
-      ctx.font = '700 34px system-ui';
-      ctx.fillText('Z', 378, 178 + bob);
+      ctx.fillText('z', (m.x + 58) * SCALE, (m.y - 150) * SCALE + bob);
+      ctx.font = '700 36px system-ui';
+      ctx.fillText('Z', (m.x + 84) * SCALE, (m.y - 182) * SCALE + bob);
     }
-    label.textContent = cat.state + ' · taps ' + cat.tapCount;
+    var mm = cat.motion;
+    label.textContent = cat.state + ' · ' + mm.phase +
+      ' · v ' + Math.round(Math.abs(mm.vx)) +
+      ' · stretch ' + mm.stretch.toFixed(2) +
+      (lastEvent ? ' · ' + lastEvent : '');
     if (!frozen) requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
-  document.querySelectorAll('button[data-act]').forEach(function (btn) {
+  // ---- 底部动作墙 ----------------------------------------------------------
+  var sleepBtn = document.querySelector('button[data-act="sleep"]');
+  document.querySelectorAll('#wall button').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var act = btn.dataset.act;
-      if (act === 'idle') cat.idle();
-      else if (act === 'walk') cat.walk();
-      else if (act === 'tap-left') cat.tap('left');
-      else if (act === 'tap-right') cat.tap('right');
-      else if (act === 'head-tilt') cat.headTilt(Math.random() < 0.5 ? -1 : 1);
-      else if (act === 'sleep') cat.sleep();
-      else if (act === 'wake') cat.wake();
-      else if (act === 'meow') cat.meow();
+      if (act === 'walk') {
+        ballActive = false;
+        var dest = cat.motion.x < W / 2 ? W - 150 : 150;
+        cat.setTarget(dest, FLOOR, { kind: 'point' });
+        cursor.x = dest; cursor.seen = true; chaseOn = true;
+        syncToggle('chase', true);
+      } else if (act === 'jump') cat.jump();
+      else if (act === 'roll') cat.roll(cat.motion.facing);
+      else if (act === 'paw') cat.bat();
+      else if (act === 'tilt') cat.headTilt(Math.random() < 0.5 ? -1 : 1);
+      else if (act === 'yarn') {
+        ball.x = cat.motion.x + cat.motion.facing * 60;
+        ball.y = FLOOR - 190;
+        ball.vx = cat.motion.facing * 430; ball.vy = -240;
+        ballActive = true;
+        cat.setYarnBall(ball);
+      } else if (act === 'sleep') {
+        if (cat.state === 'sleep-curl') { cat.wake(); btn.textContent = '睡觉'; }
+        else { cat.sleep(); btn.textContent = '醒来'; }
+      } else if (act === 'chase') {
+        chaseOn = !chaseOn;
+        cat.setChaseEnabled(chaseOn);
+        if (!chaseOn) { cat.clearTarget(); ballActive = false; cat.clearYarnBall(); }
+        syncToggle('chase', chaseOn);
+      } else if (act === 'sticker') {
+        var on = !cat.sticker;
+        cat.setSticker(on);
+        syncToggle('sticker', on);
+      }
     });
   });
-  // R49 vocabulary, same privacy contract: key identity is never read.
+  function syncToggle(act, on) {
+    var b = document.querySelector('button[data-act="' + act + '"]');
+    if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  // ---- Pointer: cursor chase + yarn drag/throw ------------------------------
+  var dragging = null;
+  var dragTrail = [];
+  function toDesign(e) {
+    var r = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) / r.width * canvas.width / SCALE,
+      y: (e.clientY - r.top) / r.height * canvas.height / SCALE
+    };
+  }
+  canvas.addEventListener('pointermove', function (e) {
+    var p = toDesign(e);
+    cursor.x = p.x; cursor.y = p.y; cursor.seen = true;
+    cat.setGaze(Math.max(-1, Math.min(1, (p.x - cat.motion.x) / 260)),
+                Math.max(-1, Math.min(1, (p.y - (cat.motion.y - 110)) / 220)));
+    if (dragging) {
+      ball.x = p.x; ball.y = Math.min(p.y, FLOOR - ball.r);
+      dragTrail.push({ x: p.x, y: p.y, t: performance.now() });
+      if (dragTrail.length > 6) dragTrail.shift();
+    }
+  });
+  canvas.addEventListener('pointerdown', function (e) {
+    var p = toDesign(e);
+    if (Math.hypot(p.x - ball.x, p.y - ball.y) < ball.r + 16) {
+      dragging = true;
+      ball.held = true; ball.vx = 0; ball.vy = 0;
+      ballActive = true;
+      cat.setYarnBall(ball);
+      dragTrail = [{ x: p.x, y: p.y, t: performance.now() }];
+      canvas.setPointerCapture(e.pointerId);
+    } else {
+      cursor.x = p.x; cursor.seen = true;
+      cat.react(p.x < cat.motion.x ? 'paw-left' : 'paw-right');
+    }
+  });
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    ball.held = false;
+    // Throw velocity from the drag trail (design units / s).
+    if (dragTrail.length >= 2) {
+      var a = dragTrail[0], b = dragTrail[dragTrail.length - 1];
+      var dt = Math.max(16, b.t - a.t) / 1000;
+      ball.vx = Math.max(-760, Math.min(760, (b.x - a.x) / dt));
+      ball.vy = Math.max(-760, Math.min(300, (b.y - a.y) / dt));
+    }
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('dblclick', function () {
+    ballActive = false; cat.clearYarnBall(); // back to cursor
+  });
+
+  // R59 vocabulary, same privacy contract: key identity is never read.
   window.addEventListener('keydown', function () { cat.react('type-tap'); });
   window.addEventListener('wheel', function (e) {
     cat.react(e.deltaY > 0 ? 'wheel-down' : 'wheel-up');
   }, { passive: true });
-  canvas.addEventListener('pointermove', function (e) {
-    var r = canvas.getBoundingClientRect();
-    cat.setGaze(((e.clientX - r.left) / r.width) * 2 - 1,
-                ((e.clientY - r.top) / r.height) * 2 - 1);
-  });
-  canvas.addEventListener('pointerdown', function (e) {
-    var r = canvas.getBoundingClientRect();
-    cat.react(e.clientX - r.left < r.width / 2 ? 'paw-left' : 'paw-right');
-  });
 })();
 </script>
 </body>

@@ -34,14 +34,13 @@ jobs:
       - name: Unit tests
         run: node --test tests/*.test.js
 
-      # P0-5: stage the bundle without self-use IP characters, then stamp
+      # Stage the bundle, then stamp
       # the release manifest (per-file SHA-256) into the staged copy.
-      - name: Stage web bundle (IP-excluded) + manifest
+      - name: Stage web bundle + manifest
         run: |
           rm -rf _site
           mkdir -p _site
           cp -r web/. _site/
-          rm -rf _site/characters/reborn _site/characters/lilith
           node scripts/release-manifest.mjs --root _site
           node scripts/release-manifest.mjs --root _site --check
           test ! -e _site/characters/reborn

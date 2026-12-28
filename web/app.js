@@ -53,29 +53,6 @@
 
   let engineApi = null;
 
-  // Optional self-use character: present in the source tree / local build,
-  // excluded from release packages and deployments (P0-5). Absence (404 in
-  // release) is normal and must never block startup; presence registers it
-  // before the engine picks the saved character.
-  function loadOptionalCharacter() {
-    return new Promise((resolve) => {
-      const meta = document.querySelector('meta[name="app-version"]');
-      const ver = meta && meta.content ? meta.content.trim() : '';
-      const script = document.createElement('script');
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      script.src = `characters/lilith/character.js${ver ? `?v=${encodeURIComponent(ver)}` : ''}`;
-      script.onload = done;
-      script.onerror = done;
-      setTimeout(done, 1500);
-      document.body.appendChild(script);
-    });
-  }
-
   // Module name -> script path, for one automatic cache-bust retry when a
   // hot-update deploy is still propagating (new index.html arrived but a
   // sub-script 404'd / served stale). Classic scripts run in order, so a
@@ -87,18 +64,16 @@
     i18nEnDict: 'data/i18n-en.js',
     i18nDeDict: 'data/i18n-de.js',
     storage: 'engine/storage.js',
-    commerce: 'engine/commerce.js',
+    releaseInfo: 'engine/release-info.js',
     iconSet: 'engine/icon-set.js',
     storybookFinish: 'engine/storybook-finish.js',
-    license: 'engine/license.js',
     audio: 'engine/audio.js',
     perfBudget: 'engine/perf-budget.js',
     displayLayout: 'engine/display-layout.js',
     firstRun: 'engine/first-run.js',
     saveVault: 'engine/save-vault.js',
     spriteMaps: 'engine/sprite-maps.js',
-    spriteAnchors: 'engine/sprite-anchors.js',
-    pseudoRig: 'engine/pseudo-rig.js',
+    gait: 'engine/gait.js',
     spriteRenderer: 'engine/sprite-renderer.js',
     characters: 'characters/registry.js',
     tools: 'tools/registry.js',
@@ -112,50 +87,28 @@
     behaviorEngine: 'engine/behavior-engine.js',
     dialoguePools: 'data/dialogue-pools.js',
     behaviorsBase: 'data/behaviors-base.js',
-    townCatalog: 'engine/town-catalog.js',
-    townJournal: 'engine/town-journal.js',
-    townEngine: 'engine/town-engine.js',
-    statusStateMachine: 'engine/status-state-machine.js',
-    duoScripts: 'data/duo-scripts.js',
-    duoDialogue: 'data/duo-dialogue.js',
-    duoEngine: 'engine/duo-engine.js',
-    seasonEnv: 'engine/season-env.js',
-    seasonDialogue: 'data/season-dialogue.js',
     dialogueExpansion: 'data/dialogue-expansion.js',
     dialogueEn: 'data/dialogue-en.js',
     dialogueDe: 'data/dialogue-de.js',
-    contentEn: 'data/content-en.js',
-    contentDe: 'data/content-de.js',
-    mischiefDialogue: 'data/mischief-dialogue.js',
-    mischiefEngine: 'engine/mischief-engine.js',
-    petPack: 'engine/pet-pack.js',
-    shareCard: 'engine/share-card.js',
-    gifEncoder: 'engine/gif-encoder.js',
     petHelpers: 'engine/pet-helpers.js',
     fxSprites: 'engine/fx-sprites.js',
     defaultPrefs: 'engine/default-prefs.js',
     menuBubble: 'engine/menu-bubble.js',
     hotUpdate: 'engine/hot-update.js',
-    packHost: 'engine/pack-host.js',
-    guideUi: 'tools/guide-ui.js',
     settingsCare: 'tools/settings-care.js',
     // R22: the retry registry now covers EVERY script index.html loads.
     // Tool tabs / builtin characters used to be verified loudly but never
     // cache-bust retried, so a hot-update propagation 404 on e.g.
-    // tools/town.js hard-failed instead of self-healing like engine modules.
+    // a tool script hard-failed instead of self-healing like engine modules.
     cursorFollow: 'engine/cursor-follow.js',
+    ground25: 'engine/ground25.js',
     charCowboyPanda: 'characters/cowboy-panda.js',
-    charPixelCat: 'characters/pixel-cat/character.js',
+    boneCat: 'engine/bone-cat.js',
+    charPixelCat: 'characters/orange-cat.js',
     toolPomodoro: 'tools/pomodoro.js',
     toolWater: 'tools/water.js',
     toolTodo: 'tools/todo.js',
     toolWardrobe: 'tools/wardrobe.js',
-    toolTown: 'tools/town.js',
-    toolStatusHook: 'tools/status-hook.js',
-    toolDuoStation: 'tools/duo-station.js',
-    toolMischief: 'tools/mischief.js',
-    toolPostOffice: 'tools/post-office.js',
-    toolImporter: 'tools/importer.js',
     createEngine: 'engine/pet-engine.js'
   };
   function toolRegistered(id) {
@@ -170,18 +123,16 @@
     i18nEnDict: () => window.PetApp && window.PetApp.i18nEnDict,
     i18nDeDict: () => window.PetApp && window.PetApp.i18nDeDict,
     storage: () => window.PetApp && window.PetApp.storage,
-    commerce: () => window.PetApp && window.PetApp.commerce,
+    releaseInfo: () => window.PetApp && window.PetApp.releaseInfo,
     iconSet: () => window.PetApp && window.PetApp.iconSet,
     storybookFinish: () => window.PetApp && window.PetApp.storybookFinish,
-    license: () => window.PetApp && window.PetApp.license,
     audio: () => window.PetApp && window.PetApp.audio,
     perfBudget: () => window.PetApp && window.PetApp.perfBudget,
     displayLayout: () => window.PetApp && window.PetApp.displayLayout,
     firstRun: () => window.PetApp && window.PetApp.firstRun,
     saveVault: () => window.PetApp && window.PetApp.saveVault,
     spriteMaps: () => window.PetApp && window.PetApp.spriteMaps,
-    spriteAnchors: () => window.PetApp && window.PetApp.spriteAnchors,
-    pseudoRig: () => window.PetApp && window.PetApp.pseudoRig,
+    gait: () => window.PetApp && window.PetApp.gait,
     spriteRenderer: () => window.PetApp && window.PetApp.spriteRenderer,
     characters: () => window.PetApp && window.PetApp.characters,
     tools: () => window.PetApp && window.PetApp.tools,
@@ -194,46 +145,25 @@
     behaviorEngine: () => window.PetApp && window.PetApp.behaviorEngine,
     dialoguePools: () => window.PetApp && window.PetApp.dialoguePools,
     behaviorsBase: () => window.PetApp && window.PetApp.behaviorsBase,
-    townCatalog: () => window.PetApp && window.PetApp.townCatalog,
-    townJournal: () => window.PetApp && window.PetApp.townJournal,
-    townEngine: () => window.PetApp && window.PetApp.townEngine,
-    statusStateMachine: () => window.PetApp && window.PetApp.statusStateMachine,
-    duoScripts: () => window.PetApp && window.PetApp.duoScripts,
-    duoDialogue: () => window.PetApp && window.PetApp.duoDialogue,
-    duoEngine: () => window.PetApp && window.PetApp.duoEngine,
-    seasonEnv: () => window.PetApp && window.PetApp.seasonEnv,
-    seasonDialogue: () => window.PetApp && window.PetApp.seasonDialogue,
     dialogueExpansion: () => window.PetApp && window.PetApp.dialogueExpansion,
     dialogueEn: () => window.PetApp && window.PetApp.dialogueEn,
     dialogueDe: () => window.PetApp && window.PetApp.dialogueDe,
-    contentEn: () => window.PetApp && window.PetApp.contentEn,
-    contentDe: () => window.PetApp && window.PetApp.contentDe,
-    mischiefDialogue: () => window.PetApp && window.PetApp.mischiefDialogue,
-    mischiefEngine: () => window.PetApp && window.PetApp.mischiefEngine,
-    petPack: () => window.PetApp && window.PetApp.petPack,
-    shareCard: () => window.PetApp && window.PetApp.shareCard,
-    gifEncoder: () => window.PetApp && window.PetApp.gifEncoder,
     petHelpers: () => window.PetApp && window.PetApp.petHelpers,
     fxSprites: () => window.PetApp && window.PetApp.fxSprites,
     menuBubble: () => window.PetApp && window.PetApp.menuBubble,
     hotUpdate: () => window.PetApp && window.PetApp.hotUpdate,
-    guideUi: () => window.PetApp && window.PetApp.guideUi,
     settingsCare: () => window.PetApp && window.PetApp.settingsCare,
     cursorFollow: () => window.PetApp && window.PetApp.cursorFollow,
+    ground25: () => window.PetApp && window.PetApp.ground25,
     charCowboyPanda: () => window.PetApp && window.PetApp.characters &&
       window.PetApp.characters.get('cowboy-panda', true),
+    boneCat: () => window.PetApp && window.PetApp.boneCat,
     charPixelCat: () => window.PetApp && window.PetApp.characters &&
       window.PetApp.characters.get('pixel-cat', true),
     toolPomodoro: () => toolRegistered('pomodoro'),
     toolWater: () => toolRegistered('water'),
     toolTodo: () => toolRegistered('todo'),
     toolWardrobe: () => toolRegistered('wardrobe'),
-    toolTown: () => toolRegistered('town'),
-    toolStatusHook: () => toolRegistered('status-hook'),
-    toolDuoStation: () => toolRegistered('duo-station'),
-    toolMischief: () => toolRegistered('mischief'),
-    toolPostOffice: () => toolRegistered('post-office'),
-    toolImporter: () => toolRegistered('importer'),
     createEngine: () => window.PetApp && window.PetApp.createEngine
   };
 
@@ -274,7 +204,7 @@
     if (missingModules.length > 0) {
       throw new Error(`核心脚本加载不完整（缺失 ${missingModules.join(', ')}），请检查网络或重新加载`);
     }
-    const expectedTools = ['pomodoro', 'water', 'todo', 'wardrobe', 'town', 'status-hook', 'duo-station', 'mischief', 'post-office', 'importer'];
+    const expectedTools = ['pomodoro', 'water', 'todo', 'wardrobe'];
     const registeredTools = typeof window.PetApp.tools.getRegisteredIds === 'function'
       ? window.PetApp.tools.getRegisteredIds()
       : [];
@@ -286,11 +216,6 @@
         !window.PetApp.characters.get('pixel-cat', true)) {
       throw new Error('内置角色脚本加载不完整，请检查网络或重新加载');
     }
-
-    // R25: optional-character probe runs in parallel with storage init
-    // below; a slow 404 on the remote bundle used to block first paint
-    // for up to the 1.5s probe timeout before storage even started.
-    const optionalCharacterReady = loadOptionalCharacter();
 
     const storage = window.PetApp.storage;
 
@@ -309,20 +234,14 @@
     }
 
     await storage.init();
-    await optionalCharacterReady;
     if (health) health.startup.mark('storage', performance.now());
 
-    if (window.PetApp.license) {
-      window.PetApp.license.init(storage);
-    }
-    if (window.PetApp.characters && window.PetApp.characters.loadSavedCustoms) {
-      window.PetApp.characters.loadSavedCustoms(storage);
-    }
 
     const audio = window.PetApp.audio;
     audio.init(storage);
 
     engineApi = window.PetApp.createEngine({ storage, audio });
+    window.PetApp.engine = engineApi; // QA/demo handle (ground25 state etc.)
     if (health) health.startup.mark('engine', performance.now());
     window.PetApp.tools.mountAll(engineApi);
     // R25: pet-engine stops its loop after repeated frame failures and
@@ -421,30 +340,15 @@
       if (helpOverlay) helpOverlay.classList.add('hidden');
     });
 
-    // R15: guide-ui owns the help center (search/sections/replay) and
-    // the ceremony card; static list in index.html is only a fallback.
-    const guideUi = window.PetApp.guideUi || null;
-    if (guideUi && typeof guideUi.mount === 'function') {
-      guideUi.mount(engineApi, {
-        openToolbox: () => {
-          if (panel.classList.contains('hidden')) toggleToolbox();
-        },
-        closeToolbox: () => {
-          panel.classList.add('hidden');
-          syncToolboxExpanded();
-          if (helpOverlay) helpOverlay.classList.add('hidden');
-        }
-      });
-    } else {
+    // R65: help is the static overlay in index.html (guide-ui/ceremony cut).
       if (btnHelp && helpOverlay) {
         btnHelp.addEventListener('click', () => helpOverlay.classList.toggle('hidden'));
       }
       if (btnCloseHelp && helpOverlay) {
         btnCloseHelp.addEventListener('click', () => helpOverlay.classList.add('hidden'));
       }
-    }
 
-    // R12 audit P2 (a11y): Escape closed the context menu and thunderbolt
+    // R12 audit P2 (a11y): Escape closed the context menu
     // mode but not the toolbox/help overlay — keyboard users had to Tab to
     // the close button. Help first, then panel; context menu keeps its own
     // Escape handling (guarded here so one press never closes two layers).
@@ -452,10 +356,6 @@
       if (e.key !== 'Escape') return;
       const ctxMenu = document.getElementById('context-menu');
       if (ctxMenu && !ctxMenu.classList.contains('hidden')) return;
-      if (guideUi && typeof guideUi.isCeremonyOpen === 'function' && guideUi.isCeremonyOpen()) {
-        guideUi.skipCeremony();
-        return;
-      }
       if (helpOverlay && !helpOverlay.classList.contains('hidden')) {
         helpOverlay.classList.add('hidden');
         if (btnHelp) btnHelp.focus();
@@ -527,7 +427,7 @@
     function mergedZhPacks() {
       const base = window.PetApp.dialoguePools && window.PetApp.dialoguePools.packs;
       if (!base) return null;
-      const extras = [window.PetApp.seasonDialogue, window.PetApp.dialogueExpansion]
+      const extras = [window.PetApp.dialogueExpansion]
         .map((d) => (d && d.packs) || null).filter(Boolean);
       const out = {};
       Object.keys(base).forEach((voice) => {
@@ -541,25 +441,9 @@
       });
       return out;
     }
-    // R27/R29: English/German dialogue = core subset + seasonal scenes.
     function mergedLatinPacks(locale) {
       const core = locale === 'de' ? window.PetApp.dialogueDe : window.PetApp.dialogueEn;
-      const content = locale === 'de' ? window.PetApp.contentDe : window.PetApp.contentEn;
-      const base = core && core.packs;
-      if (!base) return null;
-      const season = content && content.seasonPacks;
-      if (!season) return base;
-      const out = {};
-      Object.keys(base).forEach((voice) => {
-        const scenes = {};
-        const add = (src) => Object.keys(src || {}).forEach((scene) => {
-          if (Array.isArray(src[scene])) scenes[scene] = (scenes[scene] || []).concat(src[scene]);
-        });
-        add(base[voice].scenes);
-        add(season[voice] && season[voice].scenes);
-        out[voice] = Object.assign({}, base[voice], { scenes });
-      });
-      return out;
+      return (core && core.packs) || null;
     }
     function applyUiLocale(next, persist) {
       const locale = i18nApi.setCurrentLocale(next);
@@ -575,24 +459,12 @@
             : '切换界面语言 Switch interface language'));
       }
       if (engineApi && typeof engineApi.setDialoguePacks === 'function') {
-        // R29: German swaps in its 190-line core pool plus the German
-        // seasonal/holiday scenes from content-de.js.
         const packs = locale === 'zh' ? mergedZhPacks() : mergedLatinPacks(locale);
         if (packs) engineApi.setDialoguePacks(packs);
       }
-      // R27/R29 content layer: English and German swap duo/mischief/
-      // feeding lines wholesale; zh restores the Chinese pools (nulls).
-      if (engineApi && typeof engineApi.setContentLines === 'function') {
-        const content = locale === 'en' ? window.PetApp.contentEn
-          : (locale === 'de' ? window.PetApp.contentDe : null);
-        engineApi.setContentLines(
-          content ? content.duoLines : null,
-          content ? content.mischiefLines : null,
-          content ? content.foodLines : null);
-      }
       syncCanvasLabel();
       // R29: let mounted tools refresh locale-built controls in place
-      // (post-office preset dropdowns) instead of waiting for a remount.
+      // instead of waiting for a remount.
       try {
         window.dispatchEvent(new CustomEvent('dango-locale-changed', {
           detail: { locale }
@@ -601,23 +473,12 @@
       return locale;
     }
     function petSnapshotForA11y() {
-      const town = engineApi && engineApi.getTownSnapshot ? engineApi.getTownSnapshot() : null;
-      const status = engineApi && engineApi.getStatusSnapshot ? engineApi.getStatusSnapshot() : null;
       const spatial = engineApi && engineApi.getSpatialState ? engineApi.getSpatialState() : null;
-      const rank = { waiting: 0, error: 1, thinking: 2, done: 3 };
-      const primary = status && Array.isArray(status.agents)
-        ? status.agents.filter((a) => a && rank[a.status] !== undefined)
-            .sort((a, b) => rank[a.status] - rank[b.status])[0] || null
-        : null;
       return {
-        mood: town && town.state ? town.state.mood : 60,
-        energy: town && town.state ? town.state.energy : 60,
-        bondLevel: town ? town.bondLevel : 0,
-        resting: Boolean(town && town.state && town.state.resting),
+        mood: 60, energy: 60, bondLevel: 0, resting: false,
         quiet: Boolean(engineApi && engineApi.getQuietMode && engineApi.getQuietMode()),
         spatialKind: spatial && spatial.active ? spatial.kind : '',
-        agentStatus: primary ? primary.status : 'idle',
-        agentLabel: primary ? (primary.title || primary.agentId || '') : ''
+        agentStatus: 'idle', agentLabel: ''
       };
     }
     function syncCanvasLabel() {

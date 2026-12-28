@@ -72,7 +72,7 @@ test('followSuppressed: every suppression gate', () => {
   const base = { enabled: true, state: 'idle', cursorKnown: true, cursorInside: true };
   assert.equal(CF.followSuppressed(base), false);
   for (const patch of [
-    { enabled: false }, { quiet: true }, { focus: true }, { thunderbolt: true },
+    { enabled: false }, { quiet: true }, { focus: true },
     { dragging: true }, { lifted: true }, { pending: true }, { dodging: true },
     { state: 'nap' }, { state: 'eat' }, { hidden: true },
     { cursorKnown: false }, { cursorInside: false }

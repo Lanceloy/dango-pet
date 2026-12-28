@@ -62,14 +62,14 @@ test('r44 request sanitizer: whitelist, format, duplicates, whole-request reject
   const ok = registry.sanitizeShortcutRequest({
     entries: [
       { actionId: 'toggle-toolbox', binding: 'Alt+T', enabled: true },
-      { actionId: 'duo', binding: 'Alt+D', enabled: false }
+      { actionId: 'salute', binding: 'Alt+S', enabled: false }
     ],
     captureSuspended: false
   });
   assert.equal(ok.ok, true);
-  assert.equal(ok.entries.length, 8, 'missing actions filled disabled');
+  assert.equal(ok.entries.length, 7, 'missing actions filled disabled');
   assert.deepEqual(ok.entries[0], { actionId: 'toggle-toolbox', binding: 'Alt+T', enabled: true });
-  assert.deepEqual(ok.entries[7], { actionId: 'salute', binding: null, enabled: false });
+  assert.deepEqual(ok.entries[6], { actionId: 'salute', binding: 'Alt+S', enabled: false });
 
   const bad = [
     null, 'x', {}, { entries: 'x' },
@@ -104,13 +104,13 @@ test('r44 registry: register, conflict is explicit, callback fires action', () =
     'toggle-toolbox': { binding: 'Alt+T', enabled: true },
     quiet: { binding: 'Alt+Q', enabled: true },
     mute: { binding: 'Alt+M', enabled: true },
-    duo: { binding: 'Alt+D', enabled: false }
+    salute: { binding: 'Alt+S', enabled: false }
   }), { active: true });
   assert.equal(status.actions['toggle-toolbox'].state, 'registered');
   assert.equal(status.actions.quiet.state, 'conflict', 'held combo reported, not silent');
   assert.equal(status.actions.mute.state, 'registered');
-  assert.equal(status.actions.duo.state, 'disabled');
-  assert.equal(status.actions.salute.state, 'unbound');
+  assert.equal(status.actions.salute.state, 'disabled');
+  assert.equal(status.actions.help.state, 'unbound');
   assert.equal(status.registeredCount, 2);
   assert.deepEqual([...gs.held.keys()].sort(), ['Alt+M', 'Alt+T'],
     'disabled/conflicted combos are not held');
@@ -196,42 +196,42 @@ test('r44 registry: register throwing or unverifiable is failed, not conflict', 
   assert.equal(status.registeredCount, 0);
 });
 
-test('r44 defaults: core three on, five opt-in; legacy storage migrates by intent', () => {
+test('r44 defaults: core three on, four opt-in; legacy storage migrates by intent', () => {
   assert.deepEqual(V.defaultShortcutEnabled(), {
-    'toggle-toolbox': true, quiet: true, mute: true, duo: false,
+    'toggle-toolbox': true, quiet: true, mute: true,
     'reset-position': false, help: false, 'settings-search': false, salute: false
   });
   const defaults = V.defaultShortcuts();
   // Fresh / untouched legacy bindings: core only.
   assert.deepEqual(V.sanitizeShortcutEnabled(null, defaults),
     V.defaultShortcutEnabled());
-  // Legacy user who explicitly rebound duo keeps it; cleared core stays off.
-  const legacy = { ...defaults, duo: 'Alt+K', quiet: null };
+  // Legacy user who explicitly rebound salute keeps it; cleared core stays off.
+  const legacy = { ...defaults, salute: 'Alt+K', quiet: null };
   const migrated = V.sanitizeShortcutEnabled(null, legacy);
-  assert.equal(migrated.duo, true, 'explicit rebind is intent');
+  assert.equal(migrated.salute, true, 'explicit rebind is intent');
   assert.equal(migrated.quiet, false, 'cleared binding cannot be enabled');
   assert.equal(migrated.help, false, 'untouched non-core stays off');
   // Stored map is authoritative; hostile values coerce off; unbound forced off.
   const stored = V.sanitizeShortcutEnabled(
-    { duo: true, quiet: 'yes', mute: true, bogus: true },
+    { salute: true, quiet: 'yes', mute: true, bogus: true },
     { ...defaults, mute: null });
-  assert.equal(stored.duo, true);
+  assert.equal(stored.salute, true);
   assert.equal(stored.quiet, false);
   assert.equal(stored.mute, false);
   assert.ok(!('bogus' in stored));
   // Toggle helper + sync entries shaping.
-  assert.equal(V.setShortcutEnabled(null, defaults, 'duo', true).enabled.duo, true);
-  assert.equal(V.setShortcutEnabled(null, { ...defaults, duo: null }, 'duo', true).ok, false);
+  assert.equal(V.setShortcutEnabled(null, defaults, 'salute', true).enabled.salute, true);
+  assert.equal(V.setShortcutEnabled(null, { ...defaults, salute: null }, 'salute', true).ok, false);
   assert.equal(V.setShortcutEnabled(null, defaults, 'nope', true).ok, false);
   const sync = V.shortcutSyncEntries(defaults, null);
-  assert.equal(sync.length, 8);
+  assert.equal(sync.length, 7);
   assert.deepEqual(sync.filter((e) => e.enabled).map((e) => e.actionId),
     ['toggle-toolbox', 'quiet', 'mute']);
   // The shaped entries pass the shell sanitizer verbatim (contract).
   assert.equal(registry.sanitizeShortcutRequest({ entries: sync }).ok, true);
   // Keydown fallback respects the same switches.
-  assert.equal(V.matchShortcut(defaults, { key: 'd', altKey: true },
-    V.defaultShortcutEnabled()), null, 'disabled duo never matches');
+  assert.equal(V.matchShortcut(defaults, { key: 's', altKey: true },
+    V.defaultShortcutEnabled()), null, 'disabled salute never matches');
   assert.equal(V.matchShortcut(defaults, { key: 't', altKey: true },
     V.defaultShortcutEnabled()), 'toggle-toolbox');
   // Enabled map rides along in backups.
@@ -259,8 +259,8 @@ test('r44 wiring: shell IPC validates sender, lifecycle unregisters, preload bri
   const pkg = JSON.parse(read('package.json'));
   assert.ok(pkg.build.files.includes('shortcut-registry.js'),
     'registry ships in the EXE (shell change, repack required)');
-  assert.ok(pkg.build.files.includes('!web/characters/reborn/**'));
-  assert.ok(pkg.build.files.includes('!web/characters/lilith/**'), 'self-use IP stays out');
+  assert.ok(!JSON.stringify(pkg.build.files).includes('reborn'), 'self-use IP deleted, no stale exclusion');
+  assert.ok(!JSON.stringify(pkg.build.files).includes('lilith'), 'self-use IP deleted, no stale exclusion');
 });
 
 test('r44 wiring: renderer syncs at boot, rows show state, no double-fire', () => {
@@ -281,9 +281,9 @@ test('r44 wiring: renderer syncs at boot, rows show state, no double-fire', () =
 });
 
 test('r44 copy: no stale in-app-only claims anywhere user-facing', () => {
-  const surfaces = ['web/engine/first-run.js', 'web/engine/commerce.js',
+  const surfaces = ['web/engine/first-run.js', 'web/engine/release-info.js',
     'web/engine/save-vault.js', 'web/tools/settings-care.js',
-    'web/tools/duo-station.js', 'web/index.html', 'docs/changelog.html',
+    'web/index.html', 'docs/changelog.html',
     'README.md', 'MODULES.md', 'web/data/i18n-en.js', 'web/data/i18n-de.js'];
   for (const f of surfaces) {
     const text = read(f);
@@ -294,11 +294,11 @@ test('r44 copy: no stale in-app-only claims anywhere user-facing', () => {
     }
   }
   // New truth present: core defaults + web degradation + repack note.
-  assert.match(read('web/engine/first-run.js'), /Alt\+T 开关工具箱、Alt\+Q 安静、Alt\+M 音效默认开启且全局生效/);
+  assert.match(read('web/index.html'), /默认只开 Alt\+T 工具箱、Alt\+Q 安静、Alt\+M 音效/);
   assert.match(read('web/tools/settings-care.js'), /网页版没有全局快捷键/);
   assert.match(read('web/tools/settings-care.js'), /当前桌面外壳较旧/);
-  const C = require(path.join(ROOT, 'web/engine/commerce.js'));
-  const item = C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 3] // R57 appended after;
+  const C = require(path.join(ROOT, 'web/engine/release-info.js'));
+  const item = C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 5]; // R65 appended after
   assert.match(item.zh, /全局快捷键真修复/);
   assert.match(item.zh, /需新版桌面外壳/);
   assert.ok(read('docs/changelog.html').includes(item.zh), 'docs changelog synced');
@@ -315,7 +315,7 @@ test('r44 i18n: new status strings and messages translate en+de, no CJK left', (
     '网页版：仅本页聚焦时可用',
     '旧版外壳：仅聚焦时可用，更新桌面版后全局生效',
     '「开关工具箱」全局快捷键已开启。',
-    '「召唤 / 收回搭档」已改绑为 Alt+K。',
+    '「敬礼互动」已改绑为 Alt+K。',
     '「安静勿扰开关」的组合被其他软件占用，全局注册失败；换个组合试试，聚焦桌宠时仍可用。',
     '开关工具箱全局快捷键开关，当前开',
     '快捷键已恢复默认，但「开关工具箱、安静勿扰开关」被其他软件占用，全局未注册，换个组合试试。'

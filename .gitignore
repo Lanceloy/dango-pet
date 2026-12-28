@@ -3,4 +3,3 @@ dist/
 .DS_Store
 _site/
 *.sha256
-_cloud/

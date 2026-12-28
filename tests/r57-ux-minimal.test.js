@@ -1,8 +1,7 @@
 'use strict';
-// R57 UX minimal round 2 (R52 audit): right-click 4 items, ceremony
-// never auto-pops + one-sentence guide, tab meta-UI cut, settings
-// first screen <=6 rows, ambient bubble budget <=1/10min.
-// Functions/data are deep-hidden, not deleted.
+// R57 UX minimal round 2 + R65: right-click 4 items, one-sentence
+// guide, tab bar hidden, settings first screen <=6 decisions,
+// ambient bubble budget <=1/10min. Game layer deleted, not hidden.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -35,29 +34,21 @@ function makeHost(over) {
   const host = Object.assign({
     bubbleEl, ctxMenu, panel, pillBtn: fakeEl(),
     document: { createElement: () => fakeEl(), body: fakeEl() },
-    window: {}, quietMode: false, statusBubbleEventId: null,
-    statusInteraction() {}, getSpriteSize: () => 160,
+    window: {}, quietMode: false, getSpriteSize: () => 160,
     pet: { x: 800, y: 800, state: 'idle' }, W: 1600, H: 900,
     activeChar: { customActions: [{ id: 'wave', label: '挥手' }] },
-    duoDirector: { getState: () => ({ active: false }) },
-    duoResolveChar() {}, duoChar: null,
     followCursorEnabled: false,
-    mischiefDirector: { getState: () => ({ intensity: 'off', active: false }) },
     isElectron: true
   }, over || {});
   return { host, bubbleEl, ctxMenu, panel };
 }
 
-test('r57 menu: exactly feed/quiet/settings/quit (+mischief stop when active)', () => {
+test('r57 menu: exactly feed/quiet/settings/quit', () => {
   const { host } = makeHost();
   const mb = createMenuBubble(host);
   mb.buildContextMenu();
   assert.deepEqual(mb.getCtxMenuItems().map((el) => el.dataset.action),
     ['feed-apple', 'quiet', 'toolbox', 'quit']);
-  host.mischiefDirector = { getState: () => ({ intensity: 'light', active: true }) };
-  mb.buildContextMenu();
-  assert.deepEqual(mb.getCtxMenuItems().map((el) => el.dataset.action),
-    ['feed-apple', 'quiet', 'mischief-stop', 'toolbox', 'quit']);
 });
 
 test('r57 bubble budget: ambient <=1/10min, forceShow and panel-open bypass', () => {
@@ -76,18 +67,15 @@ test('r57 bubble budget: ambient <=1/10min, forceShow and panel-open bypass', ()
   assert.match(read('web/engine/menu-bubble.js'), /AMBIENT_BUBBLE_BUDGET_MS = 10 \* 60 \* 1000/);
 });
 
-test('r57 ceremony: never auto-pops, replay retained, guide is one sentence', () => {
-  const guide = read('web/tools/guide-ui.js');
-  const fn = guide.slice(guide.indexOf('function maybeAutoStart'));
-  assert.match(fn.slice(0, 300), /return false;/);
-  assert.match(guide, /startCeremony/); // help replay path intact
+test('r57 guide is one sentence, ceremony deleted', () => {
+  assert.ok(!fs.existsSync(path.join(root, 'web/tools/guide-ui.js')), 'guide-ui deleted');
   const engine = read('web/engine/pet-engine.js');
   assert.match(engine, /我是团子，右键找我，平时不用管我/);
   assert.ok(!engine.includes('新手引导 ${done.size}'), 'no guide counter');
   assert.ok(!engine.includes('新手引导完成'), 'no congrats bubble');
 });
 
-test('r57 tabs: search/pin/chips/more gone, all tabs flat, data retained', () => {
+test('r57 tabs: search/pin/chips/more gone, deep links retained', () => {
   const reg = read('web/tools/registry.js');
   for (const gone of ['tab-search-input', 'tab-pin-btn', 'tab-frequent-chip', 'tab-more-btn', 'CORE_TAB_IDS']) {
     assert.ok(!reg.includes(gone), gone + ' cut');
@@ -101,15 +89,18 @@ test('r57 settings first screen: <=6 rows before the advanced fold', () => {
   const adv = w.indexOf('id="wardrobe-advanced"');
   assert.ok(adv > 0, 'advanced fold exists');
   const first = w.slice(0, adv);
-  // Rows: role / accessories / size / quiet+sound+follow+language
-  // (R60 one-click tier promoted follow; toggles wrap to 2 rows,
-  // total still <=6) / fold.
-  for (const id of ['char-list', 'acc-grid', 'scale-row', 'btn-pref-quiet', 'btn-pref-sfx', 'btn-pref-follow', 'btn-pref-lang']) {
+  // R65: character / size / quiet+sound+follow+language = 6 decisions.
+  // Accessories moved into the advanced fold.
+  for (const id of ['char-list', 'scale-row', 'btn-pref-quiet', 'btn-pref-sfx', 'btn-pref-follow', 'btn-pref-lang']) {
     assert.ok(first.includes(id), id + ' on first screen');
   }
-  for (const id of ['bond-section', 'skill-section',
-    'btn-pref-globalinput', 'settings-search-mount', 'license-box']) {
-    assert.ok(!first.includes(id), id + ' deep-hidden');
+  assert.ok(!first.includes('id="acc-grid"'), 'accessory wall not on first screen');
+  for (const id of ['id="acc-grid"',
+    'btn-pref-globalinput', 'settings-search-mount']) {
+    assert.ok(!first.includes(id), id + ' in advanced fold');
     assert.ok(w.includes(id), id + ' retained, not deleted');
   }
+  assert.ok(!w.includes('skill-section'), 'thunderbolt skill section deleted');
+  assert.ok(!w.includes('license-box'), 'Pro license box deleted');
+  assert.ok(!w.includes('bond-section'), 'bond display deleted');
 });

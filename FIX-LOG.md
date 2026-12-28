@@ -580,3 +580,24 @@
 - bb 整合：first-run 新增 5 条真实 UI 串补 en/de 词典（en 1200→1205、de 1197→1202，de 键 ⊆ en），r26 覆盖率 857/1012=84.7%→862/1012=85.2% 过线；词典计数锁定同步（r29/r30/r31/r35/r36/r37/r38 + README/MODULES）；changelog 双处 +1 条 R58-R61（32→33，位置断言全同步）；版本戳 20261228-093000（version.json/index meta/?v= 三处一致），manifest 重生成 78 文件。
 - 验证：全量 627/627（ba 593 + R58 9 + R59 11 + R60 6 + R61 8），冒烟 24/24，anim-qa 28/28，perf OK，bb 版。未 push。
 - 残留：全屏检测无生产者（抑制矩阵有消费端无信号源）；骨骼猫默认/替换 pixel-cat 待 Lance 拍板；音量键实机透传未验；壳层自启 IPC 需重打包 EXE；定价 ¥28/签名待拍板。
+
+## R65 整合收尾（2026-12-28，be 版，未 push）
+- 橘猫革新：删 `web/characters/pixel-cat/`（character.js+sheet.png），骨骼版 `web/characters/orange-cat.js` 以 id `pixel-cat`、名「小橘猫 · 橘子」顶替，存档零迁移；sprite-renderer type:'bone' 分支（drawMotion/动态配件锚 cat.anchors()）、registry 跳过 preload、index/app 接线、落地页 stage 橘子改骨骼；demo-bone-cat/demo-sticker-cat 保留作动作墙。
+- 运动接入 pet-engine：追逐复用既有「跟随光标」偏好（默认关，不新增开关；开=跑跳翻滚追 stand-off 目标，关=巡逻，毛线球独立启动追拍）；右键橘子多「毛线球」一项（团子菜单仍 4 项）；贴纸白边默认开、设置高级可关（boneStickerEnabled）；onMotionEvent 音效、输入反应/音量键喂骨骼猫；安静/小盹/拖拽/面板打开抑制追逐；团子行为不变。
+- 电报站壳层删除：`status-hook-server.js`（980 行）+ main.js 接线（1915→1635 行）+ preload status bridges + package files；powerMonitor 简化为挂起/唤醒光标守卫。
+- 相对 bd：删 37 文件 22,572 行（小镇/双宠/恶作剧/邮局/电报站/季节/像素橘猫及对应测试），新增 8 文件 1,251 行，diff 总计约 -33.4k/+5.2k 行。
+- 版本戳 20261228-110544 三处一致，manifest 重生成 57 文件 --check OK；changelog 双处 +1 条（35 条）。
+- 验证：全量 472/472，smoke 21/21，anim-qa 28/28，perf OK。Windows 实机验收待 Lance（橘子观感/追逐/毛线球/菜单/贴纸开关/配件锚/抑制/旧存档迁移）；壳层删电报站需重打包 EXE 生效。未 push。
+
+## Swarm A 2.5D 地面纵深（2026-12-28，隔离副本 swarm25-a，基线 be 20261228-110544）
+- 屏幕即地面：新纯模块 web/engine/ground25.js 为唯一纵深律（depth 0 远/地平线 40%H .. 1 近/底边；scale 0.52→1.16 凸曲线 ^1.35；home 0.82）。pet-engine 的 getGroundY/getSpriteSize/boneScale/渲染 userScale/命中区/影子全部派生自 petDepth，小熊猫像素与橘猫骨骼同律。
+- 运动：漫游目标 (x,depth) 全平面（偏中近）、追光标含纵深（depth standoff 0.05、到达死区防抖、parked 光标不唤醒小盹）、吃食走平面、拖拽上下屏=远近、抛掷 vy 转深度速度空中漂移、jump 真抛物线影子贴地分离。纵深排序：食物/爪印按 groundY 分远近绘制各自缩放。安静/小盹/拖拽/专注/面板抑制沿用原门控。
+- 验证：482/482 测试（新增 tests/swarm25-ground25.test.js 10 项）、smoke 21/21、Electron 实拍远/中/近+跳跃影子分离+双形象、demo-ground25.html 可点地面行走。残留：空间技巧固定近边 depth 0.92、毛线球同深度恒在宠物前层、合并时需 bump 版本戳；未 push。
+
+## R67 合并施工 bf 版（2026-12-28，Lance 11:13「从头2.5d改，付费全砍，自留形象全砍，只做小熊猫小橘猫」，基线 be）
+- 合并顺序先 B 后 A：B（swarm25-b-cut，付费/自留/导入全砍）git apply 干净；A（swarm25-a-2p5d，2.5D 地面）53 hunk 中 48 自动落位，5 hunk 冲突于 pet-engine 渲染段 + index/version 各 1。
+- 冲突手工解，保留双方意图：B 已删的 float 静态影子与雷电特效不复活，A 的纵深部分适配落位——影子贴深度地面线、爪印/食物按 groundY 深度排序（远在宠下、近在宠上、各自缩放）、渲染 userScale×getDepthScale；index 在 cursor-follow 后补 ground25.js 脚本；version.json 以 bf 戳重生成。
+- 结果：只剩小熊猫团子+小橘猫橘子，license/commerce/importer/pet-pack/pack-host/sprite-anchors/lilith/reborn 连代码删除（commerce 非付费部分拆 release-info.js、pseudo-rig 步态拆 gait.js），全部免费无激活无试用，旧存档兼容（swarm25-cut-compat）；2.5D 地面 ground25.js 透视 0.52→1.16、影子分离、追光标含纵深。
+- 相对 be：93 文件 +1,553/-12,304 行（净 -10,751），删 14 文件新增 6 文件；changelog 双处 +1 条 2.5D（release-info/docs 同步，items 28，r26 计数同步），MODULES 补 ground25 行。
+- 版本戳 20261228-115334（version.json/index meta/?v= 一致），manifest 重生成 54 文件 --check OK。
+- 验证：全量 426/426（B 416 + A ground25 10），smoke 20/20，anim-qa 28/28，perf OK；截图沿用 A 路 swarm25-a-screenshots。Windows 实机验收待 Lance（2.5D 远近观感/追光标纵深/跳跃影子/旧存档迁移/双形象切换）；未 push。

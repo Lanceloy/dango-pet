@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Release manifest generator (P0-7 partial / P1-9).
 //
-// Walks the web bundle, SHA-256 hashes every file (excluding the self-use
-// IP characters and version.json itself), and writes indexSha256 + files
+// Walks the web bundle, SHA-256 hashes every file (excluding
+// version.json itself), and writes indexSha256 + files
 // into version.json. The desktop shell verifies these hashes before loading
 // the remote bundle (main.js verifyManifestFiles); a mismatch falls back to
 // the local bundle instead of loading a partial/corrupt deploy.
@@ -26,10 +26,6 @@ const checkOnly = args.includes('--check');
 const rootIdx = args.indexOf('--root');
 const root = rootIdx >= 0 && args[rootIdx + 1] ? args[rootIdx + 1] : 'web';
 
-// Self-use IP assets: never in a release manifest (P0-5). They are also
-// excluded from the EXE (package.json build.files) and deployments.
-const EXCLUDED_PREFIXES = ['characters/reborn/', 'characters/lilith/'];
-
 function listFiles(dir) {
   const out = [];
   for (const name of readdirSync(dir).sort()) {
@@ -51,7 +47,6 @@ const files = {};
 for (const full of listFiles(root)) {
   const rel = relative(root, full).split(sep).join('/');
   if (rel === 'version.json') continue;
-  if (EXCLUDED_PREFIXES.some((pre) => rel.startsWith(pre))) continue;
   files[rel] = sha256File(full);
 }
 

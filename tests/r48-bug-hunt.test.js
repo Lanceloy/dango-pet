@@ -16,13 +16,14 @@ test('r48 click-through: every fixed surface is interactive or display-only', ()
   const engine = read('web/engine/pet-engine.js');
   const index = read('web/index.html');
   // Interactive surfaces the engine must hit-test.
-  for (const id of ['ceremony-overlay', 'help-overlay', 'update-banner',
+  for (const id of ['help-overlay', 'update-banner',
     'storage-error-toast', 'startup-error-banner', 'loop-fatal-banner']) {
     assert.ok(engine.includes("'" + id + "'"), id + ' in INTERACTIVE_UI_IDS');
   }
-  assert.match(engine, /const uiNodes = \[pillBtn, panel, ctxMenu, thunderboltHud,/);
+  assert.match(engine, /const uiNodes = \[pillBtn, panel, ctxMenu,/);
+  assert.ok(!engine.includes('thunderboltHud'), 'thunderbolt HUD deleted');
   // Display-only fixed surfaces must never eat clicks.
-  for (const sel of ['#speech-bubble', '#duo-bubble']) {
+  for (const sel of ['#speech-bubble']) {
     const block = css.slice(css.indexOf(sel + ' {'), css.indexOf(sel + ' {') + 300);
     assert.match(block, /pointer-events: none/, sel + ' pointer-events none');
   }
@@ -33,7 +34,7 @@ test('r48 click-through: every fixed surface is interactive or display-only', ()
   const dialogIds = [...index.matchAll(/id="([^"]+)"[^>]*role="(?:dialog|menu)"/g)]
     .map((m) => m[1]);
   for (const id of dialogIds) {
-    assert.ok(engine.includes("'" + id + "'") || id === 'context-menu',
+    assert.ok(engine.includes("'" + id + "'") || id === 'context-menu' || id === 'toolbox-advanced-list',
       id + ' covered by click-through hit test');
   }
 });
@@ -78,61 +79,8 @@ test('r48 hot-update: sync flush before reload + local fallback channel', () => 
   assert.match(app, /typeof window\.desktopPet\.loadLocalFallback === 'function'/);
 });
 
-test('r48 import: header sniff rejects spoofed/bomb images pre-decode', () => {
-  const importer = read('web/tools/importer.js');
-  assert.match(importer, /function sniffImageHeader\(bytes\)/);
-  assert.match(importer, /function headerDimsTooBig\(sniff\)/);
-  // PNG IHDR, JPEG SOF walk, WebP VP8/VP8L/VP8X all covered.
-  assert.match(importer, /bytes\[12\] === 0x49/);
-  assert.match(importer, /marker === 0xc0 \|\| marker === 0xc1 \|\| marker === 0xc2/);
-  assert.match(importer, /tag === 'VP8X'/);
-  assert.match(importer, /tag === 'VP8L'/);
-  // Direct import sniffs before decode and uses the sniffed type.
-  assert.match(importer, /const sniff = sniffImageHeader\(new Uint8Array\(buf\)\);/);
-  assert.match(importer, /new Blob\(\[buf\], \{ type: sniff\.type \}\)/);
-  // Pack import sniffs the embedded image too.
-  assert.match(importer, /packSniff = sniffImageHeader\(head\);/);
-  // Encode failure no longer leaves loading stuck.
-  assert.match(importer, /nextDataUrl = encodeNormalizedCanvas\(img\);\n          \} catch/);
-});
-
-test('r48 import sniff logic: real headers parse, spoofs reject', () => {
-  const importer = read('web/tools/importer.js');
-  const start = importer.indexOf('function sniffImageHeader');
-  const end = importer.indexOf('function headerDimsTooBig');
-  const sniff = new Function(importer.slice(start, end) +
-    '; return sniffImageHeader;')();
-  // Minimal PNG header 800x600.
-  const png = new Uint8Array(24);
-  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13,
-    0x49, 0x48, 0x44, 0x52, 0, 0, 0x03, 0x20, 0, 0, 0x02, 0x58]);
-  assert.deepEqual(sniff(png), { type: 'image/png', width: 800, height: 600 });
-  // Bomb header 16000x16000 parses (caller rejects on dims).
-  const bomb = Uint8Array.from(png);
-  bomb.set([0, 0, 0x3e, 0x80], 16); bomb.set([0, 0, 0x3e, 0x80], 20);
-  assert.equal(sniff(bomb).width, 16000);
-  // SVG / GIF / exe renamed to .png: no magic match.
-  assert.equal(sniff(new TextEncoder().encode('<svg onload=alert(1)>   ')), null);
-  assert.equal(sniff(new TextEncoder().encode('GIF89a................')), null);
-  assert.equal(sniff(new Uint8Array([0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0,
-    4, 0, 0, 0, 0xff, 0xff, 0, 0])), null);
-  assert.equal(sniff(new Uint8Array(0)), null);
-  // JPEG SOF0 1024x768.
-  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16,
-    0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
-    0xff, 0xc0, 0, 17, 8, 0x03, 0x00, 0x04, 0x00, 3]);
-  assert.deepEqual(sniff(jpg), { type: 'image/jpeg', width: 1024, height: 768 });
-  // WebP VP8X 640x480 (stored minus one).
-  const webp = new Uint8Array(30);
-  webp.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
-    0x56, 0x50, 0x38, 0x58]);
-  webp.set([0x7f, 0x02, 0], 24); webp.set([0xdf, 0x01, 0], 27);
-  assert.deepEqual(sniff(webp), { type: 'image/webp', width: 640, height: 480 });
-});
-
-test('r48 duo/idle: props scale with pet, gradients cached', () => {
+test('r48 idle: gradients cached', () => {
   const engine = read('web/engine/pet-engine.js');
-  assert.match(engine, /ctx\.scale\(userScale, userScale\);/);
   assert.match(engine, /function getGlowSprite\(key, stops\)/);
   // No per-frame gradient construction left in the three glow sites.
   assert.doesNotMatch(engine, /createRadialGradient\(lx, ly/);

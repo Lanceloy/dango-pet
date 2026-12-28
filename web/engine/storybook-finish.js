@@ -13,9 +13,7 @@
  *   - off:       plain sprite, byte-for-byte the old draw.
  *
  * Hosts stay line-neutral (god-file ceilings): sprite-renderer swaps
- * its two drawImage calls for drawFinishedCanvas / drawFinishedFrame.
- * Imported single-PNG characters are deliberately untouched — their
- * owner's art keeps its own edges (pseudo-rig path unchanged).
+ * its drawImage call for drawFinishedCanvas.
  */
 (function (root, factory) {
   var api = factory(root);
@@ -99,8 +97,6 @@
 
   // ---- browser canvas machinery (inert under Node tests) ----
   var scratch = null;   // {out, outCtx, sil, silCtx}
-  var frameCache = new Map();
-  var FRAME_CACHE_CAP = 72;
   var modeCache = { value: 'storybook', at: 0 };
 
   function currentMode() {
@@ -281,52 +277,11 @@
     }
   }
 
-  // Host entry: one spritesheet frame. Finished frames are cached
-  // (static art), keyed by caller-supplied identity + mode.
-  function drawFinishedFrame(ctx, img, sx, sy, fw, fh, dx, dy, dw, dh, cacheKey) {
-    ctx.imageSmoothingEnabled = false; // R51 full-chain nearest
-    dx = Math.round(dx); dy = Math.round(dy);
-    dw = Math.round(dw); dh = Math.round(dh);
-    var mode = currentMode();
-    if (mode === 'off' || !cacheKey) {
-      ctx.drawImage(img, sx, sy, fw, fh, dx, dy, dw, dh);
-      return;
-    }
-    try {
-      var key = cacheKey + '|' + mode + '|' + fw + 'x' + fh;
-      var hit = frameCache.get(key);
-      if (!hit) {
-        // Supersample the pixel frame x3 (nearest) so the ink line and
-        // watercolor wash render smooth instead of one chunky frame px.
-        var SS = 3;
-        var doc = root.document;
-        var frame = doc.createElement('canvas');
-        frame.width = fw * SS; frame.height = fh * SS;
-        var fctx = frame.getContext('2d');
-        fctx.imageSmoothingEnabled = false;
-        fctx.drawImage(img, sx, sy, fw, fh, 0, 0, fw * SS, fh * SS);
-        var fin = applyFinish(frame, fw * SS, fh * SS, mode);
-        var keep = doc.createElement('canvas');
-        keep.width = fin.canvas.width; keep.height = fin.canvas.height;
-        var kctx = keep.getContext('2d'); kctx.imageSmoothingEnabled = false; kctx.drawImage(fin.canvas, 0, 0);
-        hit = { canvas: keep, padRatio: fin.pad / (fw * SS) };
-        if (frameCache.size >= FRAME_CACHE_CAP) frameCache.clear();
-        frameCache.set(key, hit);
-      }
-      ctx.drawImage(hit.canvas,
-        dx - hit.padRatio * dw, dy - hit.padRatio * dh,
-        dw + hit.padRatio * 2 * dw, dh + hit.padRatio * 2 * dh);
-    } catch (_) {
-      ctx.drawImage(img, sx, sy, fw, fh, dx, dy, dw, dh);
-    }
-  }
-
   return Object.freeze({
     MODES: MODES,
     MODE_LABELS: MODE_LABELS,
     STORAGE_KEY: STORAGE_KEY,
     SPEC: SPEC,
-    FRAME_CACHE_CAP: FRAME_CACHE_CAP,
     normalizeMode: normalizeMode,
     nextMode: nextMode,
     dilationOffsets: dilationOffsets,
@@ -334,7 +289,6 @@
     currentMode: currentMode,
     setMode: setMode,
     applyFinish: applyFinish,
-    drawFinishedCanvas: drawFinishedCanvas,
-    drawFinishedFrame: drawFinishedFrame
+    drawFinishedCanvas: drawFinishedCanvas
   });
 });

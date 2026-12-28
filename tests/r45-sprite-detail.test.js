@@ -37,16 +37,23 @@ const idlePet = {
       browAngle: 0, mouthCurve: 0.3, mouthOpen: 0, mouthWidth: 0.5, cheek: 0.4 } }
 };
 
-test('r45 cowboy: grid/anchors unchanged, quarter-grid detail present', () => {
+test('r45 cowboy: grid/anchors unchanged, clean big-shape detail (R65)', () => {
   const def = loadCharacter('web/characters/cowboy-panda.js');
   assert.equal(def.gridSize, 40);
   assert.equal(def.baseScale, 4);
   const ops = drawOps(def, idlePet, { accessories: {} });
-  // Pre-R45 idle issued ~92 fillRects; detail layer roughly triples it.
-  assert.ok(ops.length > 220, 'detail ops ' + ops.length);
-  // Sub-grid detail exists (w or h below one grid unit = 1-2 display px).
+  // R65/R66 clean passes superseded the R45 detail-density goal: owner
+  // found stacked small rects (paisley/stitch/ticks, then shade strips
+  // on every part) read as mud at desktop size, so parts merged into
+  // flat blocks (~95 idle ops, was 280+ at R45, 125 at R65).
+  assert.ok(ops.length > 85, 'clean ops ' + ops.length);
+  assert.ok(ops.length < 110, 'no detail-density relapse: ' + ops.length);
+  // Only soles, fringe teeth and mouth segments stay sub-grid; nothing
+  // thinner than half a grid unit may be drawn.
   const sub = ops.filter((o) => o.w < 1 || o.h < 1);
-  assert.ok(sub.length > 80, 'sub-grid detail ops ' + sub.length);
+  assert.ok(sub.length <= 10, 'sub-grid ops stay rare ' + sub.length);
+  const tiny = ops.filter((o) => o.w < 0.5 || o.h < 0.5);
+  assert.equal(tiny.length, 0, 'no sub-half-grid mud: ' + JSON.stringify(tiny));
   // Everything stays inside the 40-grid (no anchor drift / clipping).
   for (const o of ops) {
     assert.ok(o.x >= -0.01 && o.y >= -0.01 && o.x + o.w <= 40.01 && o.y + o.h <= 40.01,
@@ -61,19 +68,15 @@ test('r45 cowboy: salute paw + accessories still draw', () => {
   assert.ok(salute.length > idle.length, 'salute redraws raised paw');
   for (const acc of [{ sunglasses: true }, { blueScarf: true }, { santaHat: true }]) {
     const ops = drawOps(def, idlePet, { accessories: acc });
-    assert.ok(ops.length > 200, 'accessory draw ' + JSON.stringify(acc));
+    assert.ok(ops.length > 85, 'accessory draw ' + JSON.stringify(acc)); // R66 clean counts
   }
 });
 
-test('r45 pixel-cat: 64x64 frames, display size unchanged, sheet matches', () => {
-  const def = loadCharacter('web/characters/pixel-cat/character.js');
-  assert.equal(def.frameWidth, 64);
-  assert.equal(def.frameHeight, 64);
-  assert.equal(def.frameWidth * def.baseScale, 144); // was 32 * 4.5
-  const png = fs.readFileSync(path.join(root, 'web/characters/pixel-cat/sheet.png'));
-  assert.equal(png.readUInt32BE(16), 256); // 4 cols
-  assert.equal(png.readUInt32BE(20), 320); // 5 rows
-  for (const [name, anim] of Object.entries(def.animations)) {
-    assert.ok(anim.row < 5 && anim.frames <= 4, name + ' fits sheet');
-  }
+test('r65 bone-cat: pixel sheet deleted, display size unchanged', () => {
+  const def = loadCharacter('web/characters/orange-cat.js');
+  assert.equal(def.id, 'pixel-cat'); // legacy id, zero save migration
+  assert.equal(def.type, 'bone');
+  assert.equal(def.frameWidth * def.baseScale, 144); // same as pixel era
+  assert.ok(!fs.existsSync(path.join(root, 'web/characters/pixel-cat')),
+    'pixel-cat sheet directory deleted');
 });

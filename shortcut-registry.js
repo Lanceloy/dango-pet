@@ -20,7 +20,7 @@
 // Whitelist: the only actions a renderer may ever bind globally.
 // Adding an action here is a shell change (repack), by design.
 const SHORTCUT_ACTION_IDS = Object.freeze([
-  'toggle-toolbox', 'quiet', 'mute', 'duo',
+  'toggle-toolbox', 'quiet', 'mute',
   'reset-position', 'help', 'settings-search', 'salute'
 ]);
 const ACTION_SET = new Set(SHORTCUT_ACTION_IDS);

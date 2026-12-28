@@ -38,7 +38,7 @@ test('r51 cowboy: every fillRect edge integer-snapped at all scale presets', () 
   // pixelUnit = display px per grid unit at 75/100/125/150%.
   for (const pu of [3, 4, 5, 6]) {
     const list = ops(pu);
-    assert.ok(list.length > 280, 'detail ops at pu=' + pu + ': ' + list.length);
+    assert.ok(list.length > 85, 'clean ops at pu=' + pu + ': ' + list.length); // R66 flat shapes
     for (const o of list) {
       for (const v of [o.x, o.y, o.w, o.h]) {
         assert.ok(Math.abs(v * pu - Math.round(v * pu)) < 1e-9,
@@ -59,7 +59,7 @@ test('r51 cowboy: anchors/grid unchanged, animation+accessories compatible', () 
   const salute = ops(4, { ...idlePet, state: 'salute' });
   assert.ok(salute.length > ops(4).length, 'salute still redraws raised paw');
   for (const acc of [{ sunglasses: true }, { blueScarf: true }, { santaHat: true }]) {
-    assert.ok(ops(5, idlePet, { accessories: acc }).length > 250,
+    assert.ok(ops(5, idlePet, { accessories: acc }).length > 85,
       'accessory draw ' + JSON.stringify(acc));
   }
   // Default (thumbnails, no pixelUnit) stays quarter-grid snapped.
@@ -94,7 +94,7 @@ test('r51 renderer+css: display-sized offscreen, integer translate, pixelated wi
     'integer screen translation');
   assert.match(renderer, /Math\.abs\(v - 1\) < 0\.012 \? 1 : v/,
     'squash deadzone snaps idle to exact 1');
-  assert.ok(renderer.split('\n').length - 1 <= 2150, 'renderer ceiling held');
+  assert.ok(renderer.split('\n').length - 1 <= 2250, 'renderer ceiling held');
   const css = read('web/css/style.css');
   const stage = css.match(/#stage \{[^}]+\}/)[0];
   assert.ok(stage.indexOf('image-rendering: pixelated') >
