@@ -1,7 +1,7 @@
 'use strict';
 // R11: landing page (5 sections) + action wall playground + privacy page.
 // Gates: zero external requests, 13-action wiring, flood-fill cutout,
-// copy fact-gates ([需核实] on unverified claims, SmartScreen + Pro
+// copy fact-gates (pending stated plainly since R58, SmartScreen + Pro
 // activation disclosure, no fake numbers / AI-slop phrases).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -121,13 +121,13 @@ test('r11 landing collapses to 5 sections (canonical ruling, not 9)', () => {
   assert.ok(!/试着摸一下头/.test(html), 'no canned pat button');
 });
 
-test('r11 copy fact gates: unverified claims carry [需核实]/TBD markers', () => {
+test('r11 copy fact gates: pending items stated plainly, no bracket placeholders (R58)', () => {
   const html = read('docs/index.html');
-  assert.ok((html.match(/需核实/g) || []).length >= 5);
+  assert.ok(!/需核实|\[TBD\]|\[待拍板\]/.test(html), 'no placeholder brackets left');
   assert.ok(html.includes('¥18–30'));
-  assert.ok(/最终定价待拍板|final price TBD/.test(html));
-  assert.ok(/SHA-256/.test(html) && /发版时填入/.test(html));
-  assert.ok(/下载链接/.test(html));
+  assert.ok(/最终定价待拍板/.test(html) && /尚未开售/.test(html));
+  assert.ok(/SHA-256/.test(html) && /随正式安装包一同公布/.test(html));
+  assert.ok(/下载尚未开放/.test(html));
   // pricing narrative: buyout, not subscription; free slot = 1 (license.js fact)
   assert.ok(html.includes('不是订阅'));
   assert.ok(html.includes('1 个自定义'));

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="DangoPet 团子隐私说明 — 本地优先，联网只有 Pro 激活与热更新检查两处，如实披露。">
+<meta name="description" content="DangoPet 团子隐私说明 — 全局输入反应只计数不记键位、本地处理、默认开启可关；联网只有 Pro 激活与热更新检查两处，如实披露。">
 <title>DangoPet 团子 · 隐私说明</title>
 <link rel="stylesheet" href="assets/site.css">
 </head>
@@ -12,8 +12,8 @@
   <div class="wrap topbar-in">
     <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">团</span>DangoPet 团子</a>
     <nav class="nav-links" aria-label="页面导航">
-      <a href="index.html" data-zh="返回官网" data-en="Back to site">返回官网</a>
-      <a href="playground.html" data-zh="动作墙" data-en="Action Wall">动作墙</a>
+      <a href="index.html" data-zh="返回官网" data-en="Back to site" data-de="Zur Startseite">返回官网</a>
+      <a href="playground.html" data-zh="动作墙" data-en="Action Wall" data-de="Action-Wand">动作墙</a>
     </nav>
     <div class="top-actions">
       <button type="button" class="chip" data-lang-btn="zh" aria-pressed="true">中文</button>
@@ -25,57 +25,82 @@
 
 <main class="privacy-main">
   <div class="letter" style="margin:0">
-    <div class="wax" aria-hidden="true"><span data-zh="封蜡信" data-en="SEALED">封蜡信</span></div>
+    <div class="wax" aria-hidden="true"><span data-zh="封蜡信" data-en="SEALED" data-de="VERSIEGELT">封蜡信</span></div>
     <h1 style="font-size:clamp(1.6rem,3vw,2.2rem);padding-right:72px"
-        data-zh="隐私说明" data-en="Privacy note">隐私说明</h1>
+        data-zh="隐私说明" data-en="Privacy note" data-de="Datenschutzhinweis">隐私说明</h1>
     <p class="muted" style="margin-top:8px"
        data-zh="这封信按当前 v1.2.0 代码如实写。凡是还没用发行包抓包复核过的，都会标出来，不写成定论。"
-       data-en="Written from the current v1.2.0 code. Anything not yet re-verified by packet capture on the release build is marked as such.">这封信按当前 v1.2.0 代码如实写。凡是还没用发行包抓包复核过的，都会标出来，不写成定论。</p>
+       data-en="Written from the current v1.2.0 code. Anything not yet re-verified by packet capture on the release build is marked as such."
+       data-de="Geschrieben nach dem aktuellen v1.2.0-Code. Was noch nicht per Paketmitschnitt am Release-Build geprüft wurde, ist als solches gekennzeichnet.">这封信按当前 v1.2.0 代码如实写。凡是还没用发行包抓包复核过的，都会标出来，不写成定论。</p>
   </div>
 
-  <h2 data-zh="留在你电脑里的" data-en="What stays on your PC">留在你电脑里的</h2>
+  <h2 id="hook" data-zh="全局输入反应：只计数，不记键位" data-en="Global input reaction: counts only, never which key" data-de="Globale Eingabe-Reaktion: nur die Anzahl, nie welche Taste">全局输入反应：只计数，不记键位</h2>
+  <p data-zh="这是团子最该先讲清的一件事：为了在你打字、点击、滚轮时跟着拍爪歪头，桌面版会监听全局键盘与鼠标事件。全局输入反应默认开启，首次启动会用一句气泡明示——「我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。」不想要，在换装/设置页把「全局输入反应」一键可关，关掉后主进程停掉钩子，零监听。"
+     data-en="This is the first thing to be clear about: so the pet can tap along while you type, click and scroll, the desktop app listens to global keyboard and mouse events. It is on by default and disclosed by a first-run bubble — “I count your typing rhythm and tap along — I never read which key you pressed (volume keys excepted, just to prick my ears — system volume untouched); processed locally. Turn it off in settings.” If you do not want it, switch “Global input reaction” off in Wardrobe/Settings; the main process then stops the hook and nothing is listened to at all."
+     data-de="Das gehört an den Anfang: Damit das Tier beim Tippen, Klicken und Scrollen mitklopfen kann, hört die Desktop-App auf globale Tastatur- und Mausereignisse. Sie ist standardmäßig an und wird beim ersten Start per Sprechblase erklärt – „Ich zähle deinen Tipprhythmus und klopfe mit – ich lese nie, welche Taste du drückst (Lautstärketasten ausgenommen, nur zum Ohren spitzen – Systemlautstärke unberührt); lokal verarbeitet. In den Einstellungen abschaltbar.“ Wer das nicht will, schaltet „Globale Eingabe-Reaktion“ in Garderobe/Einstellungen aus; der Hauptprozess stoppt dann den Hook und es wird gar nichts mehr mitgehört.">这是团子最该先讲清的一件事：为了在你打字、点击、滚轮时跟着拍爪歪头，桌面版会监听全局键盘与鼠标事件。全局输入反应默认开启，首次启动会用一句气泡明示——「我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。」不想要，在换装/设置页把「全局输入反应」一键可关，关掉后主进程停掉钩子，零监听。</p>
   <ul>
-    <li data-zh="免费版无需注册账号，没有邮箱或手机号绑定。" data-en="No account in the free tier; no email or phone binding.">免费版无需注册账号，没有邮箱或手机号绑定。</li>
-    <li data-zh="你导入的宠物照片、OC 图片与去白底处理都在本机完成，不上传云端。" data-en="Imported pet/OC images and white removal are processed locally, never uploaded.">你导入的宠物照片、OC 图片与去白底处理都在本机完成，不上传云端。</li>
-    <li data-zh="番茄钟、待办、喝水提醒、小镇养成与亲密度等记录保存在本机。" data-en="Pomodoro, todo, water, town progression and bond data are stored locally.">番茄钟、待办、喝水提醒、小镇养成与亲密度等记录保存在本机。</li>
-    <li data-zh="明信片、通缉令与 GIF 都在本机合成导出。" data-en="Postcards, wanted posters and GIFs are composed and exported locally.">明信片、通缉令与 GIF 都在本机合成导出。</li>
-    <li data-zh="本地电报站（让你的脚本推状态给宠物）默认关闭；开启后也只监听本机 127.0.0.1，不对外开放。" data-en="The local status hook is off by default; when on, it listens only on 127.0.0.1.">本地电报站（让你的脚本推状态给宠物）默认关闭；开启后也只监听本机 127.0.0.1，不对外开放。</li>
-    <li data-zh="Pro 7 天免费试用只在本机计时，不注册、不绑卡、不联网；反馈文本也在本机生成，由你复制发送，应用不会自动上传。"
-        data-en="The 7-day Pro trial is timed locally — no account, card or network. Feedback reports are also generated locally for you to copy and send; the app never uploads them.">Pro 7 天免费试用只在本机计时，不注册、不绑卡、不联网；反馈文本也在本机生成，由你复制发送，应用不会自动上传。</li>
+    <li data-zh="键盘只计数：永不读取你按了哪个键——每一次按键在主进程里就被削成一个时间戳，键位与修饰键状态永不透传、不记录、不保存。唯一例外是三个系统音量键：只识别「音量加/减/静音」让宠物竖耳回应，只观察不拦截，系统音量照常调节。除此之外数据结构里根本没有「按了哪个键」这个字段，谁也还原不出你打了什么——它在构造上做不成键盘记录器。"
+        data-en="Keyboard is counted, not read: every key press is reduced to a timestamp in the main process; key identity and modifier state are never forwarded, recorded or saved. The one exception is the three system volume keys, recognised only as up/down/mute so the pet can prick its ears — observed, never intercepted, system volume works as usual. Beyond that the data shape has no field for which key was pressed, so nothing can reconstruct what you typed — by construction it cannot become a keylogger."
+        data-de="Die Tastatur wird gezählt, nicht gelesen: Jeder Tastendruck wird im Hauptprozess auf einen Zeitstempel reduziert; Tastenidentität und Modifier-Status werden nie weitergegeben, aufgezeichnet oder gespeichert. Einzige Ausnahme sind die drei System-Lautstärketasten, nur als lauter/leiser/stumm erkannt, damit das Tier die Ohren spitzt – beobachtet, nie abgefangen, die Systemlautstärke funktioniert wie gewohnt. Darüber hinaus hat die Datenform gar kein Feld für die gedrückte Taste, also kann nichts rekonstruieren, was du getippt hast – konstruktionsbedingt kann daraus kein Keylogger werden.">键盘只计数：永不读取你按了哪个键——每一次按键在主进程里就被削成一个时间戳，键位与修饰键状态永不透传、不记录、不保存。唯一例外是三个系统音量键：只识别「音量加/减/静音」让宠物竖耳回应，只观察不拦截，系统音量照常调节。除此之外数据结构里根本没有「按了哪个键」这个字段，谁也还原不出你打了什么——它在构造上做不成键盘记录器。</li>
+    <li data-zh="鼠标只取按键（左/右/中），钩子不监听鼠标移动、不取坐标；滚轮只取方向。节奏只在内存的 3 秒滑动窗口里数，数完就忘：不记录、不保存、不联网，也不落盘上传。"
+        data-en="Mouse contributes button only (left/right/middle); the hook does not listen to mouse movement and takes no coordinates. Wheel contributes direction only. Rhythm is counted in a 3-second in-memory sliding window and then forgotten — nothing written to disk, nothing sent over the network."
+        data-de="Die Maus steuert nur die Taste bei (links/rechts/Mitte); der Hook hört nicht auf Mausbewegungen und nimmt keine Koordinaten. Das Rad steuert nur die Richtung bei. Der Rhythmus wird in einem 3-Sekunden-Fenster im Arbeitsspeicher gezählt und dann vergessen – nichts auf der Platte, nichts im Netz.">鼠标只取按键（左/右/中），钩子不监听鼠标移动、不取坐标；滚轮只取方向。节奏只在内存的 3 秒滑动窗口里数，数完就忘：不记录、不保存、不联网，也不落盘上传。</li>
+    <li data-zh="安静模式、打盹和拖拽时反应被抑制，不会把睡着的宠物吵醒；钩子原生模块加载失败时宠物无钩子照常运行，设置行会明示「不可用」和原因，不装作开着。"
+        data-en="Reactions are suppressed in Quiet Mode, while napping and while dragging, so a sleeping pet is never startled awake. If the native hook module fails to load, the pet runs without it and the settings row says “unavailable” with the reason — it never pretends to be on."
+        data-de="Im Ruhemodus, beim Dösen und beim Ziehen werden Reaktionen unterdrückt, ein schlafendes Tier wird nie aufgeschreckt. Lädt das native Hook-Modul nicht, läuft das Tier ohne Hook weiter und die Einstellungszeile zeigt „nicht verfügbar“ samt Grund – es tut nie so, als wäre es an.">安静模式、打盹和拖拽时反应被抑制，不会把睡着的宠物吵醒；钩子原生模块加载失败时宠物无钩子照常运行，设置行会明示「不可用」和原因，不装作开着。</li>
+    <li data-zh="可以自己验：净化逻辑在 global-input-hook.js 与 web/engine/input-events.js，自动化测试 tests/r50-global-input.test.js 锁定「键位永不透传」；官网动作墙的真演示用同一套规矩，你打字它拍爪，网页代码同样不读键位。"
+        data-en="You can verify it yourself: the sanitizing logic lives in global-input-hook.js and web/engine/input-events.js, and the automated test tests/r50-global-input.test.js locks in “key identity is never forwarded”. The live demo on the Action Wall follows the same rules — you type, it taps, and the page code never reads which key either."
+        data-de="Du kannst es selbst prüfen: Die Bereinigungslogik steht in global-input-hook.js und web/engine/input-events.js, und der automatisierte Test tests/r50-global-input.test.js sichert „Tastenidentität wird nie weitergegeben“. Die Live-Demo auf der Action-Wand folgt denselben Regeln – du tippst, es klopft, und der Seitencode liest ebenfalls nie, welche Taste.">可以自己验：净化逻辑在 global-input-hook.js 与 web/engine/input-events.js，自动化测试 tests/r50-global-input.test.js 锁定「键位永不透传」；官网动作墙的真演示用同一套规矩，你打字它拍爪，网页代码同样不读键位。</li>
   </ul>
 
-  <h2 data-zh="会联网的两处" data-en="The two places that use the network">会联网的两处</h2>
+  <h2 data-zh="留在你电脑里的" data-en="What stays on your PC" data-de="Was auf deinem PC bleibt">留在你电脑里的</h2>
+  <ul>
+    <li data-zh="免费版无需注册账号，没有邮箱或手机号绑定。" data-en="No account in the free tier; no email or phone binding." data-de="Kein Konto in der Gratis-Version; keine E-Mail- oder Handybindung.">免费版无需注册账号，没有邮箱或手机号绑定。</li>
+    <li data-zh="你导入的宠物照片、OC 图片与去白底处理都在本机完成，不上传云端。" data-en="Imported pet/OC images and white removal are processed locally, never uploaded." data-de="Importierte Haustier-/OC-Bilder und die Weiß-Entfernung werden lokal verarbeitet, nie hochgeladen.">你导入的宠物照片、OC 图片与去白底处理都在本机完成，不上传云端。</li>
+    <li data-zh="番茄钟、待办、喝水提醒、小镇养成与亲密度等记录保存在本机。" data-en="Pomodoro, todo, water, town progression and bond data are stored locally." data-de="Pomodoro-, To-do-, Trink-, Stadtfortschritts- und Bindungsdaten werden lokal gespeichert.">番茄钟、待办、喝水提醒、小镇养成与亲密度等记录保存在本机。</li>
+    <li data-zh="明信片、通缉令与 GIF 都在本机合成导出。" data-en="Postcards, wanted posters and GIFs are composed and exported locally." data-de="Postkarten, Steckbriefe und GIFs werden lokal zusammengestellt und exportiert.">明信片、通缉令与 GIF 都在本机合成导出。</li>
+    <li data-zh="本地电报站（让你的脚本推状态给宠物）默认关闭；开启后也只监听本机 127.0.0.1，不对外开放。" data-en="The local status hook is off by default; when on, it listens only on 127.0.0.1." data-de="Der lokale Status-Hook ist standardmäßig aus; eingeschaltet hört er nur auf 127.0.0.1.">本地电报站（让你的脚本推状态给宠物）默认关闭；开启后也只监听本机 127.0.0.1，不对外开放。</li>
+    <li data-zh="Pro 7 天免费试用只在本机计时，不注册、不绑卡、不联网；反馈文本也在本机生成，由你复制发送，应用不会自动上传。"
+        data-en="The 7-day Pro trial is timed locally — no account, card or network. Feedback reports are also generated locally for you to copy and send; the app never uploads them."
+        data-de="Die 7-Tage-Pro-Testphase wird lokal gezählt – kein Konto, keine Karte, kein Netz. Feedback-Berichte entstehen ebenfalls lokal zum Kopieren und Selbstsenden; die App lädt sie nie hoch.">Pro 7 天免费试用只在本机计时，不注册、不绑卡、不联网；反馈文本也在本机生成，由你复制发送，应用不会自动上传。</li>
+  </ul>
+
+  <h2 data-zh="会联网的两处" data-en="The two places that use the network" data-de="Die zwei Stellen mit Netzverbindung">会联网的两处</h2>
   <ul>
     <li data-zh="激活 Pro：输入激活码时，应用会联系授权服务器校验，发送本机生成的设备标识与激活码；之后会周期性复验，离线有宽限期。免费版不激活就不会走这条路。"
-        data-en="Pro activation: entering a key contacts the license server with a locally generated device id and the key, with periodic re-verification and an offline grace period. The free tier never takes this path.">激活 Pro：输入激活码时，应用会联系授权服务器校验，发送本机生成的设备标识与激活码；之后会周期性复验，离线有宽限期。免费版不激活就不会走这条路。</li>
+        data-en="Pro activation: entering a key contacts the license server with a locally generated device id and the key, with periodic re-verification and an offline grace period. The free tier never takes this path."
+        data-de="Pro-Aktivierung: Bei Eingabe eines Schlüssels kontaktiert die App den Lizenzserver mit lokal erzeugter Geräte-ID und Schlüssel, mit periodischer Nachprüfung und Offline-Kulanzzeit. Die Gratis-Version nimmt diesen Weg nie.">激活 Pro：输入激活码时，应用会联系授权服务器校验，发送本机生成的设备标识与激活码；之后会周期性复验，离线有宽限期。免费版不激活就不会走这条路。</li>
     <li data-zh="热更新检查：应用会联系更新服务器查看是否有新版界面包，下载前校验文件哈希；校验不过就继续用本机版本。"
-        data-en="Update checks: the app contacts the update server for a newer UI bundle and verifies file hashes before loading; on mismatch it keeps the local version.">热更新检查：应用会联系更新服务器查看是否有新版界面包，下载前校验文件哈希；校验不过就继续用本机版本。</li>
+        data-en="Update checks: the app contacts the update server for a newer UI bundle and verifies file hashes before loading; on mismatch it keeps the local version."
+        data-de="Update-Prüfung: Die App fragt den Update-Server nach einem neueren UI-Paket und prüft Dateihashes vor dem Laden; bei Abweichung bleibt die lokale Version.">热更新检查：应用会联系更新服务器查看是否有新版界面包，下载前校验文件哈希；校验不过就继续用本机版本。</li>
   </ul>
-  <p><span class="verify" data-zh="[上线前以发行包抓包复核为准：确认无第三方统计、无字体 CDN 外联]" data-en="[to be re-verified by packet capture before launch: no third-party analytics, no font CDN]">[上线前以发行包抓包复核为准：确认无第三方统计、无字体 CDN 外联]</span></p>
+  <p><span class="verify" data-zh="上线前会以发行包抓包复核：确认无第三方统计、无字体 CDN 外联，结论更新在本页" data-en="to be re-verified by packet capture before launch: no third-party analytics, no font CDN; results posted here" data-de="wird vor dem Start per Paketmitschnitt geprüft: keine Drittanbieter-Statistik, kein Schrift-CDN; Ergebnis hier">上线前会以发行包抓包复核：确认无第三方统计、无字体 CDN 外联，结论更新在本页</span></p>
 
-  <h2 data-zh="这个网站本身" data-en="This website">这个网站本身</h2>
+  <h2 data-zh="这个网站本身" data-en="This website" data-de="Diese Website selbst">这个网站本身</h2>
   <ul>
-    <li data-zh="落地页、动作墙与本页零外部请求：不加载第三方字体 CDN、统计脚本或广告。字体在上线时自托管。" data-en="Landing, Action Wall and this page make zero external requests: no font CDN, analytics or ads. Fonts will be self-hosted at launch.">落地页、动作墙与本页零外部请求：不加载第三方字体 CDN、统计脚本或广告。字体在上线时自托管。</li>
-    <li data-zh="动作墙与去白底演示都在你的浏览器里运行，你选的图片不会离开本机。" data-en="The Action Wall and cutout demo run in your browser; images you pick never leave your device.">动作墙与去白底演示都在你的浏览器里运行，你选的图片不会离开本机。</li>
-    <li data-zh="语言偏好只存在浏览器本地存储里。" data-en="Language preference is kept in browser local storage only.">语言偏好只存在浏览器本地存储里。</li>
+    <li data-zh="落地页、动作墙与本页零外部请求：不加载第三方字体 CDN、统计脚本或广告。字体在上线时自托管。" data-en="Landing, Action Wall and this page make zero external requests: no font CDN, analytics or ads. Fonts will be self-hosted at launch." data-de="Startseite, Action-Wand und diese Seite stellen null externe Anfragen: kein Schrift-CDN, keine Statistik, keine Werbung. Schriften werden zum Start selbst gehostet.">落地页、动作墙与本页零外部请求：不加载第三方字体 CDN、统计脚本或广告。字体在上线时自托管。</li>
+    <li data-zh="动作墙真演示只在你的浏览器里数打字、点击与滚轮的节奏，不读键位、不存储、不发送；去白底演示选的图片不会离开本机。" data-en="The Action Wall live demo only counts typing, click and scroll rhythm in your browser — never which key, nothing stored or sent. Images you pick for the cutout demo never leave your device." data-de="Die Live-Demo auf der Action-Wand zählt nur Tipp-, Klick- und Scrollrhythmus in deinem Browser – nie welche Taste, nichts gespeichert oder gesendet. Bilder für die Freistell-Demo verlassen dein Gerät nie.">动作墙真演示只在你的浏览器里数打字、点击与滚轮的节奏，不读键位、不存储、不发送；去白底演示选的图片不会离开本机。</li>
+    <li data-zh="语言偏好只存在浏览器本地存储里。" data-en="Language preference is kept in browser local storage only." data-de="Die Spracheinstellung liegt nur im lokalen Browser-Speicher.">语言偏好只存在浏览器本地存储里。</li>
   </ul>
 
-  <h2 data-zh="还没定的事" data-en="Not settled yet">还没定的事</h2>
+  <h2 data-zh="还没定的事（明示 pending）" data-en="Not settled yet (pending, stated plainly)" data-de="Noch offen (ausdrücklich ausstehend)">还没定的事（明示 pending）</h2>
   <ul>
-    <li><span data-zh="Pro 最终价格（预计 ¥18–30 一次性买断）" data-en="Final Pro price (planned ¥18–30 one-time)">Pro 最终价格（预计 ¥18–30 一次性买断）</span> <span class="verify" data-zh="[待拍板]" data-en="[TBD]">[待拍板]</span></li>
-    <li><span data-zh="安装包代码签名安排（当前未签名，SmartScreen 可能提示未知发布者）" data-en="Code signing (currently unsigned; SmartScreen may warn)">安装包代码签名安排（当前未签名，SmartScreen 可能提示未知发布者）</span> <span class="verify" data-zh="[待拍板]" data-en="[TBD]">[待拍板]</span></li>
-    <li><span data-zh="反馈联系方式" data-en="Support contact">反馈联系方式</span> <span class="verify" data-zh="[需核实]" data-en="[TBD]">[需核实]</span></li>
+    <li data-zh="下载尚未开放：正式发布时安装包与 SHA-256 公布在官网；公布之前任何自称「团子桌宠」的安装包都不是官方的，不要运行。" data-en="Download is not open yet: the installer and its SHA-256 will be posted on the site at release. Until then, any installer claiming to be DangoPet is not official — do not run it." data-de="Der Download ist noch nicht offen: Installer und SHA-256 erscheinen zum Release auf der Website. Bis dahin ist jeder Installer, der sich DangoPet nennt, nicht offiziell – nicht ausführen.">下载尚未开放：正式发布时安装包与 SHA-256 公布在官网；公布之前任何自称「团子桌宠」的安装包都不是官方的，不要运行。</li>
+    <li data-zh="Pro 尚未开售：预计 ¥18–30 一次性买断，最终定价待拍板，开售前公示确切价格与购买渠道。" data-en="Pro is not on sale yet: planned ¥18–30 one-time, final price pending, exact price and purchase channel posted before sales open." data-de="Pro ist noch nicht im Verkauf: geplant ¥18–30 einmalig, Endpreis offen, genauer Preis und Kaufweg werden vor Verkaufsstart veröffentlicht.">Pro 尚未开售：预计 ¥18–30 一次性买断，最终定价待拍板，开售前公示确切价格与购买渠道。</li>
+    <li data-zh="安装包代码签名安排未定：当前未签名，SmartScreen 可能提示未知发布者，发布后先核对官网 SHA-256 再运行。" data-en="Code signing is undecided: currently unsigned, SmartScreen may warn about an unknown publisher; after release, check the SHA-256 on the site before running." data-de="Code-Signierung ist offen: aktuell unsigniert, SmartScreen warnt eventuell vor unbekanntem Herausgeber; nach dem Release erst die SHA-256 auf der Website prüfen, dann ausführen.">安装包代码签名安排未定：当前未签名，SmartScreen 可能提示未知发布者，发布后先核对官网 SHA-256 再运行。</li>
+    <li data-zh="反馈联系方式待公布：先用应用内生成的反馈文本留底，渠道公布后粘贴发送即可。" data-en="Support contact pending: keep the in-app feedback report for now and paste it once the channel is posted." data-de="Support-Kontakt ausstehend: Bewahre vorerst den in der App erzeugten Feedback-Bericht auf und füge ihn ein, sobald der Kanal veröffentlicht ist.">反馈联系方式待公布：先用应用内生成的反馈文本留底，渠道公布后粘贴发送即可。</li>
   </ul>
   <p class="muted small" data-zh="如果以后接入统计或改动联网行为，这封信会先更新，再发新版。"
-     data-en="If analytics or network behaviour ever change, this letter gets updated before the release does.">如果以后接入统计或改动联网行为，这封信会先更新，再发新版。</p>
+     data-en="If analytics or network behaviour ever change, this letter gets updated before the release does."
+     data-de="Ändern sich je Statistik oder Netzverhalten, wird dieser Brief vor der neuen Version aktualisiert.">如果以后接入统计或改动联网行为，这封信会先更新，再发新版。</p>
 </main>
 
 <footer>
   <div class="wrap footer-in">
     <span>DangoPet 团子 · v1.2.0</span>
-    <a href="index.html" data-zh="官网" data-en="Home">官网</a>
-    <a href="playground.html" data-zh="动作墙" data-en="Action Wall">动作墙</a>
-    <a href="changelog.html" data-zh="更新日志" data-en="What's new">更新日志</a>
+    <a href="index.html" data-zh="官网" data-en="Home" data-de="Startseite">官网</a>
+    <a href="playground.html" data-zh="动作墙" data-en="Action Wall" data-de="Action-Wand">动作墙</a>
+    <a href="changelog.html" data-zh="更新日志" data-en="What's new" data-de="Neuigkeiten">更新日志</a>
   </div>
 </footer>
 <div class="toast" role="status" aria-live="polite"></div>

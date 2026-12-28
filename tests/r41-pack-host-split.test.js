@@ -94,6 +94,6 @@ test('R41 wiring: load order, retry registry, aliases, new ceiling', () => {
   assert.match(engine, /packHost\.packVoiceByCharId\[activeChar\.id\]/, 'voice reads via getter');
   assert.ok(!/function installPack\(/.test(engine), 'segment moved out');
   const lines = engine.split('\n').length - 1;
-  assert.ok(lines <= 6750, `pet-engine new ceiling 6750 (now ${lines})`);
+  assert.ok(lines <= 7120, `pet-engine ceiling 7120 after R60/R61 (now ${lines})`);
   assert.match(read('MODULES.md'), /pack-host\.js/, 'MODULES registers pack-host');
 });

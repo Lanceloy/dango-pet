@@ -546,3 +546,37 @@
 - idle CPU：CDP Profiler 6s idle 80.2% 空闲，drawImage 约 10%（绘本描边，R42 已优化，帧率档位不动防僵硬）；夜灯/夕阳/油灯三处每帧 createRadialGradient → 缓存 glow sprite。
 - console：全部 Electron 场景（启动/面板/十页签三语/双宠/导入/配件）零错误零异常；R46 遗留 reduced-motion animation:none 被覆盖致 r17 红 → 修复。
 - 验证：全量 549/549（基线 536 过+1 既有红修复+新增 r47 3 项/r48 9 项，词典/模式计数断言随更新，pet-engine 6750/sprite-renderer 2149 天花板守住），冒烟 24/24，perf OK，anim-qa 28/28，manifest 哈希刷新（74 文件，版本戳未动，父级整合时重打）。未修/残留：Windows 实机未验（点击穿透/热更新回退真机）、idle drawImage 描边成本、牛仔配件微调 UI、导入图通用配件（瘦身决定维持）。
+
+## R49 Cat-Cursor 化极简（2026-12-28，Lance 方向再确认）
+- 默认界面只剩宠物：工具箱 pill 默认隐藏（showToolboxPill opt-in），入口=右键宠物/托盘/Alt+T。
+- 右键菜单砍到 投喂/搭档/小盹/安静/跟随/设置/退出（空间表演改纯自主、分享卡/小镇状态/重置移出菜单，功能保留在设置内）。
+- 新手引导 4 步→2 步（打招呼+右键），零教学负担。
+- 新增 web/engine/input-events.js 全局输入抽象层：key 只计数无身份（隐私契约测试锁定）、打字节奏分档、点击左右爪/滚轮/音量反应词表；native hook（uiohook-napi）待 Lance 拍板后接入即生效。
+- 测试 555/555，冒烟 24/24，manifest 75 文件，版本戳 20261228-003000，ax 版。
+
+## R50 全局输入钩子（2026-12-28，Lance 放行「引入全局钩子，默认开」+「明知风险，放行接入全局钩子」）
+- global-input-hook.js（main 进程，loader 可注入可测）：uiohook-napi 1.5.5 keydown/mousedown/wheel，净化为 key={type,at}（永不透传 keycode/修饰键）、mouse=button、wheel=方向（80ms 节流）；不监听 mousemove。原生加载失败降级 available:false+原因，宠物无钩子照常跑。
+- main 默认开（whenReady 启动）、IPC set-global-input-enabled（trusted sender）、状态推送、will-quit 停钩、shellInfo globalInput 标志；preload 三桥接且二次净化。
+- pet-engine：偏好 globalInputEnabled 默认开（仅显式 false 关）、input-events bus 接线反应词表、安静/小盹/拖拽抑制不唤醒、首次启动气泡明示「数节奏永不读哪个键」；director 新增 input.reaction/input-tap（0.14s 冷却合并，focus 不抑制——工作时反应正是目的）。
+- 设置页开关「全局输入反应」（不可用/仅桌面明示）；package.json asarUnpack prebuilds .node + files 含新模块与 uiohook-napi；docs/privacy.html 全局监听披露（中英）。
+- 测试 r50 新增 7 项；pet-engine 天花板 6750→6900（接线 +95 行）；anim-qa 动作定义 64→68；版本戳 20261228-004500，manifest 75 文件，ay 版。Windows 实机待验：打字拍爪/快打分档、全局点击、滚轮、关开关即停、杀软误报（未签名+键盘钩子，签名建议不变）。
+
+## R58 落地页/隐私真演示（2026-12-28，8h 循环，docs 域，路线图 G4）
+- privacy.html 钩子专节（id=hook）：只计数不记键位/本地/默认开气泡明示/一键可关零监听/抑制与失败降级/可验证文件与测试；全页补德语（35 串三语等量）。
+- 动作墙真演示：stage.js createInputReactor 纯逻辑（打字三档、停打抬头、左右中键拍爪、滚轮歪头/猛刷晕、晃鼠标两档、闲置打盹唤醒）+ site.js 全页只计数监听（删除 P/T/N 读键快捷键）；index hero 与 playground 反应条实时点亮；playground 全德语（19 串），动作墙 13 招+4 组德语。
+- 占位清零：下载/价格/SHA/反馈/抓包复核全部改 pending 明示句式，下载按钮「即将开放」复制链接不造假，防仿冒叙事入页；changelog 同步两处。
+- 测试 r58 新增 9 项（文案↔代码交叉锁定、三语等量与数字不漂移、反应器逻辑、零外联、无假 URL/价格/SHA）；r11/r40/r16 锁定口径更新。全量 602/602，冒烟 24/24，Electron 真渲染 QA 全过。未 push。
+
+## R55-R57（2026-12-28，8 小时循环，基线 az，ba 版）
+- R55 bug（审计 r51）：P1 穿透卡死自愈（buttons===0 + outside>800ms）、存档 onBeforeFlush 顺序、Todo 归档版本防复活+去重、License 单飞+代次守卫；P2 status __proto__/focus 抑制/deferred 过期、钩子披露 quiet 不吞、热更新 quiet/nap/演出/打字不自动重载、番茄钟 endAt 上界+claimable 30min 释放 focus。新增测试 10 项。
+- R56 性能（审计 r53 H1/H4/H5）：光标 wake 门控（远处移动 62.5 样本/s 全唤醒→0，穿透同步不门控）、ambient-only 66→100ms、blink/walk/慢粒子 60→33ms 档、i18n MutationObserver 增量翻译（2551 节点假 DOM 单节点 1.358→0.011ms）。新增测试 3 项，perf OK，anim-qa 28/28。
+- R57 UX 极简再砍（审计 r52）：右键 9→4 项（投喂/安静/设置/退出，恶作剧激活 +停下）、入镇仪式不自动弹（帮助可重走）+引导合并 1 句无计数无祝贺、页签搜索/置顶/常用 chips/更多折叠全砍（十页签平铺、深链与存档数据保留）、换装第一屏 ≤6 行（角色/配件/大小/安静/音效/语言，其余进高级折叠）、日常气泡预算 ≤1/10min（forceShow 与工具箱打开时豁免）。新增测试 5 项；旧表面断言测试（r15/r18/r43/r49）同步更新。
+- 验证：全量 593/593（az 575 + 新增 18；并行 R58 在途 docs 未入 ba 包）、冒烟 24/24、manifest 77 文件、版本戳 20261228-013000，ba 版。未 push。Windows 实机待验：穿透自愈、gaze/walk 手感、右键四项与换装首屏观感。
+
+## R59-R61 输入词表/默认档位/首次60秒 + bb 整合（2026-12-28，Lance 放行「明知风险，放行继续 R59 施工打包」，基线 ba）
+- R59 输入词表补全：中键拍爪（双爪+惊讶脸，双形象覆盖）、晃鼠标两档、停打抬头、闲置三段时序、爆发/过载+防刷预算、场景抑制矩阵；模拟输入流不抽搐、不抢拖拽/菜单。新增测试 11 项。
+- R60 默认档位定型：默认开=钩子反应/音量反应/视线/躲闪/闲置分档；一键开=音效/跟随/安静（默认关）；深藏默认关=小镇/电报站/邮局/图鉴/恶作剧。音量反应默认开走只观察钩子，永不吞系统音量键（RegisterHotKey 路线退役）。新增测试 6 项。
+- R61 首次 60 秒：先见宠物→第一次输入反应后一句明示（含音量键例外）→起名/搭档邀请延后不打扰；零必填零阻断、仪式不自动弹；开机自启默认关、隔日只问一次；钩子启动失败明示降级照常陪伴；安静/退出说明气泡。新增测试 8 项。
+- bb 整合：first-run 新增 5 条真实 UI 串补 en/de 词典（en 1200→1205、de 1197→1202，de 键 ⊆ en），r26 覆盖率 857/1012=84.7%→862/1012=85.2% 过线；词典计数锁定同步（r29/r30/r31/r35/r36/r37/r38 + README/MODULES）；changelog 双处 +1 条 R58-R61（32→33，位置断言全同步）；版本戳 20261228-093000（version.json/index meta/?v= 三处一致），manifest 重生成 78 文件。
+- 验证：全量 627/627（ba 593 + R58 9 + R59 11 + R60 6 + R61 8），冒烟 24/24，anim-qa 28/28，perf OK，bb 版。未 push。
+- 残留：全屏检测无生产者（抑制矩阵有消费端无信号源）；骨骼猫默认/替换 pixel-cat 待 Lance 拍板；音量键实机透传未验；壳层自启 IPC 需重打包 EXE；定价 ¥28/签名待拍板。

@@ -24,7 +24,7 @@ test('R40 landing page: every data-zh/data-en string has a German twin', () => {
   }
   // Fact anchors survive translation: price band, trial, version, placeholders.
   const all = de.join('\n');
-  for (const anchor of ['¥18–30', '7 Tage', 'v1.2.0', 'SHA-256', 'SmartScreen', 'Taskleiste', '[TBD]']) {
+  for (const anchor of ['¥18–30', '7 Tage', 'v1.2.0', 'SHA-256', 'SmartScreen', 'Taskleiste', 'noch nicht im Verkauf', 'bald verfügbar']) {
     assert.ok(all.includes(anchor), `German page keeps ${anchor}`);
   }
   // Numbers per-string match the English source (no fact drift in translation).
@@ -48,7 +48,7 @@ test('R40 site.js: de locale, English fallback, German toasts; DE button on all 
 test('R40 changelog states the German landing page honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 5]; // R41 appended after
+  const item = items[items.length - 7]; // R41 appended after
   assert.match(item.zh, /德语落地页/);
   assert.match(item.zh, /更新日志\/隐私\/演示墙.*英文|英文回退/, 'untranslated pages disclosed');
   const page = read('docs/changelog.html');

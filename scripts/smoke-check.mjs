@@ -189,7 +189,7 @@ await check('小镇账本/周报：记账进 ISO 周汇总，图鉴进度钳制'
   let j = journal.sanitizeJournal(null);
   j = journal.record(j, 'focusMin', 25, '2026-12-21');
   j = journal.record(j, 'todos', 2, '2026-12-21');
-  const week = journal.weekSummary(j, new Date(2026, 11, 27, 10));
+  const week = journal.weekSummary(j, '2026-12-27');
   eq(week.weekStart, '2026-12-21', 'ISO week start');
   eq(week.totals.focusMin, 25, 'weekly focus minutes');
   const atlas = journal.atlasProgress([{ id: 'badges', label: '徽章', have: 99, total: 8 }]);

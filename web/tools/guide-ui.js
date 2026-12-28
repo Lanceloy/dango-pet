@@ -377,6 +377,10 @@ window.PetApp = window.PetApp || {};
   }
 
   function maybeAutoStart() {
+    // R57: ceremony never auto-pops. First run is one bubble
+    // sentence (pet-engine onboarding); the ceremony stays
+    // replayable from help (?), naming/partner keep defaults.
+    return false;
     const fr = FR();
     const store = storage();
     if (!fr || !store) return false;

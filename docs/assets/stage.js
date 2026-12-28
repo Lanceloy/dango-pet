@@ -12,26 +12,125 @@
 
   /* 13 actions, all live in the Windows app (duo shipped in R6). */
   var ACTIONS = [
-    { id: 'head_pat',     group: 'interact', zh: '摸头冒心',   en: 'Head Pat',     dur: 1600, loop: false },
-    { id: 'drag_throw',   group: 'interact', zh: '抛起落地',   en: 'Toss & Squish', dur: 1900, loop: false },
-    { id: 'walk_paws',    group: 'interact', zh: '散步留印',   en: 'Walk & Paws',  dur: 3600, loop: false },
-    { id: 'climb_edge',   group: 'tricks',   zh: '攀爬桌边',   en: 'Climb Edge',   dur: 3800, loop: false },
-    { id: 'hang_top',     group: 'tricks',   zh: '顶边悬垂',   en: 'Hang Top',     dur: 3400, loop: false },
-    { id: 'sit_swing',    group: 'tricks',   zh: '坐边晃腿',   en: 'Sit & Swing',  dur: 4200, loop: true },
-    { id: 'tumbleweed',   group: 'tricks',   zh: '风滚草滚过', en: 'Tumbleweed',   dur: 3200, loop: false },
-    { id: 'pomodoro',     group: 'routine',  zh: '番茄钟专注', en: 'Pomodoro',     dur: 15000, loop: true },
-    { id: 'water_remind', group: 'routine',  zh: '喝水提醒',   en: 'Drink Water',  dur: 2800, loop: false },
-    { id: 'sleep_patrol', group: 'routine',  zh: '打盹夜巡',   en: 'Nap / Patrol', dur: 5200, loop: true },
-    { id: 'duo_chase',    group: 'duo',      zh: '追着满街跑', en: 'Duo Chase',    dur: 4200, loop: false },
-    { id: 'duo_cuddle',   group: 'duo',      zh: '贴贴打盹',   en: 'Duo Cuddle',   dur: 5200, loop: true },
-    { id: 'duo_snatch',   group: 'duo',      zh: '抢小鱼干',   en: 'Snack Snatch', dur: 4000, loop: false }
+    { id: 'head_pat',     group: 'interact', zh: '摸头冒心',   en: 'Head Pat',     de: 'Kopf streicheln', dur: 1600, loop: false },
+    { id: 'drag_throw',   group: 'interact', zh: '抛起落地',   en: 'Toss & Squish', de: 'Werfen & Federn', dur: 1900, loop: false },
+    { id: 'walk_paws',    group: 'interact', zh: '散步留印',   en: 'Walk & Paws',  de: 'Spazieren & Pfoten', dur: 3600, loop: false },
+    { id: 'climb_edge',   group: 'tricks',   zh: '攀爬桌边',   en: 'Climb Edge',   de: 'Rand hochklettern', dur: 3800, loop: false },
+    { id: 'hang_top',     group: 'tricks',   zh: '顶边悬垂',   en: 'Hang Top',     de: 'Oben hängen', dur: 3400, loop: false },
+    { id: 'sit_swing',    group: 'tricks',   zh: '坐边晃腿',   en: 'Sit & Swing',  de: 'Sitzen & Baumeln', dur: 4200, loop: true },
+    { id: 'tumbleweed',   group: 'tricks',   zh: '风滚草滚过', en: 'Tumbleweed',   de: 'Steppenläufer', dur: 3200, loop: false },
+    { id: 'pomodoro',     group: 'routine',  zh: '番茄钟专注', en: 'Pomodoro',     de: 'Pomodoro-Fokus', dur: 15000, loop: true },
+    { id: 'water_remind', group: 'routine',  zh: '喝水提醒',   en: 'Drink Water',  de: 'Wasser trinken', dur: 2800, loop: false },
+    { id: 'sleep_patrol', group: 'routine',  zh: '打盹夜巡',   en: 'Nap / Patrol', de: 'Nickerchen / Patrouille', dur: 5200, loop: true },
+    { id: 'duo_chase',    group: 'duo',      zh: '追着满街跑', en: 'Duo Chase',    de: 'Verfolgungsjagd', dur: 4200, loop: false },
+    { id: 'duo_cuddle',   group: 'duo',      zh: '贴贴打盹',   en: 'Duo Cuddle',   de: 'Kuscheln & Dösen', dur: 5200, loop: true },
+    { id: 'duo_snatch',   group: 'duo',      zh: '抢小鱼干',   en: 'Snack Snatch', de: 'Snack klauen', dur: 4000, loop: false }
   ];
   var GROUPS = [
-    { id: 'interact', zh: '互动宠爱', en: 'Interact' },
-    { id: 'tricks',   zh: '桌面耍宝', en: 'Stage Tricks' },
-    { id: 'routine',  zh: '专注陪伴', en: 'Desk Routine' },
-    { id: 'duo',      zh: '双宠剧场', en: 'Duo Show' }
+    { id: 'interact', zh: '互动宠爱', en: 'Interact', de: 'Streicheleinheiten' },
+    { id: 'tricks',   zh: '桌面耍宝', en: 'Stage Tricks', de: 'Bühnentricks' },
+    { id: 'routine',  zh: '专注陪伴', en: 'Desk Routine', de: 'Schreibtisch-Routine' },
+    { id: 'duo',      zh: '双宠剧场', en: 'Duo Show', de: 'Partner-Show' }
   ];
+
+  /* R58 live input reactor — the web demo of the desktop global hook.
+     Pure logic, unit-tested in Node. Privacy contract mirrors the app:
+     key events are COUNTED ONLY. note('key') takes no key identity and
+     ignores any that is passed; clicks carry button only, wheel carries
+     direction sign only. Everything lives in a 3 s sliding window and
+     is forgotten; nothing is stored or sent anywhere.
+     note(kind, detail, now) -> reaction {id, tier?, side?, dir?, woke?}
+     or null. tick(now) -> typing-stop / nap transitions. */
+  function createInputReactor(opts) {
+    var o = opts || {};
+    var idleNapMs = o.idleNapMs || 20000;
+    var typingStopMs = o.typingStopMs || 1200;
+    var keyStamps = [], lastKeyAt = -Infinity, typing = false;
+    var lastInputAt = Number.isFinite(Number(o.now0)) ? Number(o.now0) : null, napping = false;
+    var wheelAcc = 0, wheelLastAt = -Infinity;
+    var moveDir = 0, moveLastX = null, moveLastAt = -Infinity, reversals = [];
+    var shakeCooldownUntil = -Infinity;
+
+    function tier(now) {
+      while (keyStamps.length && now - keyStamps[0] > 3000) keyStamps.shift();
+      var rate = keyStamps.length / 3;
+      if (rate >= 5) return 'frantic';
+      if (rate >= 2.5) return 'fast';
+      return 'tap';
+    }
+    function wake(now) {
+      lastInputAt = now;
+      if (napping) { napping = false; return true; }
+      return false;
+    }
+    function note(kind, detail, now) {
+      now = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+      detail = detail || {};
+      if (kind === 'key') {
+        var wokeK = wake(now);
+        keyStamps.push(now); lastKeyAt = now; typing = true;
+        return { id: 'type', tier: tier(now), woke: wokeK };
+      }
+      if (kind === 'click') {
+        var wokeC = wake(now);
+        var side = detail.button === 2 || detail.button === 'right' ? 'right'
+          : (detail.button === 1 || detail.button === 'middle' ? 'middle' : 'left');
+        return { id: 'paw', side: side, woke: wokeC };
+      }
+      if (kind === 'wheel') {
+        var dir = Math.sign(Number(detail.delta) || 0);
+        if (!dir) return null;
+        var wokeW = wake(now);
+        if (now - wheelLastAt > 600) wheelAcc = 0;
+        wheelLastAt = now; wheelAcc++;
+        if (wheelAcc >= 4) { wheelAcc = 0; return { id: 'wheel-dizzy', dir: dir, woke: wokeW }; }
+        return { id: 'wheel', dir: dir, woke: wokeW };
+      }
+      if (kind === 'move') {
+        var x = Number(detail.x);
+        if (!Number.isFinite(x)) return null;
+        if (moveLastX === null) { moveLastX = x; moveLastAt = now; return null; }
+        var dx = x - moveLastX;
+        if (Math.abs(dx) < 40) return null;
+        var dirM = dx > 0 ? 1 : -1;
+        var dt = now - moveLastAt;
+        moveLastX = x; moveLastAt = now;
+        var isReversal = moveDir !== 0 && dirM !== moveDir && dt <= 400;
+        moveDir = dirM;
+        if (isReversal) {
+          reversals.push(now);
+          reversals = reversals.filter(function (t) { return now - t <= 900; });
+          if (now >= shakeCooldownUntil && reversals.length >= 4) {
+            shakeCooldownUntil = now + 2500; reversals = [];
+            return { id: 'shake', level: 'hard', woke: wake(now) };
+          }
+          if (now >= shakeCooldownUntil && reversals.length === 2) {
+            return { id: 'shake', level: 'gentle', woke: wake(now) };
+          }
+        }
+        return null;
+      }
+      return null;
+    }
+    function tick(now) {
+      now = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+      if (typing && now - lastKeyAt > typingStopMs) {
+        typing = false;
+        return { id: 'typing-stop' };
+      }
+      if (!napping && lastInputAt !== null && now - lastInputAt > idleNapMs) {
+        napping = true;
+        return { id: 'nap' };
+      }
+      return null;
+    }
+    return {
+      note: note, tick: tick,
+      state: function () {
+        return { napping: napping, typing: typing, lastInputAt: lastInputAt };
+      }
+    };
+  }
 
   /* Local corner flood-fill white removal (pure; unit-tested in Node).
      img: {data:Uint8ClampedArray,width,height}. Mutates alpha in place.
@@ -63,7 +162,8 @@
     return cleared;
   }
 
-  var api = { ACTIONS: ACTIONS, GROUPS: GROUPS, floodFillWhiteRemoval: floodFillWhiteRemoval };
+  var api = { ACTIONS: ACTIONS, GROUPS: GROUPS, floodFillWhiteRemoval: floodFillWhiteRemoval,
+    createInputReactor: createInputReactor };
   if (typeof document === 'undefined') return api;
 
   var REDUCED = typeof matchMedia !== 'undefined' &&
@@ -127,14 +227,14 @@
     window.addEventListener('resize', resize);
     resize();
 
-    function say(zh, en, ms) {
+    function say(zh, en, ms, de) {
       if (!bubble) return;
       var lang = opts.lang ? opts.lang() : 'zh';
-      bubble.textContent = lang === 'en' ? en : zh;
+      bubble.textContent = lang === 'de' ? (de || en) : (lang === 'en' ? en : zh);
       bubble.classList.add('show');
       bubbleUntil = performance.now() + (ms || 2600);
     }
-    function status(zh, en) { if (opts.onStatus) opts.onStatus(zh, en); }
+    function status(zh, en, de) { if (opts.onStatus) opts.onStatus(zh, en, de); }
     function hearts(pet, n) {
       for (var i = 0; i < (n || 3); i++) particles.push({
         kind: 'heart', x: pet.x + (Math.random() - .5) * 44, y: pet.y - pet.size * .92,
@@ -316,6 +416,69 @@
       current = null; pending = null; tumble = null; resetPets();
       status('待机中，点一只宠物或按一块木牌。', 'Idle. Tap a pet or press a plaque.');
       if (opts.onAction) opts.onAction(null);
+    }
+
+    /* ---- R58 live input reactions (web demo of the global hook) ---- */
+    var reactor = createInputReactor({ now0: performance.now() });
+    var inputTilt = 0, inputTiltApplied = 0, inputGazeY = 0, inputGazeYApplied = 0;
+    var dizzyUntil = 0, pawFlip = 1, lastFranticSay = 0, lastWakeSay = 0, napZzzAt = 0;
+    function applyReaction(r) {
+      if (!r) return null;
+      var now = performance.now();
+      if (r.id !== 'nap' && r.id !== 'typing-stop') lastInteract = now;
+      if (r.woke) {
+        setState(main, 'idle'); main.pose.napPhase = 'awake'; main.pose.napProgress = 0;
+        main.squashV = 3.2; /* wake-up stretch */
+        if (now - lastWakeSay > 15000) {
+          lastWakeSay = now;
+          say('醒啦，继续陪你。', 'Awake again, back with you.', 2200, 'Wieder wach, ich bin da.');
+        }
+      }
+      if (r.id === 'type') {
+        if (opts.mode === 'attract' && current) stop();
+        pawFlip = -pawFlip;
+        main.squashV = r.tier === 'frantic' ? -3.4 : (r.tier === 'fast' ? -2.4 : -1.5);
+        inputTilt = pawFlip * (r.tier === 'tap' ? .05 : .09);
+        inputGazeY = .3;
+        if (r.tier === 'frantic' && now - lastFranticSay > 8000) {
+          lastFranticSay = now;
+          say('爪子跟不上啦！', 'Paws cannot keep up!', 2400, 'Die Pfoten kommen nicht hinterher!');
+        }
+      } else if (r.id === 'typing-stop') {
+        inputGazeY = -.25; inputTilt = .07;
+        if (Math.random() < .5) hearts(main, 1);
+      } else if (r.id === 'paw') {
+        if (opts.mode === 'attract' && current) stop();
+        if (r.side === 'middle') {
+          main.squashV = -3.6; inputTilt = 0;
+          say('中键也收到，双爪拍！', 'Middle click too — both paws!', 2200,
+            'Mittelklick auch – beide Pfoten!');
+        } else {
+          main.dir = r.side === 'right' ? 1 : -1;
+          main.squashV = -2.6;
+          inputTilt = r.side === 'right' ? .12 : -.12;
+          dust(main, 3);
+        }
+      } else if (r.id === 'wheel') {
+        inputTilt = clamp(inputTilt + r.dir * .16, -.3, .3);
+        inputGazeY = r.dir * .2;
+      } else if (r.id === 'wheel-dizzy' || (r.id === 'shake' && r.level === 'hard')) {
+        if (!REDUCED) dizzyUntil = now + 1100;
+        main.blink = .3;
+        say('晕……慢一点。', 'Dizzy… slower, please.', 2200, 'Mir ist schwindelig … langsamer, bitte.');
+      } else if (r.id === 'shake') {
+        main.blink = .25; main.squashV = -1.6;
+      } else if (r.id === 'nap') {
+        if (!current && !drag) {
+          setState(main, 'nap'); main.pose.napPhase = 'sleeping'; main.pose.napProgress = 1;
+        }
+      }
+      if (opts.onReact) opts.onReact(r);
+      return r;
+    }
+    function reactInput(kind, detail) {
+      if (drag) return null;
+      return applyReaction(reactor.note(kind, detail, performance.now()));
     }
 
     /* attract script for the landing Hero */
@@ -543,9 +706,24 @@
           TIMELINES[current.def.id].call(current, t, sdt);
         }
       } else if (opts.mode === 'attract' && !REDUCED && now > attractNext &&
-                 now - lastInteract > 6000) {
+                 now - lastInteract > 6000 && !reactor.state().napping) {
         trigger(ATTRACT[attractIdx % ATTRACT.length]);
         attractIdx++;
+      }
+      /* R58 input layer: typing-stop / idle nap, pose overlays decay */
+      var tickR = reactor.tick(now);
+      if (tickR) applyReaction(tickR);
+      inputTilt *= Math.pow(.02, sdt); inputGazeY *= Math.pow(.05, sdt);
+      main.pose.headTilt = (main.pose.headTilt || 0) + (inputTilt - inputTiltApplied);
+      inputTiltApplied = inputTilt;
+      main.pose.gazeY = clamp((main.pose.gazeY || 0) + (inputGazeY - inputGazeYApplied), -1, 1);
+      inputGazeYApplied = inputGazeY;
+      if (now < dizzyUntil && !drag) main.rot = Math.sin(now / 55) * .14;
+      else if (!current && !drag && main.rot) main.rot *= Math.pow(.001, sdt);
+      if (reactor.state().napping && main.state === 'nap' && now > napZzzAt) {
+        napZzzAt = now + 1400;
+        particles.push({ kind: 'zzz', x: main.x + 34, y: main.y - main.size * .8,
+          vx: 8, vy: -22, life: 0, max: 1.6, size: 13 });
       }
       if (bubble && now > bubbleUntil) bubble.classList.remove('show');
       if (bubble && bubble.classList.contains('show')) {
@@ -617,6 +795,8 @@
       setSpeed: function (v) { speed = clamp(v, .25, 1.5); },
       setDuo: function (v) { partner.visible = !!v; if (!v && current && current.def.group === 'duo') stop(); },
       currentId: function () { return current ? current.def.id : null; },
+      reactInput: reactInput,
+      reactorState: function () { return reactor.state(); },
       say: say
     };
   }

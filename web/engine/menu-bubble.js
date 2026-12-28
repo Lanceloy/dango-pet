@@ -61,8 +61,22 @@
       bubbleEl.style.transform = `translate3d(${bx}px, ${by}px, 0) translate(-50%, -100%)`;
     }
 
+    // R57 bubble budget: ambient (non-forceShow) speech at most
+    // once per 10 minutes. User/system feedback (forceShow) and
+    // anything said while the toolbox is open (user is right there)
+    // bypass — the budget is for unsolicited chatter only.
+    let lastAmbientSayAt = 0;
+    const AMBIENT_BUBBLE_BUDGET_MS = 10 * 60 * 1000;
     function say(text, duration = 3200, forceShow = false) {
       if (host.quietMode && !forceShow) return;
+      if (!forceShow) {
+        const panelOpen = panel && !panel.classList.contains('hidden');
+        if (!panelOpen) {
+          const nowMs = Date.now();
+          if (nowMs - lastAmbientSayAt < AMBIENT_BUBBLE_BUDGET_MS) return;
+          lastAmbientSayAt = nowMs;
+        }
+      }
       // R5: a status bubble owns the bubble slot briefly; ordinary chatter
       // waits, forceShow (user/system feedback) dismisses it cleanly.
       if (host.statusBubbleEventId && !forceShow) return;
@@ -109,47 +123,20 @@
         ctxMenu.appendChild(sep);
       };
 
-      addItem({ label: '投喂红苹果', action: 'feed-apple' });
-      addItem({ label: '投喂小竹笋', action: 'feed-bamboo' });
-      addSep();
-
-      for (const a of (host.activeChar.customActions || [])) {
-        if (!a || typeof a !== 'object' || !a.id) continue;
-        addItem({ label: a.label, customId: a.id });
-      }
-
-      if (host.duoDirector) {
-        const duoSt = host.duoDirector.getState();
-        host.duoResolveChar();
-        addItem({
-          label: duoSt.active
-            ? `送${host.duoChar ? host.duoChar.name.split('·').pop().trim() : '搭档'}回小镇歇着`
-            : `摇铃叫${host.duoChar ? host.duoChar.name.split('·').pop().trim() : '搭档'}来串门`,
-          action: 'duo-toggle'
-        });
-      }
-      addItem({ label: '爬墙表演', action: 'spatial-climb' });
-      addItem({ label: '坐边晃腿', action: 'spatial-sit' });
-      addItem({ label: '召唤风滚草', action: 'spatial-weed' });
-      addItem({ label: `${host.pet.state === 'nap' ? '叫醒伙伴' : '打个小盹'}`, action: 'nap' });
+      // R57 UX 再砍: right-click is four items, one glance —
+      // feed / quiet / settings / quit. Custom actions, duo bell,
+      // nap and follow live in settings/tabs/auto behaviour now
+      // (handlers below stay reachable, nothing deleted).
+      addItem({ label: '投喂零食', action: 'feed-apple' });
       addItem({ label: `安静勿扰：${host.quietMode ? '开' : '关'}`, action: 'quiet' });
-      addItem({ label: `跟随光标：${host.followCursorEnabled ? '开' : '关'}`, action: 'follow-cursor' });
       if (host.mischiefDirector) {
         const mSt = host.mischiefDirector.getState();
         if (mSt.intensity !== 'off' || mSt.active) {
           addItem({ label: '停下恶作剧（一键全关）', action: 'mischief-stop' });
         }
       }
-      if (host.townSnap) {
-        addItem({
-          label: `小镇 ★${host.townSnap.wallet.stars} · 心情${Math.round(host.townSnap.state.mood)} 精力${Math.round(host.townSnap.state.energy)} 亲密Lv.${host.townSnap.bondLevel}`,
-          action: 'town-status'
-        });
-      }
-      addItem({ label: '工具箱 / 换装', action: 'toolbox' });
-      addItem({ label: '生成分享卡', action: 'share-card' });
       addSep();
-      addItem({ label: '↺ 回到任务栏中央', action: 'reset' });
+      addItem({ label: '设置…', action: 'toolbox' });
       if (host.isElectron) {
         addItem({ label: '× 退出桌宠', action: 'quit', danger: true });
       }
@@ -236,8 +223,16 @@
         host.api.setFollowCursorEnabled(!host.followCursorEnabled);
       } else if (action === 'toolbox') {
         host.completeOnboardingStep('toolbox', 4000);
-        if (typeof host.window.PetApp.toggleToolbox === 'function') {
-          host.window.PetApp.toggleToolbox();
+        // R60: the toolbox is a deep link from this one menu item,
+        // not a parallel interface — 设置… always lands on the
+        // wardrobe/settings first screen, never on whatever tab
+        // (town/post-office/…) was left open last time. Already
+        // open: switch tab instead of closing the panel.
+        const tools = host.window.PetApp && host.window.PetApp.tools;
+        if (panel && !panel.classList.contains('hidden')) {
+          if (tools && typeof tools.activateTab === 'function') tools.activateTab('wardrobe');
+        } else if (typeof host.window.PetApp.toggleToolbox === 'function') {
+          host.window.PetApp.toggleToolbox('wardrobe');
         } else {
           panel.classList.toggle('hidden');
           if (pillBtn) {

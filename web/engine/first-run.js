@@ -3,9 +3,11 @@
  *
  * Pure logic, zero DOM, zero network:
  *  - 入镇仪式 (town-arrival ceremony) state machine: welcome -> name ->
- *    partner -> three starter tasks -> done. Legacy users (finished the
- *    old bubble onboarding, or opened the app on earlier days) are never
- *    auto-shown it; it stays replayable from the help center.
+ *    partner -> three starter tasks -> done. Since R57 it is never
+ *    auto-shown; it stays replayable from the help center.
+ *  - R61 first-60-seconds sequencing (planFirst60): pet first, first
+ *    input reaction, one-sentence hook disclosure, then the optional
+ *    naming/partner invite. Zero required fields throughout.
  *  - 10-tab information architecture: three groups, search aliases,
  *    pinning (max 3) and frecency ordering for the toolbox tab bar.
  *  - Help-center catalog (grouped, searchable, deep-links to tabs) and
@@ -248,6 +250,92 @@
     return state;
   }
 
+  // ------------------------------------------------- first 60 seconds
+  // R61: order inverted (roadmap G3). The pet appears first and reacts
+  // to the first input; only then does the hook disclosure arrive as
+  // one dismissible bubble, and naming/partner is a deferred optional
+  // invite. Zero required fields at every step: nothing blocks, every
+  // bubble can be ignored forever. The ceremony card (5 steps) stays
+  // replay-only from help (?) since R57 and is never auto-popped.
+  var FIRST60_TIMING = Object.freeze({
+    disclosureAfterReactionMs: 1200, // let the first reaction play first
+    disclosureFallbackMs: 90000, // no input at all: still disclose, once
+    inviteAfterDisclosureMs: 25000, // no bubble barrage in minute one
+    autostartInviteDelayMs: 8000 // day-2 return, after the greeting
+  });
+  var FIRST60_COPY = Object.freeze({
+    // zh hookDisclosure must stay verbatim with the pet-engine bubble
+    // (and the privacy page quote, R58; volume-key clause added by the
+    // parallel input-vocabulary round, docs sync is theirs).
+    hookDisclosure: Object.freeze({
+      zh: '我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。',
+      en: 'I tap along to your typing rhythm — I never read which key you pressed (volume keys excepted, only to perk up, never blocking system volume), all local. Turn it off in Settings.'
+    }),
+    hookFailure: Object.freeze({
+      zh: '全局输入反应没能启动（可能被安全软件拦下了）——不碍事，我照常陪你，点我、右键都好使，状态在设置里能看。',
+      en: 'Global input reactions could not start (security software may have blocked them) — no matter, I am still here; clicking and right-clicking me works as usual, status is in Settings.'
+    }),
+    invite: Object.freeze({
+      zh: '想给我起个名字、选位搭档？工具箱右上角「?」里随时能办；不办也一样，我照常陪你。',
+      en: 'Want to name me and pick a partner? Any time via the ? in the toolbox corner; skip it and I will keep you company just the same.'
+    }),
+    autostartInvite: Object.freeze({
+      zh: '想让我开机就在桌面等你？设置里「开机自启」或托盘右键都能开；安静在右键我身上，退出在右键和托盘里。',
+      en: 'Want me waiting on your desktop at startup? Turn on Start at login in Settings or the tray menu; Quiet is on my right-click menu, Quit is there and in the tray.'
+    }),
+    trayHint: Object.freeze({
+      zh: '安静：右键我；退出：右键我或托盘右键「退出桌宠」；找不到我时，托盘右键能重置位置。',
+      en: 'Quiet: right-click me. Quit: right-click me or the tray icon. Lost me? The tray menu can reset my position.'
+    })
+  });
+  function first60Copy(key, locale) {
+    var entry = FIRST60_COPY[key];
+    if (!entry) return '';
+    return locale === 'en' ? entry.en : entry.zh;
+  }
+
+  // Pure sequencing decision. Host (pet-engine) owns timers/bubbles and
+  // persists the *Shown flags only after a bubble actually shows.
+  // input: { petVisible, reactedToInput, fallbackDue, hookEnabled,
+  //   hookAvailable (true/false/null=unknown), hookDisclosed,
+  //   hookFailureDisclosed, ceremonySettled, inviteShown, quietOrHidden }
+  function planFirst60(input) {
+    var o = isPlainObject(input) ? input : {};
+    function plan(action) {
+      return {
+        action: action,
+        requiredFields: 0,
+        blocking: false,
+        defer: Boolean(o.quietOrHidden) && action.indexOf('disclose') === 0 ||
+          Boolean(o.quietOrHidden) && action === 'invite-name-partner'
+      };
+    }
+    if (!o.petVisible) return plan('show-pet');
+    var hookOn = o.hookEnabled !== false;
+    if (hookOn && o.hookAvailable === false && !o.hookFailureDisclosed) {
+      // Dead hook must not wait for a reaction that can never come:
+      // disclose the degradation right after the pet appears.
+      return plan('disclose-hook-failure');
+    }
+    var hookSettled = !hookOn || o.hookDisclosed || o.hookFailureDisclosed;
+    if (!hookSettled) {
+      if (o.reactedToInput || o.fallbackDue) return plan('disclose-hook');
+      return plan('wait-first-input');
+    }
+    if (!o.inviteShown && !o.ceremonySettled) return plan('invite-name-partner');
+    return plan('done');
+  }
+
+  // Autostart is never asked on first launch and never defaults on.
+  // One bubble on a later open day, only when the shell positively
+  // reports it off; unknown state stays silent (settings/tray cover it).
+  function planAutostartInvite(input) {
+    var o = isPlainObject(input) ? input : {};
+    var openDays = Math.floor(Number(o.openDays));
+    return Boolean(o.isElectron) && o.autoLaunchOn === false &&
+      !o.inviteShown && Number.isFinite(openDays) && openDays >= 2;
+  }
+
   // ---------------------------------------------------------- help center
   // Every entry: title + one-or-two-line body + optional tab deep link.
   // Search matches title/body/keywords. Keep bodies factual — they are
@@ -360,6 +448,11 @@
     shouldShowCeremony: shouldShowCeremony,
     taskProgress: taskProgress,
     completeStarterTask: completeStarterTask,
+    FIRST60_TIMING: FIRST60_TIMING,
+    FIRST60_COPY: FIRST60_COPY,
+    first60Copy: first60Copy,
+    planFirst60: planFirst60,
+    planAutostartInvite: planAutostartInvite,
     HELP_SECTIONS: HELP_SECTIONS,
     searchHelp: searchHelp,
     EMPTY_STATES: EMPTY_STATES

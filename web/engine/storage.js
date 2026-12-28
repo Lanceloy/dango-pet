@@ -18,6 +18,8 @@ window.PetApp = window.PetApp || {};
   let writeGen = 0;
   let lastError = null;
   const errorListeners = [];
+  const beforeFlushHooks = []; // R55 B1
+  let runningBeforeFlush = false;
 
   function emitError(message) {
     lastError = message;
@@ -61,6 +63,14 @@ window.PetApp = window.PetApp || {};
   }
 
   function flushSync() {
+    // R55 B1: module persist hooks run BEFORE the write, regardless
+    // of beforeunload listener registration order (storage registers
+    // first at load; modules used to persist after the flush).
+    if (!runningBeforeFlush && beforeFlushHooks.length) {
+      runningBeforeFlush = true;
+      try { beforeFlushHooks.slice().forEach((fn) => { try { fn(); } catch (_) {} }); }
+      finally { runningBeforeFlush = false; }
+    }
     clearTimeout(saveTimer);
     saveTimer = null;
     if (!initialized || !dirty) return true;
@@ -238,6 +248,17 @@ window.PetApp = window.PetApp || {};
     },
 
     flushSync,
+
+    // R55 B1: register a persist callback flushed before every
+    // flushSync write (quit/reload/hot-update), in registration order.
+    onBeforeFlush(fn) {
+      if (typeof fn !== 'function') return () => {};
+      beforeFlushHooks.push(fn);
+      return () => {
+        const idx = beforeFlushHooks.indexOf(fn);
+        if (idx >= 0) beforeFlushHooks.splice(idx, 1);
+      };
+    },
 
     getLastError() {
       return lastError;

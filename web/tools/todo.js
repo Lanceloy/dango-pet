@@ -189,7 +189,18 @@ window.PetApp.tools.register({
     let lastEmptyBoardBonus = 0;
     const stampTextById = {};
 
-    const save = () => api.storage.set('todos', todos);
+    let seenArchiveVersion = Number(api.storage.get('todos.archiveVersion', 0)) || 0;
+    const save = () => {
+      // R55 E5: host archived rows while panel stayed open -> reload
+      // first so this save cannot resurrect them.
+      const v = Number(api.storage.get('todos.archiveVersion', 0)) || 0;
+      if (v !== seenArchiveVersion) {
+        seenArchiveVersion = v;
+        try { todos = normalizeTodos(api.storage.get('todos', [])).items; } catch (_) {}
+        return; // callers render() after save()
+      }
+      api.storage.set('todos', todos);
+    };
     if (loaded.changed) save();
 
     const updateStars = () => {
@@ -490,6 +501,7 @@ window.PetApp.tools.register({
       try {
         const fresh = normalizeTodos(api.storage.get('todos', []));
         todos = fresh.items;
+        seenArchiveVersion = Number(api.storage.get('todos.archiveVersion', 0)) || 0;
       } catch (_) {}
       updateStars();
       render();

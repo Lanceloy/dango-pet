@@ -1535,11 +1535,10 @@ window.PetApp = window.PetApp || {};
       // 1. Procedural code-drawn characters (e.g., cowboy-panda)
       if (charDef.type !== 'spritesheet') {
         ctx.save();
-        // R2: fractional screen-space sway (spring lag) — no integer snap.
+        // R51 integer translation: fractional offsets resample unevenly.
         const swayPx = pet.pose ? (Number(pet.pose.bodySwayX) || 0) * (displaySize / (charDef.gridSize || 40)) : 0;
-        ctx.translate(pet.x + swayPx, pet.y);
-        // R1 spatial rotation (wall lean / hang pendulum / hug roll),
-        // pivoting at sprite centre in screen space before the dir flip.
+        ctx.translate(Math.round(pet.x + swayPx), Math.round(pet.y));
+        // R1 spatial rotation, pivoting at sprite centre before dir flip.
         const spatialRot = Number(pet.renderRot) || 0;
         if (Math.abs(spatialRot) > 0.001) {
           ctx.translate(0, -displaySize / 2);
@@ -1547,20 +1546,21 @@ window.PetApp = window.PetApp || {};
           ctx.translate(0, displaySize / 2);
         }
         const ts = turnScale(pet, options.reducedMotion);
-        ctx.scale(pet.dir * pet.squashX * ts.x, pet.squashY * ts.y);
+        // R51 squash deadzone: near-1 residue snaps to 1 (idle blits 1:1).
+        const qSq = (v) => (Math.abs(v - 1) < 0.012 ? 1 : v);
+        ctx.scale(pet.dir * qSq(pet.squashX) * qSq(ts.x), qSq(pet.squashY) * qSq(ts.y));
         ctx.imageSmoothingEnabled = false;
 
         const grid = charDef.gridSize || 40;
-        // R2 supersample x4: quarter-grid continuous offsets (ears/hat/
-        // scarf/tail springs) render at 1 screen px instead of 4px steps.
-        const SS = 4;
-        if (offCanvas.width !== grid * SS || offCanvas.height !== grid * SS) {
-          offCanvas.width = grid * SS;
-          offCanvas.height = grid * SS;
+        // R51 offscreen == displaySize (was fixed 160); pixelUnit snaps edges.
+        const SS = displaySize / grid;
+        if (offCanvas.width !== displaySize || offCanvas.height !== displaySize) {
+          offCanvas.width = displaySize;
+          offCanvas.height = displaySize;
         }
         offCtx.setTransform(SS, 0, 0, SS, 0, 0);
         offCtx.clearRect(0, 0, grid, grid);
-        charDef.draw(offCtx, pet, options);
+        charDef.draw(offCtx, pet, Object.assign({}, options, { pixelUnit: SS }));
         offCtx.setTransform(1, 0, 0, 1, 0, 0);
 
         const yOffset = Math.round((charDef.groundOffset || 8) * userScale);

@@ -57,13 +57,13 @@ test('r38 dynamic strings render German', () => {
 test('r38 docs/changelog state the parity honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 7];
+  const item = items[items.length - 9];
   assert.match(item.zh, /德语动态模式补齐/);
   assert.match(item.zh, /46→100/);
   assert.match(item.zh, /剩余中文仅用户自填内容/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.match(read('README.md'), /1194 条词典\+112 条动态模式/);
+  assert.match(read('README.md'), /1202 条词典\+112 条动态模式/);
   assert.match(read('MODULES.md'), /112 条模式规则/);
 });

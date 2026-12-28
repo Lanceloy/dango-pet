@@ -156,14 +156,19 @@ window.PetApp = window.PetApp || {};
       const reducedMotion = Boolean(options.reducedMotion);
       const C = acc.blueScarf ? PAL_BLUE_SCARF : PAL_RED_SCARF;
       let lastColor = '';
+      // R51 pixel-crisp: snap every edge (x/y AND w/h) to the renderer's
+      // pixelUnit (display px per grid unit: 3/4/5/6 at 75/100/125/150%).
+      // Fractional w/h used to bake AA ramps into the offscreen canvas;
+      // now each fillRect lands on integer display pixels, zero blend.
+      const PU = Math.max(1, Number(options.pixelUnit) || 4);
+      const snap = (v) => Math.round(v * PU) / PU;
       const rect = (x, y, color, w = 1, h = 1) => {
         if (lastColor !== color) {
           pctx.fillStyle = color;
           lastColor = color;
         }
-        // R2: quarter-grid placement (1 screen px at x4) so spring-chain
-        // offsets move continuously instead of jumping whole grid pixels.
-        pctx.fillRect(Math.round(x * 4) / 4, Math.round(y * 4) / 4, w, h);
+        pctx.fillRect(snap(x), snap(y),
+          Math.max(1 / PU, snap(w)), Math.max(1 / PU, snap(h)));
       };
       const px = rect;
       // R45 detail layer: authored shapes stay on the 40-grid (anchors /
@@ -867,6 +872,18 @@ window.PetApp = window.PetApp || {};
       d(headX + 26, hy + 6.5, C.creamSh, 0.5, 1);
       d(headX + 15, hy + 3.5, C.furMid, 1, 2.5);
       d(headX + 27, hy + 3.5, C.furMid, 1, 2.5);
+      // R51 detail density: forehead fur-cluster ticks + cheek edge steps
+      // (quarter-grid cel clusters; now integer-snapped, so they read as
+      // crisp pixel texture instead of AA smear at every scale preset).
+      d(headX + 19.25, hy + 2.25, C.furMid, 0.5, 0.75);
+      d(headX + 20.5, hy + 2.25, C.fur, 0.5, 0.75);
+      d(headX + 22.75, hy + 2.25, C.furMid, 0.5, 0.75);
+      d(headX + 24, hy + 2.25, C.fur, 0.5, 0.75);
+      d(headX + 16.25, hy + 4.75, C.furDk, 0.75, 0.25);
+      d(headX + 26, hy + 4.75, C.furDk, 0.75, 0.25);
+      d(headX + 13.25, hy + 7.75, C.creamSh, 0.75, 0.25);
+      d(headX + 29, hy + 7.75, C.creamSh, 0.75, 0.25);
+      d(headX + 21.25, hy + 5.25, C.furMid, 0.5, 0.5);
 
       const isHappyReaction = reaction === 'pomodoro-done' || reaction === 'water-done' || reaction === 'todo-done' || reaction === 'hourly-chime';
       const isAlertReaction = reaction === 'volume-change' || reaction === 'dodge';

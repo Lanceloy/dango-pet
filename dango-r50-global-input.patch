@@ -1,0 +1,1026 @@
+diff --git a/FIX-LOG.md b/FIX-LOG.md
+index c233611..055eb41 100644
+--- a/FIX-LOG.md
++++ b/FIX-LOG.md
+@@ -553,3 +553,10 @@
+ - 新手引导 4 步→2 步（打招呼+右键），零教学负担。
+ - 新增 web/engine/input-events.js 全局输入抽象层：key 只计数无身份（隐私契约测试锁定）、打字节奏分档、点击左右爪/滚轮/音量反应词表；native hook（uiohook-napi）待 Lance 拍板后接入即生效。
+ - 测试 555/555，冒烟 24/24，manifest 75 文件，版本戳 20261228-003000，ax 版。
++
++## R50 全局输入钩子（2026-12-28，Lance 放行「引入全局钩子，默认开」+「明知风险，放行接入全局钩子」）
++- global-input-hook.js（main 进程，loader 可注入可测）：uiohook-napi 1.5.5 keydown/mousedown/wheel，净化为 key={type,at}（永不透传 keycode/修饰键）、mouse=button、wheel=方向（80ms 节流）；不监听 mousemove。原生加载失败降级 available:false+原因，宠物无钩子照常跑。
++- main 默认开（whenReady 启动）、IPC set-global-input-enabled（trusted sender）、状态推送、will-quit 停钩、shellInfo globalInput 标志；preload 三桥接且二次净化。
++- pet-engine：偏好 globalInputEnabled 默认开（仅显式 false 关）、input-events bus 接线反应词表、安静/小盹/拖拽抑制不唤醒、首次启动气泡明示「数节奏永不读哪个键」；director 新增 input.reaction/input-tap（0.14s 冷却合并，focus 不抑制——工作时反应正是目的）。
++- 设置页开关「全局输入反应」（不可用/仅桌面明示）；package.json asarUnpack prebuilds .node + files 含新模块与 uiohook-napi；docs/privacy.html 全局监听披露（中英）。
++- 测试 r50 新增 7 项；pet-engine 天花板 6750→6900（接线 +95 行）；anim-qa 动作定义 64→68；版本戳 20261228-004500，manifest 75 文件，ay 版。Windows 实机待验：打字拍爪/快打分档、全局点击、滚轮、关开关即停、杀软误报（未签名+键盘钩子，签名建议不变）。
+diff --git a/docs/privacy.html b/docs/privacy.html
+index 27eb876..2082514 100644
+--- a/docs/privacy.html
++++ b/docs/privacy.html
+@@ -40,6 +40,8 @@
+     <li data-zh="番茄钟、待办、喝水提醒、小镇养成与亲密度等记录保存在本机。" data-en="Pomodoro, todo, water, town progression and bond data are stored locally.">番茄钟、待办、喝水提醒、小镇养成与亲密度等记录保存在本机。</li>
+     <li data-zh="明信片、通缉令与 GIF 都在本机合成导出。" data-en="Postcards, wanted posters and GIFs are composed and exported locally.">明信片、通缉令与 GIF 都在本机合成导出。</li>
+     <li data-zh="本地电报站（让你的脚本推状态给宠物）默认关闭；开启后也只监听本机 127.0.0.1，不对外开放。" data-en="The local status hook is off by default; when on, it listens only on 127.0.0.1.">本地电报站（让你的脚本推状态给宠物）默认关闭；开启后也只监听本机 127.0.0.1，不对外开放。</li>
++    <li data-zh="全局输入反应默认开启（首次启动会气泡明示，设置里一键可关）：团子只数你打字、点击、滚轮的节奏跟着拍爪。键盘事件在主进程就被削成一个时间戳——永不读取你按了哪个键，不记录、不保存、不联网，几秒内遗忘。鼠标只取左右键，滚轮只取方向。"
++        data-en="Global input reaction is on by default (disclosed by a first-run bubble, one-tap off in settings): the pet counts your typing/click/scroll rhythm and taps along. Key events are reduced to a timestamp in the main process — it never reads which key you pressed, records nothing, saves nothing, sends nothing, and forgets within seconds. Mouse contributes button only, wheel direction only.">全局输入反应默认开启（首次启动会气泡明示，设置里一键可关）：团子只数你打字、点击、滚轮的节奏跟着拍爪。键盘事件在主进程就被削成一个时间戳——永不读取你按了哪个键，不记录、不保存、不联网，几秒内遗忘。鼠标只取左右键，滚轮只取方向。</li>
+     <li data-zh="Pro 7 天免费试用只在本机计时，不注册、不绑卡、不联网；反馈文本也在本机生成，由你复制发送，应用不会自动上传。"
+         data-en="The 7-day Pro trial is timed locally — no account, card or network. Feedback reports are also generated locally for you to copy and send; the app never uploads them.">Pro 7 天免费试用只在本机计时，不注册、不绑卡、不联网；反馈文本也在本机生成，由你复制发送，应用不会自动上传。</li>
+   </ul>
+diff --git a/global-input-hook.js b/global-input-hook.js
+new file mode 100644
+index 0000000..2969a16
+--- /dev/null
++++ b/global-input-hook.js
+@@ -0,0 +1,131 @@
++'use strict';
++/**
++ * global-input-hook.js — R50 global keyboard/mouse hook (uiohook-napi).
++ *
++ * Lance approved 2026-12-28: global hook ON by default, so the pet
++ * reacts to typing / clicking / scrolling anywhere (Cat Cursor parity)
++ * instead of asking the user to operate the pet.
++ *
++ * Privacy contract (hard rules, tested in tests/r50-global-input.test.js):
++ * - Key events are reduced to { type:'key', at } — keycode and modifier
++ *   state are NEVER forwarded, stored, or logged. Nothing downstream
++ *   can reconstruct what was typed; this cannot become a keylogger.
++ * - Mouse events carry button only (no coordinates leave this module).
++ * - Wheel events carry direction sign only, throttled.
++ * - Everything is in-memory and local; no persistence, no network.
++ * - Loading the native module is lazy and failure is a first-class
++ *   state: available:false + reason, the pet runs hookless.
++ *
++ * The loader is injectable so tests never touch the native binary.
++ */
++
++const WHEEL_THROTTLE_MS = 80;
++
++function sanitizeHookEvent(kind, raw, now) {
++  const at = Number.isFinite(Number(now)) ? Number(now) : Date.now();
++  if (kind === 'keydown') {
++    // Deliberately ignore raw.keycode / modifiers.
++    return { type: 'key', at };
++  }
++  if (kind === 'mousedown') {
++    const b = raw && raw.button;
++    // uiohook button ids: 1 left, 2 right, 3 middle (others -> left).
++    const button = b === 2 ? 'right' : (b === 3 ? 'middle' : 'left');
++    return { type: 'mouse-down', at, button };
++  }
++  if (kind === 'wheel') {
++    const rotation = raw && Number(raw.rotation);
++    if (!Number.isFinite(rotation) || rotation === 0) return null;
++    return { type: 'wheel', at, delta: rotation > 0 ? 1 : -1 };
++  }
++  return null;
++}
++
++function createGlobalInputHook(opts) {
++  const o = opts || {};
++  const loadHook = typeof o.loadHook === 'function'
++    ? o.loadHook
++    : () => require('uiohook-napi').uIOhook;
++  const onEvent = typeof o.onEvent === 'function' ? o.onEvent : () => {};
++  const warn = typeof o.warn === 'function' ? o.warn : () => {};
++  const nowFn = typeof o.now === 'function' ? o.now : () => Date.now();
++
++  let hook = null;
++  let loadError = null;
++  let running = false;
++  let lastWheelAt = -Infinity;
++  let bound = false;
++
++  function ensureLoaded() {
++    if (hook || loadError) return Boolean(hook);
++    try {
++      hook = loadHook();
++      if (!hook || typeof hook.on !== 'function' ||
++          typeof hook.start !== 'function' || typeof hook.stop !== 'function') {
++        throw new Error('uiohook-napi shape unexpected');
++      }
++    } catch (err) {
++      hook = null;
++      loadError = String((err && err.message) || err || 'load-failed').slice(0, 200);
++      warn('load failed', loadError);
++      return false;
++    }
++    return true;
++  }
++
++  function bind() {
++    if (bound || !hook) return;
++    bound = true;
++    const forward = (kind) => (raw) => {
++      if (!running) return;
++      const now = nowFn();
++      if (kind === 'wheel') {
++        if (now - lastWheelAt < WHEEL_THROTTLE_MS) return;
++        lastWheelAt = now;
++      }
++      const ev = sanitizeHookEvent(kind, raw, now);
++      if (!ev) return;
++      try { onEvent(ev); } catch (_) { /* listener never breaks the hook */ }
++    };
++    hook.on('keydown', forward('keydown'));
++    hook.on('mousedown', forward('mousedown'));
++    hook.on('wheel', forward('wheel'));
++    // No mousemove: cursor polling already covers position, and a
++    // global move stream would be pure IPC noise.
++  }
++
++  function status() {
++    return {
++      available: Boolean(hook) || (!loadError && ensureLoaded()),
++      running,
++      error: loadError
++    };
++  }
++
++  function start() {
++    if (running) return status();
++    if (!ensureLoaded()) return status();
++    bind();
++    try {
++      hook.start();
++      running = true;
++    } catch (err) {
++      running = false;
++      loadError = String((err && err.message) || err || 'start-failed').slice(0, 200);
++      warn('start failed', loadError);
++    }
++    return status();
++  }
++
++  function stop() {
++    if (hook && running) {
++      try { hook.stop(); } catch (err) { warn('stop failed', err && err.message); }
++    }
++    running = false;
++    return status();
++  }
++
++  return { start, stop, status, sanitizeHookEvent };
++}
++
++module.exports = { createGlobalInputHook, sanitizeHookEvent, WHEEL_THROTTLE_MS };
+diff --git a/main.js b/main.js
+index 54899a5..55c758a 100644
+--- a/main.js
++++ b/main.js
+@@ -8,6 +8,7 @@ const displayLayout = require('./web/engine/display-layout.js');
+ const healthLog = require('./web/engine/health-log.js'); // R25 scrub + recovery guard
+ const statusHook = require('./status-hook-server.js');
+ const shortcutRegistry = require('./shortcut-registry.js');
++const { createGlobalInputHook } = require('./global-input-hook.js');
+ 
+ let mainWindow = null;
+ let tray = null;
+@@ -167,6 +168,39 @@ function resumePetShortcuts() {
+   notifyShortcutsState(petShortcuts.resume());
+ }
+ 
++// R50 global input hook (uiohook-napi), ON by default per Lance
++// 2026-12-28: the pet reacts to typing/clicking/scrolling anywhere.
++// Events are sanitized in global-input-hook.js before they reach IPC:
++// key = timestamp only (never keycode), mouse = button only, wheel =
++// direction only. Native load failure degrades to hookless running
++// with the reason reported to the renderer settings row. The renderer
++// owns the on/off preference and syncs it via set-global-input-enabled;
++// until it syncs, the shell default is ON.
++let globalInputDesired = true;
++const globalInputHook = createGlobalInputHook({
++  warn: (what, err) => console.warn('[GlobalInput]', what, err),
++  onEvent: (ev) => {
++    if (!globalInputDesired) return;
++    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
++    try { mainWindow.webContents.send('global-input', ev); } catch (_) {}
++  }
++});
++function globalInputState() {
++  const st = globalInputHook.status();
++  return { ok: st.available, enabled: globalInputDesired && st.running, available: st.available, running: st.running, error: st.error };
++}
++function notifyGlobalInputState() {
++  if (mainWindow && !mainWindow.isDestroyed()) {
++    try { mainWindow.webContents.send('global-input-state', globalInputState()); } catch (_) {}
++  }
++}
++function applyGlobalInputDesired() {
++  if (globalInputDesired) globalInputHook.start();
++  else globalInputHook.stop();
++  notifyGlobalInputState();
++  return globalInputState();
++}
++
+ function isPlainObject(v) {
+   return v !== null && typeof v === 'object' && !Array.isArray(v);
+ }
+@@ -1610,7 +1644,11 @@ function shellInfoFor(event) {
+     // R44: this shell registers global shortcuts; older shells omit
+     // the flag (and the preload bridge), so the web layer falls back
+     // to focused-window keydown and says so in the settings rows.
+-    globalShortcuts: true
++    globalShortcuts: true,
++    // R50: this shell can run the global input hook; older shells omit
++    // the flag (and the preload bridge), so the web layer shows the
++    // settings row as desktop-shell-upgrade-required instead of lying.
++    globalInput: true
+   };
+ }
+ 
+@@ -1706,6 +1744,17 @@ ipcMain.handle('sync-shortcuts', (event, payload) => {
+   return Object.assign({ ok: true }, status);
+ });
+ 
++// R50: renderer syncs its global-input preference (default ON in the
++// renderer storage; shell also defaults ON until first sync). Trusted
++// main-frame sender only. Returns availability so a missing native
++// module shows as degraded in settings, never as silently-on.
++ipcMain.handle('set-global-input-enabled', (event, enabled) => {
++  if (!isTrustedIpcSender(event)) return { ok: false, enabled: false, available: false, running: false, error: 'untrusted-sender' };
++  if (typeof enabled !== 'boolean') return Object.assign(globalInputState(), { ok: false, error: 'invalid' });
++  globalInputDesired = enabled;
++  return applyGlobalInputDesired();
++});
++
+ // R5 status hook IPC (all trusted-sender gated; token never crosses to the
+ // renderer — copy actions write the clipboard here in the main process).
+ ipcMain.handle('status-get-runtime', (event) => {
+@@ -1910,6 +1959,10 @@ app.whenReady().then(() => {
+   } catch (_) {}
+   createWindow();
+   createTray();
++  // R50: global input hook defaults ON; renderer preference syncs over
++  // IPC right after boot and can turn it off. Load failure is logged
++  // and reported, never fatal.
++  applyGlobalInputDesired();
+   if (statusConfig.httpEnabled) {
+     // User opted in during a previous session; restore their choice.
+     startStatusServer().catch((err) => {
+@@ -1919,6 +1972,7 @@ app.whenReady().then(() => {
+ });
+ 
+ app.on('will-quit', () => {
++  try { globalInputHook.stop(); } catch (_) {}
+   try { petShortcuts.dispose(); } catch (_) {}
+   try {
+     globalShortcut.unregisterAll();
+diff --git a/package-lock.json b/package-lock.json
+index 427e89d..a08c32a 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -7,6 +7,9 @@
+     "": {
+       "name": "dango-desktop-pet",
+       "version": "1.2.0",
++      "dependencies": {
++        "uiohook-napi": "^1.5.5"
++      },
+       "devDependencies": {
+         "electron": "^45.8.2",
+         "electron-builder": "^26.18.0"
+@@ -2558,6 +2561,17 @@
+         "node": "^20.17.0 || >=22.9.0"
+       }
+     },
++    "node_modules/node-gyp-build": {
++      "version": "4.8.4",
++      "resolved": "https://registry.npmjs.org/node-gyp-build/-/node-gyp-build-4.8.4.tgz",
++      "integrity": "sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ==",
++      "license": "MIT",
++      "bin": {
++        "node-gyp-build": "bin.js",
++        "node-gyp-build-optional": "optional.js",
++        "node-gyp-build-test": "build-test.js"
++      }
++    },
+     "node_modules/node-gyp/node_modules/env-paths": {
+       "version": "2.2.1",
+       "resolved": "https://registry.npmjs.org/env-paths/-/env-paths-2.2.1.tgz",
+@@ -3401,6 +3415,19 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/uiohook-napi": {
++      "version": "1.5.5",
++      "resolved": "https://registry.npmjs.org/uiohook-napi/-/uiohook-napi-1.5.5.tgz",
++      "integrity": "sha512-oSlTdnECw2GBfsJPTbBQBeE4v/EXP0EZmX6BJq5nzH/JgFaBE8JpFwEA/kLhiEP7HxQw28FViWiYgdIZzWuuJQ==",
++      "hasInstallScript": true,
++      "license": "MIT",
++      "dependencies": {
++        "node-gyp-build": "^4.8.4"
++      },
++      "engines": {
++        "node": ">= 16"
++      }
++    },
+     "node_modules/undici": {
+       "version": "7.30.5",
+       "resolved": "https://registry.npmjs.org/undici/-/undici-7.30.5.tgz",
+diff --git a/package.json b/package.json
+index 9bfb51b..8f150df 100644
+--- a/package.json
++++ b/package.json
+@@ -27,11 +27,16 @@
+       "shell-config.json",
+       "status-hook-server.js",
+       "shortcut-registry.js",
++      "global-input-hook.js",
+       "package.json",
++      "node_modules/uiohook-napi/**",
+       "web/**/*",
+       "!web/characters/reborn/**",
+       "!web/characters/lilith/**"
+     ],
++    "asarUnpack": [
++      "node_modules/uiohook-napi/prebuilds/**/*.node"
++    ],
+     "win": {
+       "signAndEditExecutable": false,
+       "target": [
+@@ -46,5 +51,8 @@
+     "portable": {
+       "artifactName": "DangoPet_v${version}.exe"
+     }
++  },
++  "dependencies": {
++    "uiohook-napi": "^1.5.5"
+   }
+ }
+diff --git a/preload.js b/preload.js
+index 660e764..936de3b 100644
+--- a/preload.js
++++ b/preload.js
+@@ -57,6 +57,25 @@ contextBridge.exposeInMainWorld('desktopPet', {
+     ipcRenderer.on('shortcuts-state', listener);
+     return () => ipcRenderer.removeListener('shortcuts-state', listener);
+   },
++  // R50 global input hook: events arrive pre-sanitized from main
++  // (key = timestamp only, never keycode). Shape again here so a
++  // compromised/older main cannot smuggle identity fields through.
++  setGlobalInputEnabled: (enabled) => ipcRenderer.invoke('set-global-input-enabled', Boolean(enabled)),
++  onGlobalInput: (cb) => {
++    const listener = (_e, ev) => {
++      if (!ev || typeof ev !== 'object') return;
++      if (ev.type === 'key') cb({ type: 'key', at: Number(ev.at) || Date.now() });
++      else if (ev.type === 'mouse-down') cb({ type: 'mouse-down', at: Number(ev.at) || Date.now(), button: ['left', 'right', 'middle'].includes(ev.button) ? ev.button : 'left' });
++      else if (ev.type === 'wheel') cb({ type: 'wheel', at: Number(ev.at) || Date.now(), delta: ev.delta > 0 ? 1 : -1 });
++    };
++    ipcRenderer.on('global-input', listener);
++    return () => ipcRenderer.removeListener('global-input', listener);
++  },
++  onGlobalInputState: (cb) => {
++    const listener = (_e, state) => cb(state);
++    ipcRenderer.on('global-input-state', listener);
++    return () => ipcRenderer.removeListener('global-input-state', listener);
++  },
+   setVolumeKeysEnabled: (enabled) => ipcRenderer.invoke('set-volume-keys-enabled', Boolean(enabled)),
+   onVolumeKey: (cb) => {
+     const listener = (_e, kind) => cb(kind);
+diff --git a/scripts/anim-qa.mjs b/scripts/anim-qa.mjs
+index e5326c0..f95e47d 100644
+--- a/scripts/anim-qa.mjs
++++ b/scripts/anim-qa.mjs
+@@ -145,8 +145,8 @@ for (const [ev, payload] of SCENES) {
+   const audit = AD.auditActionTiming();
+   const minStart = Math.min(...audit.map((a) => a.startDur));
+   const minStop = Math.min(...audit.map((a) => a.stopDur));
+-  check('action timing: 64 definitions, anticipation+settle sampled >=2 frames @60fps',
+-    audit.length === 64 && minStart * 60 >= 2 && minStop * 60 >= 2,
++  check('action timing: 68 definitions, anticipation+settle sampled >=2 frames @60fps',
++    audit.length === 68 && minStart * 60 >= 2 && minStop * 60 >= 2,
+     `n=${audit.length} minStart ${minStart}s minStop ${minStop}s`);
+ }
+ 
+diff --git a/tests/r32-hot-update-split.test.js b/tests/r32-hot-update-split.test.js
+index 4381906..3a38653 100644
+--- a/tests/r32-hot-update-split.test.js
++++ b/tests/r32-hot-update-split.test.js
+@@ -180,7 +180,7 @@ test('r32 wiring: load order, registry, aliases, new ceiling 6900', () => {
+     'applyUpdate', 'checkForUpdate', 'startAutoUpdatePoller', 'stopAutoUpdatePoller']) {
+     assert.match(engine, new RegExp('const ' + alias + ' = hotUpdate\\.' + alias + ';'), alias);
+   }
+-  assert.ok(engine.split('\n').length - 1 <= 6750, 'pet-engine ceiling 6750 after R41 fourth cut');
++  assert.ok(engine.split('\n').length - 1 <= 6900, 'pet-engine ceiling 6900 after R50 global-input wiring');
+   const mod = read('web/engine/hot-update.js');
+   assert.ok(mod.split('\n').length - 1 <= 340, 'hot-update stays focused');
+   assert.match(mod, /256 \* 1024/, 'manifest cap moved with code');
+diff --git a/tests/r41-pack-host-split.test.js b/tests/r41-pack-host-split.test.js
+index 34e3f27..e93ad2a 100644
+--- a/tests/r41-pack-host-split.test.js
++++ b/tests/r41-pack-host-split.test.js
+@@ -94,6 +94,6 @@ test('R41 wiring: load order, retry registry, aliases, new ceiling', () => {
+   assert.match(engine, /packHost\.packVoiceByCharId\[activeChar\.id\]/, 'voice reads via getter');
+   assert.ok(!/function installPack\(/.test(engine), 'segment moved out');
+   const lines = engine.split('\n').length - 1;
+-  assert.ok(lines <= 6750, `pet-engine new ceiling 6750 (now ${lines})`);
++  assert.ok(lines <= 6900, `pet-engine ceiling 6900 after R50 (now ${lines})`);
+   assert.match(read('MODULES.md'), /pack-host\.js/, 'MODULES registers pack-host');
+ });
+diff --git a/tests/r50-global-input.test.js b/tests/r50-global-input.test.js
+new file mode 100644
+index 0000000..071d1f4
+--- /dev/null
++++ b/tests/r50-global-input.test.js
+@@ -0,0 +1,127 @@
++'use strict';
++// R50 global input hook (Lance 2026-12-28 approved: introduce the
++// hook, ON by default). Privacy contract: key identity never leaves
++// global-input-hook.js; load failure degrades hookless with a reason.
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const root = path.join(__dirname, '..');
++const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
++const { createGlobalInputHook, sanitizeHookEvent } = require('../global-input-hook.js');
++
++function fakeHook() {
++  const listeners = {};
++  return {
++    started: 0,
++    stopped: 0,
++    on(ev, fn) { listeners[ev] = fn; },
++    start() { this.started++; },
++    stop() { this.stopped++; },
++    fire(ev, raw) { if (listeners[ev]) listeners[ev](raw); },
++    bound: () => Object.keys(listeners).sort()
++  };
++}
++
++test('r50 sanitize: keycode/modifiers never forwarded', () => {
++  const ev = sanitizeHookEvent('keydown', { keycode: 30, altKey: true, ctrlKey: true }, 1234);
++  assert.deepEqual(ev, { type: 'key', at: 1234 });
++  assert.deepEqual(sanitizeHookEvent('mousedown', { button: 2, x: 9, y: 9 }, 5),
++    { type: 'mouse-down', at: 5, button: 'right' });
++  assert.deepEqual(sanitizeHookEvent('wheel', { rotation: -3, x: 1, y: 2 }, 6),
++    { type: 'wheel', at: 6, delta: -1 });
++  assert.equal(sanitizeHookEvent('wheel', { rotation: 0 }, 6), null);
++  assert.equal(sanitizeHookEvent('mousemove', { x: 1, y: 2 }, 6), null);
++});
++
++test('r50 hook: start forwards sanitized events, stop halts', () => {
++  const fake = fakeHook();
++  const seen = [];
++  let now = 1000;
++  const hook = createGlobalInputHook({
++    loadHook: () => fake,
++    onEvent: (ev) => seen.push(ev),
++    now: () => now
++  });
++  const st = hook.start();
++  assert.equal(st.available, true);
++  assert.equal(st.running, true);
++  assert.deepEqual(fake.bound(), ['keydown', 'mousedown', 'wheel']); // no mousemove
++  fake.fire('keydown', { keycode: 30, shiftKey: true });
++  fake.fire('mousedown', { button: 1, x: 100, y: 200 });
++  assert.deepEqual(seen, [
++    { type: 'key', at: 1000 },
++    { type: 'mouse-down', at: 1000, button: 'left' }
++  ]);
++  hook.stop();
++  assert.equal(fake.stopped, 1);
++  fake.fire('keydown', { keycode: 31 });
++  assert.equal(seen.length, 2); // halted
++});
++
++test('r50 hook: wheel throttled to 80ms', () => {
++  const fake = fakeHook();
++  const seen = [];
++  let now = 0;
++  const hook = createGlobalInputHook({
++    loadHook: () => fake,
++    onEvent: (ev) => seen.push(ev),
++    now: () => now
++  });
++  hook.start();
++  fake.fire('wheel', { rotation: 1 });
++  now = 40; fake.fire('wheel', { rotation: 1 });
++  now = 90; fake.fire('wheel', { rotation: -1 });
++  assert.deepEqual(seen.map((e) => e.delta), [1, -1]);
++});
++
++test('r50 hook: native load failure degrades with reason, never throws', () => {
++  const hook = createGlobalInputHook({
++    loadHook: () => { throw new Error('libXtst.so.6 missing'); },
++    onEvent: () => { throw new Error('must not fire'); }
++  });
++  const st = hook.start();
++  assert.equal(st.available, false);
++  assert.equal(st.running, false);
++  assert.match(st.error, /libXtst/);
++  assert.equal(hook.stop().running, false);
++});
++
++test('r50 wiring: default ON, disclosure, suppression, settings row', () => {
++  const engine = read('web/engine/pet-engine.js');
++  assert.match(engine, /storage\.get\('globalInputEnabled', true\) !== false/);
++  assert.match(engine, /globalInputDisclosed/);
++  assert.match(engine, /永不读你按了哪个键/);
++  assert.match(engine, /napping: pet\.state === 'nap'/);
++  assert.match(engine, /quiet: quietMode/);
++  const main = read('main.js');
++  assert.match(main, /let globalInputDesired = true/);
++  assert.match(main, /set-global-input-enabled/);
++  assert.match(main, /globalInput: true/);
++  assert.match(main, /globalInputHook\.stop\(\)/);
++  const preload = read('preload.js');
++  assert.match(preload, /onGlobalInput/);
++  assert.ok(!/ev\.keycode|raw\.keycode/.test(preload));
++  const wardrobe = read('web/tools/wardrobe.js');
++  assert.match(wardrobe, /btn-pref-globalinput/);
++  assert.match(wardrobe, /全局输入反应: 不可用/);
++});
++
++test('r50 director: input.reaction never wakes nap, quiet suppresses', () => {
++  const director = read('web/engine/action-director.js');
++  assert.match(director, /case 'input\.reaction':/);
++  assert.match(director, /internal\.napPhase !== 'awake'/);
++  assert.match(director, /'input-tap': makeReactionDefs/);
++  // Focus mode must not suppress typing reaction (working is the point).
++  assert.ok(!/FOCUS_SUPPRESSED_REACTIONS = new Set\(\[[^\]]*'input-tap'/.test(director));
++});
++
++test('r50 packaging: asarUnpack native, module in files, privacy disclosed', () => {
++  const pkg = JSON.parse(read('package.json'));
++  assert.ok(pkg.build.files.includes('global-input-hook.js'));
++  assert.ok(pkg.build.files.includes('node_modules/uiohook-napi/**'));
++  assert.deepEqual(pkg.build.asarUnpack, ['node_modules/uiohook-napi/prebuilds/**/*.node']);
++  assert.equal(pkg.dependencies['uiohook-napi'], '^1.5.5');
++  assert.match(read('docs/privacy.html'), /全局输入反应默认开启/);
++  assert.match(read('docs/privacy.html'), /永不读取你按了哪个键/);
++});
+diff --git a/web/engine/action-director.js b/web/engine/action-director.js
+index 0ea77fb..185c4da 100644
+--- a/web/engine/action-director.js
++++ b/web/engine/action-director.js
+@@ -110,7 +110,9 @@
+     volumeCooldownSec: 0.85,
+     pawPatNearRadiusPx: 200,
+     pawPatMinDistPx: 28,
+-    pawPatCooldownSec: 6.5
++    pawPatCooldownSec: 6.5,
++    // R50 global input reaction (typing/click/scroll anywhere)
++    inputCooldownSec: 0.14
+   };
+ 
+   const IDLE_VARIANT_TIMING = {
+@@ -702,6 +704,8 @@
+             } else if (reactionId === 'volume-change' || reactionId === 'dodge') {
+               pose.earPerk = cont(env, 0, 1);
+               pose.mouthOpen = cont(env, 0, 1);
++            } else if (reactionId === 'input-tap') {
++              pose.earPerk = cont(env * 0.7, 0, 1);
+             } else if (reactionId === 'paw-pat') {
+               pose.patDir = internal.patDir;
+               pose.gazeX = cont(internal.patDir * (reduced ? 0.5 : 1) * env);
+@@ -919,6 +923,20 @@
+           }
+           return false;
+         }
++      }),
++      // R50: global typing/click/scroll reaction — short paw tap,
++      // refreshable at typing cadence via the 0.14s cooldown coalesce.
++      'input-tap': makeReactionDefs('input-tap', 0.06, 0.34, 0.12, {
++        beatFreq: 5.0,
++        bodySquash(slot, env, beat, scale, out) {
++          if (slot.phase === 'loop') {
++            const amt = 0.05 * beat * scale;
++            out.x = clamp(1 + amt * 0.6, 0.92, 1.1);
++            out.y = clamp(1 - amt * 0.5, 0.92, 1.1);
++            return true;
++          }
++          return false;
++        }
+       })
+     };
+ 
+@@ -2165,6 +2183,25 @@
+       return res;
+     }
+ 
++    // R50 global input (typing/click/scroll anywhere): ambient reaction,
++    // never wakes a napping pet, never interrupts direct interaction,
++    // quiet/drag/lift suppress via P0. Focus mode does NOT suppress:
++    // reacting while the user works is the whole point.
++    function handleInputReaction(payload) {
++      if (
++        isP0Suppressed() ||
++        internal.isLifted ||
++        internal.napPhase !== 'awake' ||
++        internal.gesture.state !== 'idle'
++      ) {
++        return { accepted: false, suppressed: true, reaction: 'input-tap' };
++      }
++      if (slots.body.active && slots.body.priority < PRIORITIES.P2) {
++        return { accepted: false, blockedByPriority: true, reaction: 'input-tap' };
++      }
++      return handleToolReaction('input.reaction', 'input-tap', cfg.inputCooldownSec, payload);
++    }
++
+     // Event bus: maps named events to layer actions; unknown events are safely ignored.
+     function emit(name, payload) {
+       if (typeof name !== 'string' || !name) return { accepted: false, ignored: true };
+@@ -2187,6 +2224,8 @@
+           return handleToolReaction(name, 'hourly-chime', cfg.chimeCooldownSec, payload);
+         case 'sys.volume.change':
+           return handleVolumeChange(payload);
++        case 'input.reaction':
++          return handleInputReaction(payload);
+         case 'tool.pomodoro.done':
+           return handleToolReaction(name, 'pomodoro-done', cfg.pomodoroCooldownSec, payload);
+         case 'tool.water.remind':
+diff --git a/web/engine/pet-engine.js b/web/engine/pet-engine.js
+index 50234e5..6605e5c 100644
+--- a/web/engine/pet-engine.js
++++ b/web/engine/pet-engine.js
+@@ -98,6 +98,11 @@ window.PetApp = window.PetApp || {};
+     let autoHotUpdate = storage.get('autoHotUpdate', true) !== false;
+     let hourlyChimeEnabled = Boolean(storage.get('hourlyChimeEnabled', false));
+     let volumeReactEnabled = Boolean(storage.get('volumeReactEnabled', false));
++    // R50 global input hook: ON by default (Lance 2026-12-28). Only an
++    // explicit stored false turns it off. Counts rhythm, never key identity.
++    let globalInputEnabled = storage.get('globalInputEnabled', true) !== false;
++    let globalInputError = '';
++    let globalInputAvailable = null; // null = shell not yet reported
+     let followCursorEnabled = Boolean(storage.get('followCursorEnabled', false));
+     // R2 storybook town day/night color temperature (default on, can disable;
+     // night = lantern-lit indigo surfaces, day = cream parchment).
+@@ -723,6 +728,10 @@ window.PetApp = window.PetApp || {};
+     let volumeKeyStateUnsub = null;
+     let volumeReactError = '';
+     let volumeReactSeq = 0;
++    let globalInputUnsub = null;
++    let globalInputStateUnsub = null;
++    const inputBus = (window.PetApp && window.PetApp.inputEvents)
++      ? window.PetApp.inputEvents.createBus() : null;
+ 
+     const pet = {
+       x: Math.max(140, window.innerWidth * 0.72),
+@@ -2728,6 +2737,52 @@ window.PetApp = window.PetApp || {};
+       emitPetEvent('sys.volume.change', { kind: typeof kind === 'string' ? kind : 'change' });
+     }
+ 
++    // R50: global input events arrive pre-sanitized (key = timestamp
++    // only). The bus re-sanitizes and tracks typing rhythm; the
++    // reaction vocabulary decides, quiet/nap/drag suppress here and
++    // again in the director (defense in depth, never wake from nap).
++    function handleGlobalInput(raw) {
++      if (!started || !globalInputEnabled || document.hidden || !inputBus) return;
++      const ev = inputBus.emit(raw);
++      if (!ev) return;
++      const api = window.PetApp.inputEvents;
++      const reaction = api.reactionFor(ev, {
++        quiet: quietMode,
++        napping: pet.state === 'nap',
++        dragging: pet.isDragging || pet.isLifted,
++        rhythmTier: ev.rhythmTier
++      });
++      if (!reaction) return;
++      pet.idleTime = 0;
++      emitPetEvent('input.reaction', { reaction, rhythmTier: ev.rhythmTier || null });
++      wakeLoopNow();
++    }
++
++    function syncElectronGlobalInput(flag) {
++      if (!IS_ELECTRON || !window.desktopPet || typeof window.desktopPet.setGlobalInputEnabled !== 'function') {
++        return Promise.resolve({ ok: false, enabled: false, available: false, error: 'no-shell-bridge' });
++      }
++      return Promise.resolve(window.desktopPet.setGlobalInputEnabled(Boolean(flag)))
++        .then((res) => {
++          if (res && typeof res.available === 'boolean') globalInputAvailable = res.available;
++          globalInputError = (res && res.error) ? String(res.error) : '';
++          return res || { ok: false, enabled: false, available: false };
++        })
++        .catch(() => ({ ok: false, enabled: false, available: false, error: 'ipc-failed' }));
++    }
++
++    // First-run disclosure (default ON must never be silent): one
++    // bubble, once, with the trust line and where to turn it off.
++    function maybeGlobalInputDisclosure() {
++      if (!IS_ELECTRON || !globalInputEnabled) return;
++      if (storage.get('globalInputDisclosed', false)) return;
++      storage.set('globalInputDisclosed', true);
++      setTimeout(() => {
++        if (!started || quietMode) return;
++        say('我会数你打字的节奏跟着拍爪——永不读你按了哪个键，本地处理。设置里可关。', 5200, true);
++      }, 6000);
++    }
++
+ 
+     const CONFETTI_COLORS = ['#f6c945', '#f07d3c', '#ff9f43', '#ffe57f'];
+ 
+@@ -6349,6 +6404,19 @@ window.PetApp = window.PetApp || {};
+           return { ok: true, enabled: true };
+         });
+       },
++      getGlobalInputEnabled() { return globalInputEnabled; },
++      getGlobalInputError() { return globalInputError; },
++      getGlobalInputAvailable() { return globalInputAvailable; },
++      setGlobalInputEnabled(flag) {
++        globalInputEnabled = Boolean(flag);
++        storage.set('globalInputEnabled', globalInputEnabled);
++        emitPrefChange();
++        if (!IS_ELECTRON) return Promise.resolve({ ok: false, enabled: globalInputEnabled, available: false });
++        return syncElectronGlobalInput(globalInputEnabled).then((res) => {
++          emitPrefChange();
++          return res;
++        });
++      },
+       getUpdateInfo() { return Object.assign({}, updateState); },
+       checkForUpdate,
+       applyUpdate,
+@@ -6599,6 +6667,24 @@ window.PetApp = window.PetApp || {};
+             // rollback path (old shell / keys now taken => switch off).
+             api.setVolumeReactEnabled(true);
+           }
++          // R50 global input: subscribe + sync preference (default ON).
++          // Old shell without the bridge: mark unavailable, stay quiet.
++          if (typeof window.desktopPet.onGlobalInput === 'function') {
++            globalInputUnsub = window.desktopPet.onGlobalInput(handleGlobalInput);
++            if (typeof window.desktopPet.onGlobalInputState === 'function') {
++              globalInputStateUnsub = window.desktopPet.onGlobalInputState((st) => {
++                if (!st) return;
++                if (typeof st.available === 'boolean') globalInputAvailable = st.available;
++                globalInputError = st.error ? String(st.error) : '';
++                emitPrefChange();
++              });
++            }
++            syncElectronGlobalInput(globalInputEnabled).then(() => emitPrefChange());
++            maybeGlobalInputDisclosure();
++          } else {
++            globalInputAvailable = false;
++            globalInputError = '当前桌面壳版本过旧，不支持全局输入反应，请下载新版 EXE';
++          }
+         }
+         // R5 status hook wiring: external events (main-process loopback
+         // server, opt-in), agent clear, wake signal, network online/offline.
+@@ -6725,6 +6811,17 @@ window.PetApp = window.PetApp || {};
+         if (IS_ELECTRON && volumeReactEnabled) {
+           syncElectronVolumeKeys(false);
+         }
++        if (typeof globalInputUnsub === 'function') {
++          globalInputUnsub();
++          globalInputUnsub = null;
++        }
++        if (typeof globalInputStateUnsub === 'function') {
++          globalInputStateUnsub();
++          globalInputStateUnsub = null;
++        }
++        if (IS_ELECTRON && globalInputEnabled) {
++          syncElectronGlobalInput(false);
++        }
+         dailyGreetingPending = false;
+         dailyGreetingRetries = 0;
+         dailyGreetingSession = null;
+diff --git a/web/engine/save-vault.js b/web/engine/save-vault.js
+index 0f6d973..3b4d0d8 100644
+--- a/web/engine/save-vault.js
++++ b/web/engine/save-vault.js
+@@ -143,6 +143,7 @@
+     Object.freeze({ id: 'prefs', label: '偏好与陪伴记录', keys: Object.freeze([
+       'quietMode', 'followCursorEnabled', 'dayNightEnabled', 'seasonEnv.v1',
+       'seasonEnv.lastHolidayGreet', 'hourlyChimeEnabled', 'volumeReactEnabled',
++      'globalInputEnabled', 'globalInputDisclosed',
+       'autoHotUpdate', 'sfx.v1', 'muted', 'shortcuts.v1', 'shortcutsEnabled.v1',
+       'firstRun.v1', 'onboardingDoneSteps', 'hasSeenOnboarding',
+       'dailyGreetingFirstDate', 'dailyGreetingLastOpenDate',
+diff --git a/web/index.html b/web/index.html
+index 28e7838..84756a5 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -3,10 +3,10 @@
+ <head>
+   <meta charset="UTF-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-  <meta name="app-version" content="20261228-003000" />
++  <meta name="app-version" content="20261228-004500" />
+   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://dango-pet-license.hongtaoyu94.workers.dev https://dango-pet.hongtaoyu94.workers.dev; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';" />
+   <title>像素桌宠 · 团子</title>
+-  <link rel="stylesheet" href="css/style.css?v=20261228-003000" />
++  <link rel="stylesheet" href="css/style.css?v=20261228-004500" />
+ </head>
+ <body>
+   <noscript>
+@@ -80,85 +80,85 @@
+ 
+   <!-- Core Engine (health-log first: window error handlers must exist
+        before any other module can throw; R25 crash recovery) -->
+-  <script src="engine/health-log.js?v=20261228-003000"></script>
+-  <script src="engine/i18n.js?v=20261228-003000"></script>
+-  <script src="engine/a11y-announcer.js?v=20261228-003000"></script>
+-  <script src="data/i18n-en.js?v=20261228-003000"></script>
+-  <script src="data/i18n-de.js?v=20261228-003000"></script>
+-  <script src="engine/storage.js?v=20261228-003000"></script>
+-  <script src="engine/commerce.js?v=20261228-003000"></script>
+-  <script src="engine/icon-set.js?v=20261228-003000"></script>
+-  <script src="engine/storybook-finish.js?v=20261228-003000"></script>
+-  <script src="engine/license.js?v=20261228-003000"></script>
+-  <script src="engine/audio.js?v=20261228-003000"></script>
+-  <script src="engine/perf-budget.js?v=20261228-003000"></script>
+-  <script src="engine/display-layout.js?v=20261228-003000"></script>
+-  <script src="engine/first-run.js?v=20261228-003000"></script>
+-  <script src="engine/save-vault.js?v=20261228-003000"></script>
+-  <script src="engine/sprite-anchors.js?v=20261228-003000"></script>
+-  <script src="engine/pseudo-rig.js?v=20261228-003000"></script>
+-  <script src="engine/sprite-maps.js?v=20261228-003000"></script>
+-  <script src="engine/sprite-renderer.js?v=20261228-003000"></script>
++  <script src="engine/health-log.js?v=20261228-004500"></script>
++  <script src="engine/i18n.js?v=20261228-004500"></script>
++  <script src="engine/a11y-announcer.js?v=20261228-004500"></script>
++  <script src="data/i18n-en.js?v=20261228-004500"></script>
++  <script src="data/i18n-de.js?v=20261228-004500"></script>
++  <script src="engine/storage.js?v=20261228-004500"></script>
++  <script src="engine/commerce.js?v=20261228-004500"></script>
++  <script src="engine/icon-set.js?v=20261228-004500"></script>
++  <script src="engine/storybook-finish.js?v=20261228-004500"></script>
++  <script src="engine/license.js?v=20261228-004500"></script>
++  <script src="engine/audio.js?v=20261228-004500"></script>
++  <script src="engine/perf-budget.js?v=20261228-004500"></script>
++  <script src="engine/display-layout.js?v=20261228-004500"></script>
++  <script src="engine/first-run.js?v=20261228-004500"></script>
++  <script src="engine/save-vault.js?v=20261228-004500"></script>
++  <script src="engine/sprite-anchors.js?v=20261228-004500"></script>
++  <script src="engine/pseudo-rig.js?v=20261228-004500"></script>
++  <script src="engine/sprite-maps.js?v=20261228-004500"></script>
++  <script src="engine/sprite-renderer.js?v=20261228-004500"></script>
+ 
+   <!-- Official Original Characters Only (Zero Copyright Risk) -->
+-  <script src="characters/registry.js?v=20261228-003000"></script>
+-  <script src="characters/cowboy-panda.js?v=20261228-003000"></script>
+-  <script src="characters/pixel-cat/character.js?v=20261228-003000"></script>
++  <script src="characters/registry.js?v=20261228-004500"></script>
++  <script src="characters/cowboy-panda.js?v=20261228-004500"></script>
++  <script src="characters/pixel-cat/character.js?v=20261228-004500"></script>
+   <!-- Optional self-use character (lilith) is loaded by app.js only when
+        present; release builds/deployments exclude it (P0-5). -->
+ 
+   <!-- Tool Plugins -->
+-  <script src="tools/registry.js?v=20261228-003000"></script>
+-  <script src="tools/pomodoro.js?v=20261228-003000"></script>
+-  <script src="tools/water.js?v=20261228-003000"></script>
+-  <script src="tools/todo.js?v=20261228-003000"></script>
+-  <script src="tools/wardrobe.js?v=20261228-003000"></script>
+-  <script src="tools/town.js?v=20261228-003000"></script>
+-  <script src="tools/status-hook.js?v=20261228-003000"></script>
+-  <script src="tools/duo-station.js?v=20261228-003000"></script>
+-  <script src="tools/mischief.js?v=20261228-003000"></script>
+-  <script src="tools/post-office.js?v=20261228-003000"></script>
+-  <script src="tools/importer.js?v=20261228-003000"></script>
+-  <script src="tools/guide-ui.js?v=20261228-003000"></script>
+-  <script src="tools/settings-care.js?v=20261228-003000"></script>
++  <script src="tools/registry.js?v=20261228-004500"></script>
++  <script src="tools/pomodoro.js?v=20261228-004500"></script>
++  <script src="tools/water.js?v=20261228-004500"></script>
++  <script src="tools/todo.js?v=20261228-004500"></script>
++  <script src="tools/wardrobe.js?v=20261228-004500"></script>
++  <script src="tools/town.js?v=20261228-004500"></script>
++  <script src="tools/status-hook.js?v=20261228-004500"></script>
++  <script src="tools/duo-station.js?v=20261228-004500"></script>
++  <script src="tools/mischief.js?v=20261228-004500"></script>
++  <script src="tools/post-office.js?v=20261228-004500"></script>
++  <script src="tools/importer.js?v=20261228-004500"></script>
++  <script src="tools/guide-ui.js?v=20261228-004500"></script>
++  <script src="tools/settings-care.js?v=20261228-004500"></script>
+ 
+   <!-- Pet Engine & App Entry -->
+-  <script src="engine/input-events.js?v=20261228-003000"></script>
+-  <script src="engine/cursor-follow.js?v=20261228-003000"></script>
+-  <script src="engine/secondary-motion.js?v=20261228-003000"></script>
+-  <script src="engine/spatial-play.js?v=20261228-003000"></script>
+-  <script src="engine/expression.js?v=20261228-003000"></script>
+-  <script src="engine/action-director.js?v=20261228-003000"></script>
+-  <script src="engine/condition-dsl.js?v=20261228-003000"></script>
+-  <script src="engine/behavior-validator.js?v=20261228-003000"></script>
+-  <script src="engine/behavior-engine.js?v=20261228-003000"></script>
+-  <script src="data/dialogue-pools.js?v=20261228-003000"></script>
+-  <script src="data/behaviors-base.js?v=20261228-003000"></script>
+-  <script src="engine/town-catalog.js?v=20261228-003000"></script>
+-  <script src="engine/town-journal.js?v=20261228-003000"></script>
+-  <script src="engine/town-engine.js?v=20261228-003000"></script>
+-  <script src="engine/status-state-machine.js?v=20261228-003000"></script>
+-  <script src="data/duo-scripts.js?v=20261228-003000"></script>
+-  <script src="data/duo-dialogue.js?v=20261228-003000"></script>
+-  <script src="engine/duo-engine.js?v=20261228-003000"></script>
+-  <script src="engine/season-env.js?v=20261228-003000"></script>
+-  <script src="data/season-dialogue.js?v=20261228-003000"></script>
+-  <script src="data/dialogue-expansion.js?v=20261228-003000"></script>
+-  <script src="data/dialogue-en.js?v=20261228-003000"></script>
+-  <script src="data/dialogue-de.js?v=20261228-003000"></script>
+-  <script src="data/content-en.js?v=20261228-003000"></script>
+-  <script src="data/content-de.js?v=20261228-003000"></script>
+-  <script src="data/mischief-dialogue.js?v=20261228-003000"></script>
+-  <script src="engine/mischief-engine.js?v=20261228-003000"></script>
+-  <script src="engine/pet-pack.js?v=20261228-003000"></script>
+-  <script src="engine/share-card.js?v=20261228-003000"></script>
+-  <script src="engine/gif-encoder.js?v=20261228-003000"></script>
+-  <script src="engine/pet-helpers.js?v=20261228-003000"></script>
+-  <script src="engine/fx-sprites.js?v=20261228-003000"></script>
+-  <script src="engine/menu-bubble.js?v=20261228-003000"></script>
+-  <script src="engine/hot-update.js?v=20261228-003000"></script>
+-  <script src="engine/pack-host.js?v=20261228-003000"></script>
+-  <script src="engine/pet-engine.js?v=20261228-003000"></script>
+-  <script src="app.js?v=20261228-003000"></script>
++  <script src="engine/input-events.js?v=20261228-004500"></script>
++  <script src="engine/cursor-follow.js?v=20261228-004500"></script>
++  <script src="engine/secondary-motion.js?v=20261228-004500"></script>
++  <script src="engine/spatial-play.js?v=20261228-004500"></script>
++  <script src="engine/expression.js?v=20261228-004500"></script>
++  <script src="engine/action-director.js?v=20261228-004500"></script>
++  <script src="engine/condition-dsl.js?v=20261228-004500"></script>
++  <script src="engine/behavior-validator.js?v=20261228-004500"></script>
++  <script src="engine/behavior-engine.js?v=20261228-004500"></script>
++  <script src="data/dialogue-pools.js?v=20261228-004500"></script>
++  <script src="data/behaviors-base.js?v=20261228-004500"></script>
++  <script src="engine/town-catalog.js?v=20261228-004500"></script>
++  <script src="engine/town-journal.js?v=20261228-004500"></script>
++  <script src="engine/town-engine.js?v=20261228-004500"></script>
++  <script src="engine/status-state-machine.js?v=20261228-004500"></script>
++  <script src="data/duo-scripts.js?v=20261228-004500"></script>
++  <script src="data/duo-dialogue.js?v=20261228-004500"></script>
++  <script src="engine/duo-engine.js?v=20261228-004500"></script>
++  <script src="engine/season-env.js?v=20261228-004500"></script>
++  <script src="data/season-dialogue.js?v=20261228-004500"></script>
++  <script src="data/dialogue-expansion.js?v=20261228-004500"></script>
++  <script src="data/dialogue-en.js?v=20261228-004500"></script>
++  <script src="data/dialogue-de.js?v=20261228-004500"></script>
++  <script src="data/content-en.js?v=20261228-004500"></script>
++  <script src="data/content-de.js?v=20261228-004500"></script>
++  <script src="data/mischief-dialogue.js?v=20261228-004500"></script>
++  <script src="engine/mischief-engine.js?v=20261228-004500"></script>
++  <script src="engine/pet-pack.js?v=20261228-004500"></script>
++  <script src="engine/share-card.js?v=20261228-004500"></script>
++  <script src="engine/gif-encoder.js?v=20261228-004500"></script>
++  <script src="engine/pet-helpers.js?v=20261228-004500"></script>
++  <script src="engine/fx-sprites.js?v=20261228-004500"></script>
++  <script src="engine/menu-bubble.js?v=20261228-004500"></script>
++  <script src="engine/hot-update.js?v=20261228-004500"></script>
++  <script src="engine/pack-host.js?v=20261228-004500"></script>
++  <script src="engine/pet-engine.js?v=20261228-004500"></script>
++  <script src="app.js?v=20261228-004500"></script>
+ </body>
+ </html>
+diff --git a/web/tools/wardrobe.js b/web/tools/wardrobe.js
+index 07b3454..b36143c 100644
+--- a/web/tools/wardrobe.js
++++ b/web/tools/wardrobe.js
+@@ -90,6 +90,7 @@ window.PetApp.tools.register({
+         <button class="acc-toggle" id="btn-pref-chime" title="默认关闭；开启后每个整点敲小钟报时，安静勿扰时自动静音不补演">整点报时: 关</button>
+         <button class="acc-toggle" id="btn-pref-follow" title="默认关闭；开启后团子会走到光标附近待着，不遮挡点击位置">跟随光标: 关</button>
+         <button class="acc-toggle" id="btn-pref-volkeys" title="默认关闭；开启后按系统音量键时宠物竖耳叫一声（Windows 下可能拦截系统音量键，请实机确认）">音量键反应: 关</button>
++        <button class="acc-toggle" id="btn-pref-globalinput" title="默认开启；团子数你打字/点击/滚轮的节奏跟着拍爪——永不读你按了哪个键，本地处理，不联网不保存">全局输入反应: 开</button>
+         <button class="acc-toggle" id="btn-pref-daynight" title="开启后工具箱与气泡随时间切换奶油纸昼色与夜巡蓝灯火色；关闭则常驻昼色">昼夜色温: 开</button>
+         <button class="acc-toggle" id="btn-pref-season" title="四季环境粒子（春花瓣/夏萤火/秋落叶/冬雪）、节日小道具与夜间马灯；安静勿扰与减少动态效果时自动抑制">季节环境: 开</button>
+         <button class="acc-toggle" id="btn-pref-weather" title="小镇天气：自动=按季节与日期本地推导（非实时天气、不联网），也可手动指定晴/多云/雨/雪">小镇天气: 自动</button>
+@@ -188,6 +189,7 @@ window.PetApp.tools.register({
+     const btnPrefQuiet = container.querySelector('#btn-pref-quiet');
+     const btnPrefChime = container.querySelector('#btn-pref-chime');
+     const btnPrefVolKeys = container.querySelector('#btn-pref-volkeys');
++    const btnPrefGlobalInput = container.querySelector('#btn-pref-globalinput');
+     const btnPrefFollow = container.querySelector('#btn-pref-follow');
+     const cursorDiagEl = container.querySelector('#cursor-diagnostics');
+     const btnPrefAutoUpd = container.querySelector('#btn-pref-autoupd');
+@@ -503,6 +505,18 @@ window.PetApp.tools.register({
+             '音效音量: ' + Math.round(sfx.volume * 100) + '%');
+         }
+       }
++      if (btnPrefGlobalInput) {
++        const giOn = typeof api.getGlobalInputEnabled === 'function' ? api.getGlobalInputEnabled() : true;
++        const giAvail = typeof api.getGlobalInputAvailable === 'function' ? api.getGlobalInputAvailable() : null;
++        const giErr = typeof api.getGlobalInputError === 'function' ? api.getGlobalInputError() : '';
++        btnPrefGlobalInput.classList.toggle('on', isElectronShell && giOn && giAvail !== false);
++        btnPrefGlobalInput.disabled = !isElectronShell;
++        btnPrefGlobalInput.title = giErr || '团子数你打字/点击/滚轮的节奏跟着拍爪——永不读你按了哪个键，本地处理，不联网不保存';
++        setPrefLabel(btnPrefGlobalInput, 'paw', !isElectronShell
++          ? '全局输入反应: 仅桌面'
++          : (!giOn ? '全局输入反应: 关'
++            : (giAvail === false ? '全局输入反应: 不可用' : '全局输入反应: 开')));
++      }
+       if (btnPrefFollow) {
+         const followOn = typeof api.getFollowCursorEnabled === 'function' && api.getFollowCursorEnabled();
+         btnPrefFollow.classList.toggle('on', followOn);
+@@ -957,6 +971,16 @@ window.PetApp.tools.register({
+       });
+     }
+ 
++    if (btnPrefGlobalInput) {
++      btnPrefGlobalInput.addEventListener('click', () => {
++        if (typeof api.setGlobalInputEnabled !== 'function') return;
++        const p = api.setGlobalInputEnabled(!api.getGlobalInputEnabled());
++        api.audio.pop();
++        renderPrefs();
++        if (p && typeof p.then === 'function') p.then(() => renderPrefs());
++      });
++    }
++
+     if (btnPrefSfx) {
+       btnPrefSfx.addEventListener('click', () => {
+         if (!api.audio || typeof api.audio.setEnabled !== 'function') return;
+diff --git a/web/version.json b/web/version.json
+index e475e7b..523f4e8 100644
+--- a/web/version.json
++++ b/web/version.json
+@@ -1 +1 @@
+-{"version":"20261228-003000","note":"v1.2.0 R49 Cat-Cursor minimal: pet-only default, slim right-click menu, input-events layer","updatedAt":"2026-12-28T00:30:00+01:00","minShellVersion":"1.0.1","indexSha256":"457eab55e22ee52020e7a678ed7835a5e0f38b4241185c9495a339aeb15e2fcc","files":{"app.js":"ccfbc8e0cec189bdfa12d4cd26e2ac66b3778689ba65ec54a0e67518aab45fb3","characters/cowboy-panda.js":"a436ba3d43178158c6260b2c27903f7c5e67b22971d99b77bb86f10b0e6b047f","characters/pixel-cat/character.js":"27882d0868040ae8ef0ffee17882a98586d46c2bf0d992c36ab043d15c47a700","characters/pixel-cat/sheet.png":"3ec95cc0196223423ac1b1fc2bcf601949c7a1f66637a35601fddae3f409c25d","characters/registry.js":"226bd8b280ff82a8d9ae42dbf69caf3efb803ff1917fe5da15c921f966c75c41","css/style.css":"2cffb2ad8100522e3628a9e3b0ec3ba23923db8bb8636bc7efd098c217eed193","data/behaviors-base.js":"713685ef4cf4a2ed3e162c49df9c74b3bceaf8d84fcdae6fb894f2754e877c3f","data/content-de.js":"351c35576c9b8f3bd52014ae2c6ddb0447b47ebb17f207aa7affd192f87d17ac","data/content-en.js":"5d686385c9b8c2d66f0e64c9e2a59d3702b68859823ac3331cb5f713eaa2c4cb","data/dialogue-de.js":"d6539a60593613f0d904050e440ec2695a465902af39defdcf51bc07039b7dca","data/dialogue-en.js":"1b77d2eba6a35f7bf4440f13af12910aaf9591fd9c63616ceb1f586d288819e6","data/dialogue-expansion.js":"ffa0d3de68e56a2ce19f7fcefd12cba7063446807a1090dd046e4c2fd13d20b5","data/dialogue-pools.js":"948265eb3856c8e4bda4b15be6e28ca4da3d5e76cf8b4bc6db7ef7cf4e4e8e00","data/duo-dialogue.js":"3603ecf6f09e0697d7219caf40c23225fb5819748819849fbe99121e9c4f9dc0","data/duo-scripts.js":"465dfae95edfab4ce5b8b5430ce4adf4caaf34b0a5b248e98ddd0fa2c40207ac","data/i18n-de.js":"5bd183b40e1983e869e43bf3e9cc7f0cbcdc408c8748059005fa18a05e7de762","data/i18n-en.js":"36647c4f41635dcec198b2d0506f55e5d7b640f87c06afebe06de62ecd0b17d1","data/mischief-dialogue.js":"b13c055f19d4158248e225add784a048979ee75617f21930fd8fcb766c60b0e3","data/season-dialogue.js":"7986354f71dbf04bebf479f9754a91dbdf26f0b13b58ea401853d5ca954251fc","engine/a11y-announcer.js":"47e7dd63c9a141dc7217c6f11eb3f134d19fc3145aa5e965bb5897975796c7aa","engine/action-director.js":"c4c725f47868c41b0cec6ae84d07f3ba96a7e95bad0bfef0df41dd3b3831a791","engine/audio.js":"3bf41051490d0581b4ba799f6bc8a8a53b7fb7095b62b6f69f45c690ea1717f7","engine/behavior-engine.js":"f331ba1ffca3d5220aeb7b51ef2841e05f7ca2405786c2c02777eda77ce718b4","engine/behavior-validator.js":"a712a523714f6f9446718df8213c41481fbbdef66b1aa9de79efbbd79d8527d7","engine/commerce.js":"c95ce514c08f85b6dc1a491a04d7f54bef86b507e42b10c602e60c2b6b2a262a","engine/condition-dsl.js":"ad27e9a4aa5ae788130e5a6847ae64ef3604afaec17023c7cf4baf8e8b87fc41","engine/cursor-follow.js":"79579d0fcdae4ceffd20866be6a84bf3dfecb172e14f71272e923040f4912a3e","engine/display-layout.js":"f93ee1cd76cf84ca7b12594be66e594be108a484196b4fcc26619a49aee69171","engine/duo-engine.js":"5fe6b2b729bae314e545953c4e9ecf6fe0b179749534c21323bc49a497428f9f","engine/expression.js":"1150410463d9988f5c9368196e73f3bee60286d2095fd6181f55633526d1a3f4","engine/first-run.js":"9b4b38150cfcf92c0a8eea90ea0af7bcf5f229f3779e1c7befa597f87954b71c","engine/fx-sprites.js":"e7a24a8db29ce5e60b354cfe59f2e4cbd6752baf476edb6fd1d117f109c6a713","engine/gif-encoder.js":"36fb1f41ff7b2841a0ff0a91b0b517ea8251801c68e20966d28fc9748f8b2d98","engine/health-log.js":"d1d0b0f716b9c90cfffcf3ac1470391bc6f0e7594013362d7156c2c7fb0555ba","engine/hot-update.js":"fe95ee3720e698debbb2d0a9a0e75f22561c8e5e4b172e6b39be56b313064d4f","engine/i18n.js":"82535f0db4fa207402a338fab39934c6a2d731b8749e117920e83a42dcf31a1e","engine/icon-set.js":"41dea5b59dfe1b480599d13f23dd31af8ff9b1a4ad60657b3aae3561cc9d9f55","engine/input-events.js":"b6dae7a9f51c02ec16bd9598ad845d4161735c97a94f2bae1af87946ffd78c30","engine/license.js":"7de17d56872e10614eed2efa82bb23bdd920acb75fc37a6a136ee48762dd16fb","engine/menu-bubble.js":"56c9ae431b68a974a6346f43aa64005fb212af599bf89e559bcb908112647179","engine/mischief-engine.js":"4aa54e0e79ecfe94558357dc78e6271c8db9026f1bb4805b6bcb617e9c4d1da6","engine/pack-host.js":"d163b82d6dac1002e7ff57d8ed1292cecfe2845d6832c09271bc2909ff7e6ee9","engine/perf-budget.js":"5837e1e50529fb713ce581afc24b61515323a4eb7ee2fdff49932b36e4d5b615","engine/pet-engine.js":"36e5f40fb1dd0cfc1fc2d7035e2a402caec7b2f4fb7a27e3061c6cd12421ed13","engine/pet-helpers.js":"647eb6ab921139bb00d06564454e3b6383d0d09f40fbaca99dd4091441dbcfb8","engine/pet-pack.js":"cb0100ab7b1a820f4cbd191ef90f371ab7beaadff2511e05a81186933d79130d","engine/pseudo-rig.js":"aa6f6255fca5f440a2b7719b3d15f30efbcf845b563f66e75d2c2f3b2d455491","engine/save-vault.js":"f16579c25d9301c38b3e45902e51f5a832edfcb5f9200d272c3551cea1ab7e4f","engine/season-env.js":"c5f750374b7845817a5d4770aaedae9852276e6dcbc47a9d0603d101b09733a8","engine/secondary-motion.js":"95a26c2696ab00430f1590d8901a66145257821f2a028b8611e1de2a5a20abe5","engine/share-card.js":"4daeb1cd795839755b3c723ead20ef25aab8e7ca5d03573593dd27feab833087","engine/spatial-play.js":"fe6342a1ade000ce6803c7d3f8aed3adc2a99d243dd46d19e6d94f50d2103b99","engine/sprite-anchors.js":"ad57f84f786e7b85bfa3f371e0927ce53f7ad44494d08dc6befe5cb377d5dfc1","engine/sprite-maps.js":"1623febc4e69dcb3b698df2958fb4866148933f4feede8eed669f21659eff7d4","engine/sprite-renderer.js":"14057c6f23183fd2506d3b003895b8f2d358c9723fa1a3e836fafdfba7a87462","engine/status-state-machine.js":"1c542a3325b973017ed6c0785e0829b5201a0a9fd7a0be8eaf193b9c63bff9d0","engine/storage.js":"b68af22e070a977d9031d9a148feb8e0bf19339dc589c9df25be489b37706fb3","engine/storybook-finish.js":"669ca0bb963b5eaedd9978838c11bb35d127fe42d21522c7c97e12a9882d1db9","engine/town-catalog.js":"23ac90534194f601c37c5a1a116c71802dbfcdd4757bac2aecb0184950df7a51","engine/town-engine.js":"48e86c2456511f34c7fba970798c87312222cdf910cdb9d976b28248780652c4","engine/town-journal.js":"1472f9d81fd6de91fd42bdc2af66e7296c923ed0b4cd7b9951ee5ac1417dbf96","index.html":"457eab55e22ee52020e7a678ed7835a5e0f38b4241185c9495a339aeb15e2fcc","tools/duo-station.js":"e419587cfdec98f35b4470cd8d932ae405c95e7ad19ca475b00e794120ec88f6","tools/guide-ui.js":"e8ab7359a26587c2b8b4ffacd86d0407800f744dd6e31c9cead30ba410156222","tools/importer.js":"c50bd8d12b772d45ab094d8160b2705d4c53091fa21016d6fce9fb20a7152858","tools/mischief.js":"6e345b5bd5e7c881135c65f9b9784d93b8178c0444aa2bfb54d280bfb33c445a","tools/pomodoro.js":"f4ecd2e820fe0541d0971e7d108811784182eecee83ad5aed428d4d1af170aa0","tools/post-office.js":"cadf8a93935bda9944d153ace758623d5fc232156a3a374ada6950cd6cf68993","tools/registry.js":"c4060acd472ea666a1895158c88f14a6d1c7b0a4917798d65429031b67065b1b","tools/settings-care.js":"13e0814092760bf377618958bdfdaf34a24c79584a5a180eae286546edd375e8","tools/status-hook.js":"00f4db1bcac56cec328a54cfcba1ae4cf276b6ca9b16bb30898dde758118efd7","tools/todo.js":"8899d4f5d7f3251101504a4e6015e5070233e251168b699287d016274b36a94c","tools/town.js":"d456c80c0b588bdb0c2f11420dc3e1f40be24e4b9d0019fd4967c8527beb9e6a","tools/wardrobe.js":"a025a38f8cb76924a6595e5d95a9926b9ad3b5ad527d4f9dd3a342f99a854ca5","tools/water.js":"30f5c7d7f651013fb14406728126330a806fc3c36c4f88125e9117faea6f7c8c"}}
++{"version": "20261228-004500", "note": "v1.2.0 R50 global input hook (uiohook-napi, default on, rhythm only never keycode)", "updatedAt": "2026-12-28T00:45:00+01:00", "minShellVersion": "1.0.1", "indexSha256": "e2ad6e104efc731f4a90dc543cd712e0cc3a0a46b1bad8cec8558e93a35d6797", "files": {"app.js": "ccfbc8e0cec189bdfa12d4cd26e2ac66b3778689ba65ec54a0e67518aab45fb3", "characters/cowboy-panda.js": "b95e8b863214f600f846d777b3a298044044a396966d9374e4350c6f6852ec9f", "characters/pixel-cat/character.js": "27882d0868040ae8ef0ffee17882a98586d46c2bf0d992c36ab043d15c47a700", "characters/pixel-cat/sheet.png": "3ec95cc0196223423ac1b1fc2bcf601949c7a1f66637a35601fddae3f409c25d", "characters/registry.js": "226bd8b280ff82a8d9ae42dbf69caf3efb803ff1917fe5da15c921f966c75c41", "css/style.css": "3f1c14deb92dc15ed1b2ae747877010fd189634487090b1a864f4c499c5075af", "data/behaviors-base.js": "713685ef4cf4a2ed3e162c49df9c74b3bceaf8d84fcdae6fb894f2754e877c3f", "data/content-de.js": "351c35576c9b8f3bd52014ae2c6ddb0447b47ebb17f207aa7affd192f87d17ac", "data/content-en.js": "5d686385c9b8c2d66f0e64c9e2a59d3702b68859823ac3331cb5f713eaa2c4cb", "data/dialogue-de.js": "d6539a60593613f0d904050e440ec2695a465902af39defdcf51bc07039b7dca", "data/dialogue-en.js": "1b77d2eba6a35f7bf4440f13af12910aaf9591fd9c63616ceb1f586d288819e6", "data/dialogue-expansion.js": "ffa0d3de68e56a2ce19f7fcefd12cba7063446807a1090dd046e4c2fd13d20b5", "data/dialogue-pools.js": "948265eb3856c8e4bda4b15be6e28ca4da3d5e76cf8b4bc6db7ef7cf4e4e8e00", "data/duo-dialogue.js": "3603ecf6f09e0697d7219caf40c23225fb5819748819849fbe99121e9c4f9dc0", "data/duo-scripts.js": "465dfae95edfab4ce5b8b5430ce4adf4caaf34b0a5b248e98ddd0fa2c40207ac", "data/i18n-de.js": "5bd183b40e1983e869e43bf3e9cc7f0cbcdc408c8748059005fa18a05e7de762", "data/i18n-en.js": "36647c4f41635dcec198b2d0506f55e5d7b640f87c06afebe06de62ecd0b17d1", "data/mischief-dialogue.js": "b13c055f19d4158248e225add784a048979ee75617f21930fd8fcb766c60b0e3", "data/season-dialogue.js": "7986354f71dbf04bebf479f9754a91dbdf26f0b13b58ea401853d5ca954251fc", "engine/a11y-announcer.js": "47e7dd63c9a141dc7217c6f11eb3f134d19fc3145aa5e965bb5897975796c7aa", "engine/action-director.js": "e1adda37e5b26e5d8a608a1eea9d462e62438ff980e794276113ef590a92c153", "engine/audio.js": "3bf41051490d0581b4ba799f6bc8a8a53b7fb7095b62b6f69f45c690ea1717f7", "engine/behavior-engine.js": "f331ba1ffca3d5220aeb7b51ef2841e05f7ca2405786c2c02777eda77ce718b4", "engine/behavior-validator.js": "a712a523714f6f9446718df8213c41481fbbdef66b1aa9de79efbbd79d8527d7", "engine/commerce.js": "c95ce514c08f85b6dc1a491a04d7f54bef86b507e42b10c602e60c2b6b2a262a", "engine/condition-dsl.js": "ad27e9a4aa5ae788130e5a6847ae64ef3604afaec17023c7cf4baf8e8b87fc41", "engine/cursor-follow.js": "79579d0fcdae4ceffd20866be6a84bf3dfecb172e14f71272e923040f4912a3e", "engine/display-layout.js": "f93ee1cd76cf84ca7b12594be66e594be108a484196b4fcc26619a49aee69171", "engine/duo-engine.js": "5fe6b2b729bae314e545953c4e9ecf6fe0b179749534c21323bc49a497428f9f", "engine/expression.js": "1150410463d9988f5c9368196e73f3bee60286d2095fd6181f55633526d1a3f4", "engine/first-run.js": "9b4b38150cfcf92c0a8eea90ea0af7bcf5f229f3779e1c7befa597f87954b71c", "engine/fx-sprites.js": "e7a24a8db29ce5e60b354cfe59f2e4cbd6752baf476edb6fd1d117f109c6a713", "engine/gif-encoder.js": "36fb1f41ff7b2841a0ff0a91b0b517ea8251801c68e20966d28fc9748f8b2d98", "engine/health-log.js": "d1d0b0f716b9c90cfffcf3ac1470391bc6f0e7594013362d7156c2c7fb0555ba", "engine/hot-update.js": "fe95ee3720e698debbb2d0a9a0e75f22561c8e5e4b172e6b39be56b313064d4f", "engine/i18n.js": "82535f0db4fa207402a338fab39934c6a2d731b8749e117920e83a42dcf31a1e", "engine/icon-set.js": "41dea5b59dfe1b480599d13f23dd31af8ff9b1a4ad60657b3aae3561cc9d9f55", "engine/input-events.js": "b6dae7a9f51c02ec16bd9598ad845d4161735c97a94f2bae1af87946ffd78c30", "engine/license.js": "7de17d56872e10614eed2efa82bb23bdd920acb75fc37a6a136ee48762dd16fb", "engine/menu-bubble.js": "56c9ae431b68a974a6346f43aa64005fb212af599bf89e559bcb908112647179", "engine/mischief-engine.js": "4aa54e0e79ecfe94558357dc78e6271c8db9026f1bb4805b6bcb617e9c4d1da6", "engine/pack-host.js": "d163b82d6dac1002e7ff57d8ed1292cecfe2845d6832c09271bc2909ff7e6ee9", "engine/perf-budget.js": "5837e1e50529fb713ce581afc24b61515323a4eb7ee2fdff49932b36e4d5b615", "engine/pet-engine.js": "d9212911397a74242cf1305c0900bb506cc71937fc8bc73f316ad673b11804f6", "engine/pet-helpers.js": "647eb6ab921139bb00d06564454e3b6383d0d09f40fbaca99dd4091441dbcfb8", "engine/pet-pack.js": "cb0100ab7b1a820f4cbd191ef90f371ab7beaadff2511e05a81186933d79130d", "engine/pseudo-rig.js": "aa6f6255fca5f440a2b7719b3d15f30efbcf845b563f66e75d2c2f3b2d455491", "engine/save-vault.js": "0705906df9a210e0a50f3f1543017196dfa743e4cf372c68a88d4c723442384f", "engine/season-env.js": "c5f750374b7845817a5d4770aaedae9852276e6dcbc47a9d0603d101b09733a8", "engine/secondary-motion.js": "95a26c2696ab00430f1590d8901a66145257821f2a028b8611e1de2a5a20abe5", "engine/share-card.js": "4daeb1cd795839755b3c723ead20ef25aab8e7ca5d03573593dd27feab833087", "engine/spatial-play.js": "fe6342a1ade000ce6803c7d3f8aed3adc2a99d243dd46d19e6d94f50d2103b99", "engine/sprite-anchors.js": "ad57f84f786e7b85bfa3f371e0927ce53f7ad44494d08dc6befe5cb377d5dfc1", "engine/sprite-maps.js": "1623febc4e69dcb3b698df2958fb4866148933f4feede8eed669f21659eff7d4", "engine/sprite-renderer.js": "5f56bc83c40763cb4f86e2f724cdc82ceb58774b8834405e106b280ef3e4ef91", "engine/status-state-machine.js": "1c542a3325b973017ed6c0785e0829b5201a0a9fd7a0be8eaf193b9c63bff9d0", "engine/storage.js": "b68af22e070a977d9031d9a148feb8e0bf19339dc589c9df25be489b37706fb3", "engine/storybook-finish.js": "e2564ecbc3a48b07f905e601f7e3e310c354885693cbcf7055d1363db242e8db", "engine/town-catalog.js": "23ac90534194f601c37c5a1a116c71802dbfcdd4757bac2aecb0184950df7a51", "engine/town-engine.js": "48e86c2456511f34c7fba970798c87312222cdf910cdb9d976b28248780652c4", "engine/town-journal.js": "1472f9d81fd6de91fd42bdc2af66e7296c923ed0b4cd7b9951ee5ac1417dbf96", "index.html": "e2ad6e104efc731f4a90dc543cd712e0cc3a0a46b1bad8cec8558e93a35d6797", "tools/duo-station.js": "e419587cfdec98f35b4470cd8d932ae405c95e7ad19ca475b00e794120ec88f6", "tools/guide-ui.js": "e8ab7359a26587c2b8b4ffacd86d0407800f744dd6e31c9cead30ba410156222", "tools/importer.js": "c50bd8d12b772d45ab094d8160b2705d4c53091fa21016d6fce9fb20a7152858", "tools/mischief.js": "6e345b5bd5e7c881135c65f9b9784d93b8178c0444aa2bfb54d280bfb33c445a", "tools/pomodoro.js": "f4ecd2e820fe0541d0971e7d108811784182eecee83ad5aed428d4d1af170aa0", "tools/post-office.js": "cadf8a93935bda9944d153ace758623d5fc232156a3a374ada6950cd6cf68993", "tools/registry.js": "c4060acd472ea666a1895158c88f14a6d1c7b0a4917798d65429031b67065b1b", "tools/settings-care.js": "13e0814092760bf377618958bdfdaf34a24c79584a5a180eae286546edd375e8", "tools/status-hook.js": "00f4db1bcac56cec328a54cfcba1ae4cf276b6ca9b16bb30898dde758118efd7", "tools/todo.js": "8899d4f5d7f3251101504a4e6015e5070233e251168b699287d016274b36a94c", "tools/town.js": "d456c80c0b588bdb0c2f11420dc3e1f40be24e4b9d0019fd4967c8527beb9e6a", "tools/wardrobe.js": "0423907080e528e2f672ad05eca58a8d2355ef2a7ad086c343c8461f1e0c714a", "tools/water.js": "30f5c7d7f651013fb14406728126330a806fc3c36c4f88125e9117faea6f7c8c"}}
+\ No newline at end of file

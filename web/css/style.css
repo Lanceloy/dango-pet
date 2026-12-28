@@ -38,8 +38,9 @@ html.electron-mode body {
   width: 100vw;
   height: 100vh;
   display: block;
-  image-rendering: pixelated;
+  /* R51: pixelated last so it wins where supported (crisp-edges fallback) */
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 
 /* Speech Bubble */
@@ -4458,3 +4459,8 @@ select:focus-visible, [tabindex]:focus-visible {
   box-shadow: inset 0 0 0 1px var(--surface-paper), inset 0 0 0 3px var(--border-subtle), 0 2px 0 var(--border-subtle);
 }
 @media (prefers-reduced-motion: reduce) { #toolbox-pill { transition: none !important; animation: none !important; } .pill-dot { animation: none !important; } }
+
+/* R49 Cat-Cursor 化: default screen is only the pet. The toolbox
+   pill is opt-in (wardrobe pref showToolboxPill); entry points are
+   right-click pet / tray / Alt+T. */
+#toolbox-pill.pill-hidden { display: none !important; }

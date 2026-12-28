@@ -33,19 +33,14 @@ test('r43: every dialog/menu surface in index.html is in the click-through hit l
   assert.match(engine, /INTERACTIVE_UI_IDS\.map\(\(id\) => document\.getElementById\(id\)\)/);
 });
 
-test('r43: toolbox defaults to five core tabs, rest folded behind 更多', () => {
+test('r57: toolbox tabs flat, no search/pin/chips/more meta-UI', () => {
   const reg = read('web/tools/registry.js');
-  assert.match(reg, /CORE_TAB_IDS = \['pomodoro', 'water', 'todo', 'wardrobe', 'town'\]/);
-  assert.match(reg, /tab-more-btn/);
-  assert.match(reg, /aria-expanded/);
-  assert.match(reg, /toolbox\.moreOpen\.v1/);
-  // Folded tabs hidden for keyboard nav; search ignores fold;
-  // activating a folded tab auto-expands (deep links stay reachable).
-  assert.match(reg, /if \(!shown\.has\(entry\.plugin\.id\)\) entry\.btn\.classList\.add\('hidden'\)/);
-  assert.match(reg, /Search: flat matches, fold state ignored/);
-  assert.match(reg, /moreOpen = true;\s*\n\s*if \(storage\) storage\.set\('toolbox\.moreOpen\.v1', true\)/);
-  // No group captions in the default bar (日常/陪伴/进阶 labels gone).
-  assert.ok(!reg.includes('tab-group-cap'), 'group captions removed');
+  assert.ok(!reg.includes('tab-more-btn'), 'more fold cut');
+  assert.ok(!reg.includes('tab-search-input'), 'tab search cut');
+  assert.ok(!reg.includes('tab-frequent-chip'), 'frequent chips cut');
+  assert.ok(!reg.includes('置顶当前'), 'pin button cut');
+  assert.match(reg, /layoutBar = \(\) => \{/);
+  assert.match(reg, /activateTab\(id\)/); // deep links retained
 });
 
 test('r43: 更多/收起 trilingual entries exist', () => {

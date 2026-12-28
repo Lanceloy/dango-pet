@@ -40,14 +40,14 @@
   // Finish recipe. Radii are fractions of the sprite's longer side so
   // the ink line scales with the pet instead of the window.
   var SPEC = Object.freeze({
-    inkColor: 'rgba(74, 44, 26, 0.62)',
+    inkColor: 'rgba(74, 44, 26, 0.88)',
     inkRadiusRatio: 0.016,
     stickerColor: 'rgba(255, 250, 238, 0.97)',
     stickerRadiusRatio: 0.045,
-    washWarm: 'rgba(255, 183, 102, 0.13)',
-    washCool: 'rgba(96, 120, 168, 0.10)',
+    washWarm: 'rgba(255, 183, 102, 0.07)',
+    washCool: 'rgba(96, 120, 168, 0.05)',
     grainCount: 90,
-    grainAlpha: 0.05,
+    grainAlpha: 0.03,
     dilationSteps: 12
   });
 
@@ -146,6 +146,7 @@
     }
     var c = sc.silCtx;
     c.setTransform(1, 0, 0, 1, 0, 0);
+    c.imageSmoothingEnabled = false; // R51: never bilinear the silhouette
     c.globalCompositeOperation = 'source-over';
     c.clearRect(0, 0, w, h);
     c.drawImage(src, 0, 0, w, h);
@@ -190,9 +191,8 @@
       g.fillStyle = p.dark
         ? 'rgba(90, 58, 34,' + (SPEC.grainAlpha * p.a).toFixed(3) + ')'
         : 'rgba(255, 252, 244,' + (SPEC.grainAlpha * p.a).toFixed(3) + ')';
-      g.beginPath();
-      g.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      g.fill();
+      // R51: square 1px grain, not AA arcs (pixel surface, not paper blur)
+      g.fillRect(Math.round(p.x), Math.round(p.y), 1, 1);
     }
     washCache = { key: key, canvas: c };
     return c;
@@ -214,7 +214,7 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, ow, oh);
-    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingEnabled = false; // R51: smoothing here baked the blur halo
 
     function stamp(color, radius) {
       var sil = tintedSilhouette(src, w, h, color);
@@ -227,10 +227,18 @@
       var rings = radius <= 3.5 ? 1 : 2;
       var offs = dilationOffsets(radius, steps);
       // Two rings (outer + half radius) keep the line solid at corners.
+      // R51: integer stamp offsets (deduped) — fractional cos/sin stamps
+      // with smoothing smeared the ink into a soft halo around every edge.
+      var seen = {};
       for (var ring = 0; ring < rings; ring++) {
         var scale = ring === 0 ? 1 : 0.55;
         for (var i = 0; i < offs.length; i++) {
-          ctx.drawImage(sil, pad + offs[i].x * scale, pad + offs[i].y * scale, w, h);
+          var ox = Math.round(offs[i].x * scale);
+          var oy = Math.round(offs[i].y * scale);
+          var k = ox + ',' + oy;
+          if (seen[k]) continue;
+          seen[k] = 1;
+          ctx.drawImage(sil, pad + ox, pad + oy, w, h);
         }
       }
     }
@@ -253,6 +261,9 @@
   // draw it into ctx at (dx, dy, dw, dh), finish included. Off mode
   // (or any failure) is exactly the old plain drawImage.
   function drawFinishedCanvas(ctx, src, dx, dy, dw, dh) {
+    ctx.imageSmoothingEnabled = false; // R51 full-chain nearest
+    dx = Math.round(dx); dy = Math.round(dy);
+    dw = Math.round(dw); dh = Math.round(dh);
     var mode = currentMode();
     if (mode === 'off' || !src || !src.width) {
       ctx.drawImage(src, dx, dy, dw, dh);
@@ -273,6 +284,9 @@
   // Host entry: one spritesheet frame. Finished frames are cached
   // (static art), keyed by caller-supplied identity + mode.
   function drawFinishedFrame(ctx, img, sx, sy, fw, fh, dx, dy, dw, dh, cacheKey) {
+    ctx.imageSmoothingEnabled = false; // R51 full-chain nearest
+    dx = Math.round(dx); dy = Math.round(dy);
+    dw = Math.round(dw); dh = Math.round(dh);
     var mode = currentMode();
     if (mode === 'off' || !cacheKey) {
       ctx.drawImage(img, sx, sy, fw, fh, dx, dy, dw, dh);
@@ -294,7 +308,7 @@
         var fin = applyFinish(frame, fw * SS, fh * SS, mode);
         var keep = doc.createElement('canvas');
         keep.width = fin.canvas.width; keep.height = fin.canvas.height;
-        keep.getContext('2d').drawImage(fin.canvas, 0, 0);
+        var kctx = keep.getContext('2d'); kctx.imageSmoothingEnabled = false; kctx.drawImage(fin.canvas, 0, 0);
         hit = { canvas: keep, padRatio: fin.pad / (fw * SS) };
         if (frameCache.size >= FRAME_CACHE_CAP) frameCache.clear();
         frameCache.set(key, hit);

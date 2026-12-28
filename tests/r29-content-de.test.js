@@ -139,7 +139,7 @@ test('r29 town letters: all 30 in German dictionary, keys still subset of Englis
   for (const key of Object.keys(deDict.DICT)) {
     assert.ok(key in enDict.DICT, 'de key drifted from en dict: ' + key.slice(0, 24));
   }
-  assert.equal(Object.keys(deDict.DICT).length, 1194); // R30 +323, R31 +61
+  assert.equal(Object.keys(deDict.DICT).length, 1202); // R30 +323, R31 +61
 });
 
 test('r29 wiring: index loads content-de, app swaps German content wholesale', () => {
@@ -178,15 +178,15 @@ test('r29 post-office presets refresh live on locale change, custom text kept', 
 test('r29 docs/help/changelog state the new German scope honestly', () => {
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
-  const item = items[items.length - 13]; // R37 shifted
+  const item = items[items.length - 15]; // R37 shifted
   assert.match(item.zh, /德语内容补全/);
   assert.match(item.zh, /商店与帮助长文仍为中文/);
   const page = read('docs/changelog.html');
   assert.ok(page.includes(item.zh), 'docs changelog mirrors zh verbatim');
   assert.ok(page.includes(item.en), 'docs changelog mirrors en verbatim');
-  assert.equal(items.length, 31); // R42 appended click-through fix // R31
+  assert.equal(items.length, 33); // R42 appended click-through fix // R31
   const readme = read('README.md');
-  assert.match(readme, /1194 条/); // R31
+  assert.match(readme, /1202 条/); // R31
   assert.match(readme, /30 封小镇来信/);
   assert.doesNotMatch(readme, /双人戏、来信与商店仍为中文/);
   const help = read('web/engine/first-run.js');

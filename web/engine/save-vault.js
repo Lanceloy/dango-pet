@@ -135,7 +135,7 @@
       'town.journal', 'town.archive'
     ]) }),
     Object.freeze({ id: 'tools', label: '工具记录', keys: Object.freeze([
-      'todos', 'water', 'pomodoro'
+      'todos', 'todos.archiveVersion', 'water', 'pomodoro'
     ]) }),
     Object.freeze({ id: 'social', label: '角色与宠物包', keys: Object.freeze([
       'customCharacters', 'petPacks.v1', 'duo.state.v1', 'mischief.state.v1'
@@ -143,12 +143,15 @@
     Object.freeze({ id: 'prefs', label: '偏好与陪伴记录', keys: Object.freeze([
       'quietMode', 'followCursorEnabled', 'dayNightEnabled', 'seasonEnv.v1',
       'seasonEnv.lastHolidayGreet', 'hourlyChimeEnabled', 'volumeReactEnabled',
+      'globalInputEnabled', 'globalInputDisclosed',
+      'globalInputFailureDisclosed', 'first60InviteShown',
+      'first60AutostartInviteShown',
       'autoHotUpdate', 'sfx.v1', 'muted', 'shortcuts.v1', 'shortcutsEnabled.v1',
       'firstRun.v1', 'onboardingDoneSteps', 'hasSeenOnboarding',
       'dailyGreetingFirstDate', 'dailyGreetingLastOpenDate',
       'dailyGreetingOpenDays', 'dailyGreetingLastShownDate',
       'dailyGreetingLastMilestone', 'dailyGreetingPendingGap',
-      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1', 'toolbox.moreOpen.v1',
+      'pet.behavior.daily.v1', 'toolbox.pins.v1', 'toolbox.usage.v1', 'toolbox.moreOpen.v1', 'showToolboxPill',
       'statusHook.config', 'statusHook.recentEvents', 'ui.locale.v1',
       'a11y.announce.v1'
     ]) })

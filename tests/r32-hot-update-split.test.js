@@ -166,7 +166,7 @@ test('r32 poller start/stop idempotent, visibility listener cleaned', () => {
   hu.stopAutoUpdatePoller();
 });
 
-test('r32 wiring: load order, registry, aliases, new ceiling 6900', () => {
+test('r32 wiring: load order, registry, aliases, new ceiling 7120', () => {
   const index = read('web/index.html');
   assert.ok(index.indexOf('engine/hot-update.js') > 0);
   assert.ok(index.indexOf('engine/hot-update.js') < index.indexOf('engine/pet-engine.js'),
@@ -180,7 +180,7 @@ test('r32 wiring: load order, registry, aliases, new ceiling 6900', () => {
     'applyUpdate', 'checkForUpdate', 'startAutoUpdatePoller', 'stopAutoUpdatePoller']) {
     assert.match(engine, new RegExp('const ' + alias + ' = hotUpdate\\.' + alias + ';'), alias);
   }
-  assert.ok(engine.split('\n').length - 1 <= 6750, 'pet-engine ceiling 6750 after R41 fourth cut');
+  assert.ok(engine.split('\n').length - 1 <= 7120, 'pet-engine ceiling 7120 after R60/R61 parallel wiring');
   const mod = read('web/engine/hot-update.js');
   assert.ok(mod.split('\n').length - 1 <= 340, 'hot-update stays focused');
   assert.match(mod, /256 \* 1024/, 'manifest cap moved with code');

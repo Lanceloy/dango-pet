@@ -298,7 +298,7 @@ test('r44 copy: no stale in-app-only claims anywhere user-facing', () => {
   assert.match(read('web/tools/settings-care.js'), /网页版没有全局快捷键/);
   assert.match(read('web/tools/settings-care.js'), /当前桌面外壳较旧/);
   const C = require(path.join(ROOT, 'web/engine/commerce.js'));
-  const item = C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 1];
+  const item = C.CHANGELOG[0].items[C.CHANGELOG[0].items.length - 3] // R57 appended after;
   assert.match(item.zh, /全局快捷键真修复/);
   assert.match(item.zh, /需新版桌面外壳/);
   assert.ok(read('docs/changelog.html').includes(item.zh), 'docs changelog synced');

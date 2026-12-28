@@ -8,6 +8,7 @@ const displayLayout = require('./web/engine/display-layout.js');
 const healthLog = require('./web/engine/health-log.js'); // R25 scrub + recovery guard
 const statusHook = require('./status-hook-server.js');
 const shortcutRegistry = require('./shortcut-registry.js');
+const { createGlobalInputHook } = require('./global-input-hook.js');
 
 let mainWindow = null;
 let tray = null;
@@ -42,87 +43,12 @@ let cursorPollSentCount = 0;
 let cursorPollLastDelayMs = cursorFollow.CONFIG.pollIdleMs;
 let cursorSuspended = false;
 
-// Media-key subset for pet volume reaction (opt-in only; renderer defaults to OFF).
-// WARNING (key-swallowing risk): Electron globalShortcut uses Win32 RegisterHotKey / OS global hotkeys,
-// which can intercept and swallow system VolumeUp/VolumeDown/VolumeMute default behavior on Windows/Linux.
-// Must be verified on real hardware; therefore shortcuts are ONLY registered when the user explicitly
-// enables the setting, unregistered immediately when toggled off, and never retried on registration failure.
-const VOLUME_KEY_ACCELS = [
-  { accel: 'VolumeUp', kind: 'up' },
-  { accel: 'VolumeDown', kind: 'down' },
-  { accel: 'VolumeMute', kind: 'mute' }
-];
-const registeredVolumeAccels = new Set();
-// P1-4: user's opt-in intent, remembered across hide/show. Keys are only
-// actually registered while the window is visible and responsive.
-let volumeKeysDesired = false;
-
-function unregisterVolumeKeys() {
-  for (const accel of Array.from(registeredVolumeAccels)) {
-    try {
-      globalShortcut.unregister(accel);
-    } catch (err) {
-      console.warn('[VolumeKeys] Failed to unregister', accel, err && err.message);
-    }
-    registeredVolumeAccels.delete(accel);
-  }
-}
-
-function registerVolumeKeys() {
-  const registered = [];
-  const failed = [];
-  for (const entry of VOLUME_KEY_ACCELS) {
-    if (registeredVolumeAccels.has(entry.accel)) {
-      registered.push(entry.accel);
-      continue;
-    }
-    let ok = false;
-    try {
-      ok = Boolean(globalShortcut.register(entry.accel, () => {
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-          mainWindow.webContents.send('volume-key', entry.kind);
-        }
-      }));
-    } catch (err) {
-      console.warn('[VolumeKeys] Register threw for', entry.accel, err && err.message);
-      ok = false;
-    }
-    if (ok) {
-      registeredVolumeAccels.add(entry.accel);
-      registered.push(entry.accel);
-    } else {
-      console.warn('[VolumeKeys] Failed to register globalShortcut (no retry):', entry.accel);
-      failed.push(entry.accel);
-    }
-  }
-  // P1-13: partial registration is failure, not success.
-  return { ok: failed.length === 0 && registered.length === VOLUME_KEY_ACCELS.length, registered, failed };
-}
-
-function notifyVolumeKeysState(res) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    try {
-      mainWindow.webContents.send('volume-keys-state', {
-        ok: Boolean(res && res.ok),
-        registered: (res && res.registered) || [],
-        failed: (res && res.failed) || []
-      });
-    } catch (_) {}
-  }
-}
-
-// Re-register after show/responsive if the user opted in; report failure to
-// the renderer so its switch can roll back with a reason (P1-4 + P1-13).
-function restoreVolumeKeysIfDesired() {
-  if (!volumeKeysDesired) return;
-  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
-  const res = registerVolumeKeys();
-  if (!res.ok) {
-    unregisterVolumeKeys();
-    volumeKeysDesired = false;
-    notifyVolumeKeysState(res);
-  }
-}
+// R60: volume-key reaction rides the observe-only global input hook
+// (global-input-hook.js recognises VC_VOLUME_* and forwards kind
+// only). The old Electron globalShortcut registration is retired:
+// RegisterHotKey intercepted and swallowed system volume keys, so
+// it could never be default-on. Nothing in this shell registers
+// VolumeUp/VolumeDown/VolumeMute any more.
 
 // R44 global shortcuts (Alt+T toolbox / Alt+Q quiet / Alt+M sound by
 // default, the rest opt-in per row in the wardrobe). The renderer owns
@@ -165,6 +91,39 @@ function resumePetShortcuts() {
   if (shortcutCaptureSuspended) return;
   if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
   notifyShortcutsState(petShortcuts.resume());
+}
+
+// R50 global input hook (uiohook-napi), ON by default per Lance
+// 2026-12-28: the pet reacts to typing/clicking/scrolling anywhere.
+// Events are sanitized in global-input-hook.js before they reach IPC:
+// key = timestamp only (never keycode), mouse = button only, wheel =
+// direction only. Native load failure degrades to hookless running
+// with the reason reported to the renderer settings row. The renderer
+// owns the on/off preference and syncs it via set-global-input-enabled;
+// until it syncs, the shell default is ON.
+let globalInputDesired = true;
+const globalInputHook = createGlobalInputHook({
+  warn: (what, err) => console.warn('[GlobalInput]', what, err),
+  onEvent: (ev) => {
+    if (!globalInputDesired) return;
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    try { mainWindow.webContents.send('global-input', ev); } catch (_) {}
+  }
+});
+function globalInputState() {
+  const st = globalInputHook.status();
+  return { ok: st.available, enabled: globalInputDesired && st.running, available: st.available, running: st.running, error: st.error };
+}
+function notifyGlobalInputState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('global-input-state', globalInputState()); } catch (_) {}
+  }
+}
+function applyGlobalInputDesired() {
+  if (globalInputDesired) globalInputHook.start();
+  else globalInputHook.stop();
+  notifyGlobalInputState();
+  return globalInputState();
 }
 
 function isPlainObject(v) {
@@ -1261,15 +1220,11 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  // Restore click-through & release opt-in volume shortcuts whenever
-  // navigation restarts, the window hides, or the renderer hangs/crashes.
-  // P1-4: media keys must never stay registered while hidden/unresponsive
-  // (they would swallow system volume keys with no pet visible); on
-  // show/responsive they re-register iff the user left the switch on.
+  // Restore click-through whenever navigation restarts, the window
+  // hides, or the renderer hangs/crashes.
   mainWindow.webContents.on('did-start-navigation', () => {
     statusRendererReady = false;
     setWindowIgnoreMouse(mainWindow, true);
-    unregisterVolumeKeys();
     // Reload: release pet shortcuts until the new renderer syncs its
     // desired state (an old web build that never syncs stays clean).
     shortcutCaptureSuspended = false;
@@ -1277,7 +1232,6 @@ function createWindow() {
   });
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     setWindowIgnoreMouse(mainWindow, true);
-    unregisterVolumeKeys();
     shortcutCaptureSuspended = false;
     suspendPetShortcuts('renderer-gone');
     const reason = (details && details.reason) || 'unknown';
@@ -1285,7 +1239,6 @@ function createWindow() {
   });
   mainWindow.on('unresponsive', () => {
     setWindowIgnoreMouse(mainWindow, true);
-    unregisterVolumeKeys();
     suspendPetShortcuts('unresponsive');
     writeHealthLog('warn', 'recovery', 'renderer unresponsive; watching 15s');
     // A GC pause or a heavy GIF encode can trip 'unresponsive' briefly;
@@ -1298,23 +1251,20 @@ function createWindow() {
   });
   mainWindow.on('responsive', () => {
     if (unresponsiveTimer) { clearTimeout(unresponsiveTimer); unresponsiveTimer = null; }
-    restoreVolumeKeysIfDesired();
     resumePetShortcuts();
   });
   mainWindow.on('hide', () => {
     setWindowIgnoreMouse(mainWindow, true);
-    unregisterVolumeKeys();
     // Hidden pet = no global keys held hostage; tray/second-instance
     // brings it back and 'show' re-registers the desired set.
     suspendPetShortcuts('hidden');
   });
-  mainWindow.on('show', () => { restoreVolumeKeysIfDesired(); resumePetShortcuts(); cursorLastMoveAt = Date.now(); scheduleCursorPoll(cursorFollow.CONFIG.pollActiveMs); });
+  mainWindow.on('show', () => { resumePetShortcuts(); cursorLastMoveAt = Date.now(); scheduleCursorPoll(cursorFollow.CONFIG.pollActiveMs); });
   mainWindow.on('closed', () => {
     if (mouseBlockTimer) {
       clearTimeout(mouseBlockTimer);
       mouseBlockTimer = null;
     }
-    unregisterVolumeKeys();
     petShortcuts.dispose();
     stopCursorPolling();
   });
@@ -1331,15 +1281,30 @@ function sendToPet(channel, payload) {
   }
 }
 
+// R61 autostart: default OFF, never set without the user asking
+// (tray checkbox or Settings toggle, same login item either way).
+// Portable builds run from a temporary unpack dir; register the real
+// portable EXE path.
+function autoLaunchExePath() {
+  return process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+}
+function getAutoLaunch() {
+  try {
+    return Boolean(app.getLoginItemSettings({ path: autoLaunchExePath() }).openAtLogin);
+  } catch (_) { return false; }
+}
+function setAutoLaunch(openAtLogin) {
+  try {
+    app.setLoginItemSettings({ openAtLogin: Boolean(openAtLogin), path: autoLaunchExePath() });
+  } catch (_) {}
+  rebuildTrayMenu();
+  return getAutoLaunch();
+}
+
 function rebuildTrayMenu() {
   if (!tray || (typeof tray.isDestroyed === 'function' && tray.isDestroyed())) return;
 
-  let openAtLogin = false;
-  try {
-    openAtLogin = Boolean(app.getLoginItemSettings({
-      path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
-    }).openAtLogin);
-  } catch (_) {}
+  const openAtLogin = getAutoLaunch();
 
   const contextMenu = Menu.buildFromTemplate([
     {
@@ -1398,11 +1363,7 @@ function rebuildTrayMenu() {
       label: '开机自启',
       type: 'checkbox',
       checked: openAtLogin,
-      click: (item) => {
-        // Portable builds run from a temporary unpack dir; register the real portable EXE path
-        const exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-        app.setLoginItemSettings({ openAtLogin: item.checked, path: exePath });
-      }
+      click: (item) => { setAutoLaunch(item.checked); }
     },
     { type: 'separator' },
     {
@@ -1610,7 +1571,13 @@ function shellInfoFor(event) {
     // R44: this shell registers global shortcuts; older shells omit
     // the flag (and the preload bridge), so the web layer falls back
     // to focused-window keydown and says so in the settings rows.
-    globalShortcuts: true
+    globalShortcuts: true,
+    // R50: this shell can run the global input hook; older shells omit
+    // the flag (and the preload bridge), so the web layer shows the
+    // settings row as desktop-shell-upgrade-required instead of lying.
+    globalInput: true,
+    // R61: Settings can read/write the autostart login item.
+    autoLaunch: true
   };
 }
 
@@ -1655,36 +1622,6 @@ ipcMain.on('notify', (event, payload) => {
   new Notification({ title, body, icon: trayIcon || undefined }).show();
 });
 
-ipcMain.handle('set-volume-keys-enabled', (event, enabled) => {
-  if (!isTrustedIpcSender(event)) return { ok: false, enabled: false, registered: [], failed: [] };
-  if (typeof enabled !== 'boolean') return { ok: false, enabled: false, registered: [], failed: [] };
-  if (!enabled) {
-    volumeKeysDesired = false;
-    unregisterVolumeKeys();
-    return { ok: true, enabled: false, registered: [], failed: [] };
-  }
-  volumeKeysDesired = true;
-  // Hidden window: remember intent, register on show (P1-4). Report ok with
-  // the full accel list as "pending" so the renderer switch stays on.
-  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) {
-    return {
-      ok: true,
-      enabled: true,
-      registered: VOLUME_KEY_ACCELS.map((e) => e.accel),
-      failed: [],
-      pendingShow: true
-    };
-  }
-  const res = registerVolumeKeys();
-  if (!res.ok) {
-    // Partial/total failure: release everything, forget intent (P1-13).
-    unregisterVolumeKeys();
-    volumeKeysDesired = false;
-  }
-  return Object.assign({ enabled: res.ok }, res);
-});
-
-
 // R44: renderer syncs its desired shortcut state (boot, rebind, clear,
 // toggle, reset, capture suspend/resume). Trusted main-frame sender
 // only; the registry re-validates action whitelist + binding format
@@ -1704,6 +1641,30 @@ ipcMain.handle('sync-shortcuts', (event, payload) => {
     reason: shortcutCaptureSuspended ? 'capture' : 'hidden'
   });
   return Object.assign({ ok: true }, status);
+});
+
+// R50: renderer syncs its global-input preference (default ON in the
+// renderer storage; shell also defaults ON until first sync). Trusted
+// main-frame sender only. Returns availability so a missing native
+// module shows as degraded in settings, never as silently-on.
+ipcMain.handle('set-global-input-enabled', (event, enabled) => {
+  if (!isTrustedIpcSender(event)) return { ok: false, enabled: false, available: false, running: false, error: 'untrusted-sender' };
+  if (typeof enabled !== 'boolean') return Object.assign(globalInputState(), { ok: false, error: 'invalid' });
+  globalInputDesired = enabled;
+  return applyGlobalInputDesired();
+});
+
+// R61: Settings autostart toggle shares the tray login item. Trusted
+// main-frame sender only; old shells omit the bridge and the web layer
+// points at the tray instead of pretending.
+ipcMain.handle('get-auto-launch', (event) => {
+  if (!isTrustedIpcSender(event)) return { ok: false, openAtLogin: null };
+  return { ok: true, openAtLogin: getAutoLaunch() };
+});
+ipcMain.handle('set-auto-launch', (event, enabled) => {
+  if (!isTrustedIpcSender(event)) return { ok: false, openAtLogin: null };
+  if (typeof enabled !== 'boolean') return { ok: false, openAtLogin: getAutoLaunch() };
+  return { ok: true, openAtLogin: setAutoLaunch(enabled) };
 });
 
 // R5 status hook IPC (all trusted-sender gated; token never crosses to the
@@ -1910,6 +1871,10 @@ app.whenReady().then(() => {
   } catch (_) {}
   createWindow();
   createTray();
+  // R50: global input hook defaults ON; renderer preference syncs over
+  // IPC right after boot and can turn it off. Load failure is logged
+  // and reported, never fatal.
+  applyGlobalInputDesired();
   if (statusConfig.httpEnabled) {
     // User opted in during a previous session; restore their choice.
     startStatusServer().catch((err) => {
@@ -1919,13 +1884,13 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  try { globalInputHook.stop(); } catch (_) {}
   try { petShortcuts.dispose(); } catch (_) {}
   try {
     globalShortcut.unregisterAll();
   } catch (err) {
     console.warn('[Shortcuts] unregisterAll failed on will-quit:', err && err.message);
   }
-  registeredVolumeAccels.clear();
   statusShuttingDown = true;
   if (statusServer) {
     // Fire-and-forget close; discovery file removal is synchronous below.

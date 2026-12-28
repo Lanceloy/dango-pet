@@ -102,6 +102,7 @@
     spriteRenderer: 'engine/sprite-renderer.js',
     characters: 'characters/registry.js',
     tools: 'tools/registry.js',
+    inputEvents: 'engine/input-events.js',
     secondaryMotion: 'engine/secondary-motion.js',
     spatialPlay: 'engine/spatial-play.js',
     expression: 'engine/expression.js',
@@ -132,6 +133,7 @@
     gifEncoder: 'engine/gif-encoder.js',
     petHelpers: 'engine/pet-helpers.js',
     fxSprites: 'engine/fx-sprites.js',
+    defaultPrefs: 'engine/default-prefs.js',
     menuBubble: 'engine/menu-bubble.js',
     hotUpdate: 'engine/hot-update.js',
     packHost: 'engine/pack-host.js',
@@ -390,11 +392,18 @@
       pillBtn.setAttribute('aria-expanded', String(!panel.classList.contains('hidden')));
     };
 
-    const toggleToolbox = () => {
+    // R60: optional deep-link tab — menu/tray 设置 entry opens on
+    // the wardrobe/settings first screen; plain toggles (pill,
+    // Alt+T) keep the last tab.
+    const toggleToolbox = (tabId) => {
       panel.classList.toggle('hidden');
       syncToolboxExpanded();
       syncMuteIcon(); // wardrobe/volume-key may have changed SFX state
       if (!panel.classList.contains('hidden')) {
+        if (typeof tabId === 'string' && window.PetApp.tools &&
+            typeof window.PetApp.tools.activateTab === 'function') {
+          window.PetApp.tools.activateTab(tabId);
+        }
         requestAnimationFrame(clampPanelPosition);
       } else if (helpOverlay) {
         helpOverlay.classList.add('hidden');
@@ -403,6 +412,8 @@
     window.PetApp.toggleToolbox = toggleToolbox;
 
     syncToolboxExpanded();
+    // R49: pill hidden by default (pet-only screen); opt-in pref.
+    if (storage && storage.get('showToolboxPill', false)) pillBtn.classList.remove('pill-hidden');
     pillBtn.addEventListener('click', toggleToolbox);
     btnClose.addEventListener('click', () => {
       panel.classList.add('hidden');
@@ -489,7 +500,8 @@
     }
 
     if (IS_ELECTRON) {
-      window.desktopPet.onToggleToolbox(toggleToolbox);
+      // Tray 打开工具箱 / 换装 is the same deep link as right-click 设置…
+      window.desktopPet.onToggleToolbox(() => toggleToolbox('wardrobe'));
       window.desktopPet.onResetPet(() => engineApi.resetPetPosition());
       window.desktopPet.onSetScale((s) => engineApi.setScale(s));
     }

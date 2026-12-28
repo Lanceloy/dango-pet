@@ -44,6 +44,8 @@ window.PetApp.tools.register({
     const REST_MIN_SEC = 180;
     const REST_MAX_SEC = 900;
     const SLEEP_GAP_MS = 5 * 60 * 1000;
+    const CLAIMABLE_FOCUS_MS = 30 * 60 * 1000; // R55 E2
+    const ENDAT_TOLERANCE_MS = 60 * 1000; // R55 E1 clock slack
     const VALID_PHASES = ['idle', 'patrolling', 'paused', 'claimable', 'resting'];
 
     const state = {
@@ -54,7 +56,8 @@ window.PetApp.tools.register({
       phase: 'idle',
       restSec: 0,
       timerId: null,
-      lastTickAt: 0
+      lastTickAt: 0,
+      claimableSince: 0
     };
     let lastFocusSent = null;
     let lastRestingSent = null;
@@ -118,7 +121,8 @@ window.PetApp.tools.register({
         running: state.running,
         endAt: state.running ? state.endAt : null,
         phase: state.phase,
-        restSec: state.restSec
+        restSec: state.restSec,
+        claimableSince: state.phase === 'claimable' ? (state.claimableSince || Date.now()) : 0
       });
     };
 
@@ -187,7 +191,10 @@ window.PetApp.tools.register({
       if (customInput) customInput.disabled = lockPresets;
       if (customBtn) customBtn.disabled = lockPresets;
 
-      const shouldFocus = isPatrolling || isClaimable;
+      // R55 E2: unclaimed reward keeps the badge, not focus forever.
+      const claimableFocusAlive = isClaimable &&
+        (!state.claimableSince || (Date.now() - state.claimableSince) < CLAIMABLE_FOCUS_MS);
+      const shouldFocus = isPatrolling || claimableFocusAlive;
       if (lastFocusSent !== shouldFocus) {
         lastFocusSent = shouldFocus;
         api.setFocusMode(shouldFocus);
@@ -232,8 +239,11 @@ window.PetApp.tools.register({
       state.endAt = null;
       state.remainSec = 0;
       state.lastTickAt = 0;
+      state.claimableSince = Date.now(); // R55 E2
       persist();
       render();
+      const focusRelease = setTimeout(() => { if (state.phase === 'claimable') render(); }, CLAIMABLE_FOCUS_MS + 1000);
+      if (focusRelease && typeof focusRelease.unref === 'function') focusRelease.unref();
       if (playChime && !isQuiet() && api.audio && typeof api.audio.alarm === 'function') {
         api.audio.alarm();
       }
@@ -351,6 +361,10 @@ window.PetApp.tools.register({
         }
         state.lastTickAt = now;
         const leftMs = state.endAt - now;
+        if (leftMs > state.totalSec * 1000 + ENDAT_TOLERANCE_MS) { // R55 E1
+          enterClaimable(true);
+          return;
+        }
         if (leftMs <= 0) {
           enterClaimable(true);
           return;
@@ -365,6 +379,10 @@ window.PetApp.tools.register({
       if (state.phase === 'resting') {
         state.lastTickAt = now;
         const leftMs = state.endAt - now;
+        if (leftMs > REST_MAX_SEC * 1000 + ENDAT_TOLERANCE_MS) { // R55 E1
+          endRest(false);
+          return;
+        }
         if (leftMs <= 0) {
           endRest(false);
           return;
@@ -453,8 +471,11 @@ window.PetApp.tools.register({
         state.running = false;
         state.endAt = null;
         state.remainSec = 0;
+        const cs = Number(saved.claimableSince);
+        state.claimableSince = (Number.isFinite(cs) && cs > 0 && cs <= Date.now()) ? cs : Date.now();
       } else if (savedPhase === 'resting') {
-        if (saved.running === true && Number.isFinite(savedEnd) && savedEnd > Date.now()) {
+        if (saved.running === true && Number.isFinite(savedEnd) && savedEnd > Date.now() &&
+            (savedEnd - Date.now()) <= REST_MAX_SEC * 1000 + ENDAT_TOLERANCE_MS) { // R55 E1
           state.phase = 'resting';
           state.running = true;
           state.endAt = savedEnd;
@@ -471,7 +492,7 @@ window.PetApp.tools.register({
         }
       } else if (savedPhase === 'patrolling' && saved.running === true && Number.isFinite(savedEnd) && savedEnd > 0) {
         const leftMs = savedEnd - Date.now();
-        if (leftMs > 0) {
+        if (leftMs > 0 && leftMs <= state.totalSec * 1000 + ENDAT_TOLERANCE_MS) { // R55 E1
           state.phase = 'patrolling';
           state.running = true;
           state.endAt = savedEnd;

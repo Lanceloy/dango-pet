@@ -339,10 +339,10 @@ test('r27 wiring: load order, retry registry, cycle buttons, changelog, ceilings
   assert.match(wardrobe, /Deutsch/);
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG[0].items;
-  assert.equal(items.length, 31); // R42 appended click-through fix // R36 appended German long-tail two
-  assert.match(items[items.length - 15].zh, /小镇说外语/); // R37 shifted
-  assert.match(items[items.length - 15].en, /German as a core-interface subset/);
-  assert.match(items[items.length - 13].zh, /德语内容补全/); // R37 shifted
+  assert.equal(items.length, 33); // R42 appended click-through fix // R36 appended German long-tail two
+  assert.match(items[items.length - 17].zh, /小镇说外语/); // R37 shifted
+  assert.match(items[items.length - 17].en, /German as a core-interface subset/);
+  assert.match(items[items.length - 15].zh, /德语内容补全/); // R37 shifted
   const firstRun = require('../web/engine/first-run.js');
   assert.match(JSON.stringify(firstRun.HELP_SECTIONS), /德语为核心界面（/);
   assert.ok(read('web/engine/pet-engine.js').split('\n').length - 1 <= 7100,

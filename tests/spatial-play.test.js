@@ -386,10 +386,10 @@ test('wiring: script load order, menu summon, module registry', () => {
   // R18: menu labels/dispatch moved to menu-bubble.js (verbatim split).
   const engine = fs.readFileSync(path.join(root, 'web/engine/pet-engine.js'), 'utf8') +
     fs.readFileSync(path.join(root, 'web/engine/menu-bubble.js'), 'utf8');
+  // R49: spatial play is autonomous-only now, no menu summon items.
   for (const label of ['爬墙表演', '坐边晃腿', '召唤风滚草']) {
-    assert.ok(engine.includes(label), `menu item ${label}`);
+    assert.ok(!engine.includes(label), `menu item ${label} removed`);
   }
-  assert.ok(engine.includes("startSpatial('weed', true)"));
   assert.ok(engine.includes('tryAutonomousSpatial'));
   assert.ok(engine.includes('drawPawPrints') && engine.includes('drawTumbleweed'));
   const app = fs.readFileSync(path.join(root, 'web/app.js'), 'utf8');

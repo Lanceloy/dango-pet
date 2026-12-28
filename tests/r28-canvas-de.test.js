@@ -367,13 +367,13 @@ test('r28 wiring: load order, registry, locale plumbing, docs, ceilings', () => 
   assert.ok(pet.split('\n').length - 1 <= 7100, 'pet-engine ceiling held');
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG[0].items;
-  assert.equal(items.length, 31); // R42 appended click-through fix // R36 appended German long-tail two
-  assert.match(items[items.length - 13].zh, /德语内容补全/); // R37 shifted
-  assert.match(items[items.length - 14].en, /German spoken here/); // R37 shifted
-  assert.match(items[items.length - 13].en, /German content completion/);
+  assert.equal(items.length, 33); // R42 appended click-through fix // R36 appended German long-tail two
+  assert.match(items[items.length - 15].zh, /德语内容补全/); // R37 shifted
+  assert.match(items[items.length - 16].en, /German spoken here/); // R37 shifted
+  assert.match(items[items.length - 15].en, /German content completion/);
   const docs = read('docs/changelog.html');
-  assert.ok(docs.includes(items[items.length - 6].zh), 'docs changelog zh synced');
-  assert.ok(docs.includes(items[items.length - 6].en), 'docs changelog en synced');
+  assert.ok(docs.includes(items[items.length - 7].zh), 'docs changelog zh synced');
+  assert.ok(docs.includes(items[items.length - 7].en), 'docs changelog en synced');
   const firstRun = require('../web/engine/first-run.js');
   assert.match(JSON.stringify(firstRun.HELP_SECTIONS), /190 句核心池/); // R29 help reworded
   assert.match(read('README.md'), /190 句核心池/); // R29

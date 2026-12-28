@@ -7,7 +7,6 @@ window.PetApp.tools.register({
 
   mount(container, api) {
     container.innerHTML = `
-      <div id="settings-search-mount"></div>
       <div class="section-label"><span>切换桌宠角色</span><span id="char-count"></span></div>
       <div id="wardrobe-undo-bar" class="wardrobe-undo-bar hidden">
         <span id="wardrobe-undo-text">已删除角色</span>
@@ -17,26 +16,6 @@ window.PetApp.tools.register({
         </span>
       </div>
       <div class="char-list" id="char-list"></div>
-
-      <div id="bond-section" class="bond-box" style="display:none;">
-        <div class="bond-head">
-          <span id="bond-title">心动契约 · Lv.1</span>
-          <span id="bond-value">15 / 100</span>
-        </div>
-        <div class="bond-bar-track">
-          <div class="bond-bar-fill" id="bond-bar-fill" style="width:15%;"></div>
-        </div>
-        <div class="bond-hint" id="bond-hint">单击 / 连点3次 / 摸头 / 投喂 / 右键互动可提升心动值</div>
-      </div>
-
-      <div id="skill-section" class="skill-box" style="display:none;">
-        <div class="skill-head">
-          <span>专属技能 · 十万伏特</span>
-          <span id="skill-state-tag">待命</span>
-        </div>
-        <button class="px-btn thunder-btn" id="btn-thunderbolt-toggle" style="width:100%;">开启十万伏特（点哪电哪）</button>
-        <div class="skill-hint">开启后左键点击或按住拖动屏幕任意位置放电，右键或按 ESC 退出</div>
-      </div>
 
       <div id="acc-section">
         <div class="section-label"><span>当前角色配件</span></div>
@@ -83,22 +62,50 @@ window.PetApp.tools.register({
         <button class="preset-btn" data-scale="1.5">150%</button>
       </div>
 
+      <div class="acc-grid" style="margin-bottom:8px;">
+        <button class="acc-toggle" id="btn-pref-quiet" title="开启后宠物原地安静陪伴，不乱走、不主动弹窗">安静勿扰</button>
+        <button class="acc-toggle" id="btn-pref-sfx" title="程序化像素音效，默认关；开启后互动/完成/落地有轻量像素声，安静勿扰时仍静音">像素音效: 关</button>
+        <button class="acc-toggle" id="btn-pref-follow" title="默认关闭；开启后团子会走到光标附近待着，不遮挡点击位置">跟随光标: 关</button>
+        <button class="acc-toggle" id="btn-pref-lang" title="切换界面语言（中文 / English / Deutsch），英文含台词与内容，德语含核心界面、商店/明信片/帮助中心、换装/设置/导入页与全内容台词">语言: 中文</button>
+      </div>
+      <details class="imp-advanced" id="wardrobe-advanced">
+        <summary class="imp-advanced-summary">高级（偏好 / 契约 / 技能 / 存档 / Pro）</summary>
+      <div id="settings-search-mount"></div>
+      <div id="bond-section" class="bond-box" style="display:none;">
+        <div class="bond-head">
+          <span id="bond-title">心动契约 · Lv.1</span>
+          <span id="bond-value">15 / 100</span>
+        </div>
+        <div class="bond-bar-track">
+          <div class="bond-bar-fill" id="bond-bar-fill" style="width:15%;"></div>
+        </div>
+        <div class="bond-hint" id="bond-hint">单击 / 连点3次 / 摸头 / 投喂 / 右键互动可提升心动值</div>
+      </div>
+
+      <div id="skill-section" class="skill-box" style="display:none;">
+        <div class="skill-head">
+          <span>专属技能 · 十万伏特</span>
+          <span id="skill-state-tag">待命</span>
+        </div>
+        <button class="px-btn thunder-btn" id="btn-thunderbolt-toggle" style="width:100%;">开启十万伏特（点哪电哪）</button>
+        <div class="skill-hint">开启后左键点击或按住拖动屏幕任意位置放电，右键或按 ESC 退出</div>
+      </div>
+
       <div class="section-label"><span>桌面体验偏好</span></div>
       <div class="acc-grid" style="margin-bottom:8px;">
         <button class="acc-toggle" id="btn-pref-shadow" title="开启或关闭脚底的柔和椭圆形阴影">脚底阴影</button>
-        <button class="acc-toggle" id="btn-pref-quiet" title="开启后宠物原地安静陪伴，不乱走、不主动弹窗">安静勿扰</button>
         <button class="acc-toggle" id="btn-pref-chime" title="默认关闭；开启后每个整点敲小钟报时，安静勿扰时自动静音不补演">整点报时: 关</button>
-        <button class="acc-toggle" id="btn-pref-follow" title="默认关闭；开启后团子会走到光标附近待着，不遮挡点击位置">跟随光标: 关</button>
-        <button class="acc-toggle" id="btn-pref-volkeys" title="默认关闭；开启后按系统音量键时宠物竖耳叫一声（Windows 下可能拦截系统音量键，请实机确认）">音量键反应: 关</button>
+        <button class="acc-toggle" id="btn-pref-volkeys" title="默认开启；按系统音量键时团子竖耳回应——只观察不拦截，系统音量照常（随全局输入反应开关）">音量键反应: 开</button>
+        <button class="acc-toggle" id="btn-pref-globalinput" title="默认开启；团子数你打字/点击/滚轮的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应），本地处理，不联网不保存">全局输入反应: 开</button>
+        <button class="acc-toggle" id="btn-pref-hook-replay" title="重看首次启动时那句全局输入反应说明（只计数、不读键位、本地处理）">重看输入反应说明</button>
+        <button class="acc-toggle" id="btn-pref-autostart" title="默认关；开启后开机自动在桌面等你。托盘右键也能开关；安静在右键宠物，退出在右键和托盘里">开机自启: 关</button>
         <button class="acc-toggle" id="btn-pref-daynight" title="开启后工具箱与气泡随时间切换奶油纸昼色与夜巡蓝灯火色；关闭则常驻昼色">昼夜色温: 开</button>
         <button class="acc-toggle" id="btn-pref-season" title="四季环境粒子（春花瓣/夏萤火/秋落叶/冬雪）、节日小道具与夜间马灯；安静勿扰与减少动态效果时自动抑制">季节环境: 开</button>
         <button class="acc-toggle" id="btn-pref-weather" title="小镇天气：自动=按季节与日期本地推导（非实时天气、不联网），也可手动指定晴/多云/雨/雪">小镇天气: 自动</button>
         <button class="acc-toggle" id="btn-pref-seasonpick" title="季节：自动=按本地日期，也可手动锁定春/夏/秋/冬看对应环境">季节: 自动</button>
         <button class="acc-toggle" id="btn-pref-finish" title="角色本体绘本化：暖棕描边+水彩纸纹 / 贴纸白边 / 原像素，帽子尾环橘子识别不变">绘本描边: 绘本</button>
-        <button class="acc-toggle" id="btn-pref-sfx" title="程序化像素音效，默认关；开启后互动/完成/落地有轻量像素声，安静勿扰时仍静音">像素音效: 关</button>
         <button class="acc-toggle" id="btn-pref-sfxvol" title="像素音效音量档位；开启音量键反应后系统音量键也会同步调整">音效音量: 70%</button>
         <button class="acc-toggle full-span" id="btn-pref-autoupd" title="后台每30分钟静默检测云端热更新；开启时会在你空闲时自动无感升级，关闭则仅弹条提醒">空闲自动热更: 开</button>
-        <button class="acc-toggle" id="btn-pref-lang" title="切换界面语言（中文 / English / Deutsch），英文含台词与内容，德语含核心界面、商店/明信片/帮助中心、换装/设置/导入页与全内容台词">语言: 中文</button>
         <button class="acc-toggle" id="btn-pref-announce" title="开启后用 aria-live 播报宠物状态变化（心情/精力/亲密度/休息/任务提醒），默认关；安静勿扰时只播重要提醒">屏幕阅读器播报: 关</button>
       </div>
       <div id="cursor-diagnostics" style="font-size:11px;opacity:.75;margin:2px 0 8px;cursor:pointer;" title="点击刷新光标轮询自检">光标自检：点击刷新</div>
@@ -144,6 +151,7 @@ window.PetApp.tools.register({
         <span id="shell-status" style="cursor:default;">浏览器预览模式</span>
         <button class="icon-btn" id="btn-hot-reload" style="display:none;">↻ 检查更新</button>
       </div>
+      </details>
     `;
 
     // R21: settings search (top) + backup/shortcuts block (above Pro).
@@ -188,6 +196,9 @@ window.PetApp.tools.register({
     const btnPrefQuiet = container.querySelector('#btn-pref-quiet');
     const btnPrefChime = container.querySelector('#btn-pref-chime');
     const btnPrefVolKeys = container.querySelector('#btn-pref-volkeys');
+    const btnPrefGlobalInput = container.querySelector('#btn-pref-globalinput');
+    const btnPrefHookReplay = container.querySelector('#btn-pref-hook-replay');
+    const btnPrefAutostart = container.querySelector('#btn-pref-autostart');
     const btnPrefFollow = container.querySelector('#btn-pref-follow');
     const cursorDiagEl = container.querySelector('#cursor-diagnostics');
     const btnPrefAutoUpd = container.querySelector('#btn-pref-autoupd');
@@ -487,10 +498,10 @@ window.PetApp.tools.register({
         const volErr = typeof api.getVolumeReactError === 'function' ? api.getVolumeReactError() : '';
         btnPrefVolKeys.classList.toggle('on', isElectronShell && volOn);
         btnPrefVolKeys.disabled = !isElectronShell;
-        btnPrefVolKeys.title = volErr || '开启后按系统音量键时团子竖耳回应，并同步调像素音效音量（静音键开关音效）';
+        btnPrefVolKeys.title = volErr || '默认开启；按系统音量键时团子竖耳回应——只观察不拦截，系统音量照常。像素音效已开启时，音量键还会同步调音效档位';
         setPrefLabel(btnPrefVolKeys, 'volume', !isElectronShell
           ? '音量键反应: 仅桌面'
-          : (volOn ? '音量键反应: 开' : (volErr ? '音量键反应: 关（注册失败）' : '音量键反应: 关')));
+          : (volOn ? '音量键反应: 开' : '音量键反应: 关'));
       }
       if (btnPrefSfx && api.audio && typeof api.audio.getSettings === 'function') {
         const sfx = api.audio.getSettings();
@@ -502,6 +513,29 @@ window.PetApp.tools.register({
           setPrefLabel(btnPrefSfxVol, 'volume',
             '音效音量: ' + Math.round(sfx.volume * 100) + '%');
         }
+      }
+      if (btnPrefGlobalInput) {
+        const giOn = typeof api.getGlobalInputEnabled === 'function' ? api.getGlobalInputEnabled() : true;
+        const giAvail = typeof api.getGlobalInputAvailable === 'function' ? api.getGlobalInputAvailable() : null;
+        const giErr = typeof api.getGlobalInputError === 'function' ? api.getGlobalInputError() : '';
+        btnPrefGlobalInput.classList.toggle('on', isElectronShell && giOn && giAvail !== false);
+        btnPrefGlobalInput.disabled = !isElectronShell;
+        btnPrefGlobalInput.title = giErr || '团子数你打字/点击/滚轮的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应），本地处理，不联网不保存';
+        setPrefLabel(btnPrefGlobalInput, 'paw', !isElectronShell
+          ? '全局输入反应: 仅桌面'
+          : (!giOn ? '全局输入反应: 关'
+            : (giAvail === false ? '全局输入反应: 不可用' : '全局输入反应: 开')));
+      }
+      if (btnPrefAutostart) {
+        // R61: null = old shell / not reported yet; point at the tray
+        // instead of showing a state we do not know.
+        const alOn = typeof api.getAutoLaunchOn === 'function' ? api.getAutoLaunchOn() : null;
+        btnPrefAutostart.classList.toggle('on', alOn === true);
+        btnPrefAutostart.disabled = !isElectronShell || alOn === null;
+        setPrefLabel(btnPrefAutostart, 'sun', !isElectronShell
+          ? '开机自启: 仅桌面'
+          : (alOn === null ? '开机自启: 托盘右键可开'
+            : (alOn ? '开机自启: 开' : '开机自启: 关')));
       }
       if (btnPrefFollow) {
         const followOn = typeof api.getFollowCursorEnabled === 'function' && api.getFollowCursorEnabled();
@@ -953,6 +987,33 @@ window.PetApp.tools.register({
         const p = api.setVolumeReactEnabled(!api.getVolumeReactEnabled());
         api.audio.pop();
         renderPrefs();
+        if (p && typeof p.then === 'function') p.then(() => renderPrefs());
+      });
+    }
+
+    if (btnPrefGlobalInput) {
+      btnPrefGlobalInput.addEventListener('click', () => {
+        if (typeof api.setGlobalInputEnabled !== 'function') return;
+        const p = api.setGlobalInputEnabled(!api.getGlobalInputEnabled());
+        api.audio.pop();
+        renderPrefs();
+        if (p && typeof p.then === 'function') p.then(() => renderPrefs());
+      });
+    }
+
+    if (btnPrefHookReplay) {
+      btnPrefHookReplay.addEventListener('click', () => {
+        if (typeof api.replayHookDisclosure === 'function') api.replayHookDisclosure();
+      });
+    }
+
+    if (btnPrefAutostart) {
+      btnPrefAutostart.addEventListener('click', () => {
+        if (typeof api.setAutoLaunch !== 'function') return;
+        const cur = typeof api.getAutoLaunchOn === 'function' ? api.getAutoLaunchOn() : null;
+        if (cur === null) return; // old shell: tray path, label says so
+        const p = api.setAutoLaunch(!cur);
+        api.audio.pop();
         if (p && typeof p.then === 'function') p.then(() => renderPrefs());
       });
     }

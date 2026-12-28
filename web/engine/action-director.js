@@ -110,7 +110,19 @@
     volumeCooldownSec: 0.85,
     pawPatNearRadiusPx: 200,
     pawPatMinDistPx: 28,
-    pawPatCooldownSec: 6.5
+    pawPatCooldownSec: 6.5,
+    // R50 global input reaction (typing/click/scroll anywhere)
+    inputCooldownSec: 0.14,
+    // R59 per-reaction cooldowns (seconds); mirrors input-events
+    // COOLDOWN_MS — vocab budget gates first, director is defense in depth.
+    inputCooldowns: {
+      'type-tap': 0.14, 'type-fast': 0.14, 'type-frantic': 0.14,
+      'typing-stop': 6, 'paw-left': 0.18, 'paw-right': 0.18,
+      'paw-middle': 0.26, 'wheel-up': 0.22, 'wheel-down': 0.22,
+      'volume-meow': 0.85, 'shake-gentle': 1.6, 'shake-hard': 4.5,
+      overload: 9, 'idle-play': 30, 'idle-lie': 30, 'idle-sleep': 30,
+      'wake-stretch': 3
+    }
   };
 
   const IDLE_VARIANT_TIMING = {
@@ -507,9 +519,14 @@
     ) {
       return 'happy';
     }
-    if (s.idleVariant === 'tailPlay' || s.reaction === 'paw-pat') {
+    if (s.idleVariant === 'tailPlay' || s.reaction === 'paw-pat' ||
+        s.reaction === 'idle-play') {
       return 'playful';
     }
+    if (s.reaction === 'overload' || s.reaction === 'shake-hard') {
+      return 'tucked';
+    }
+    if (s.reaction === 'wake-stretch') return 'happy';
     if (
       s.gazeActive ||
       s.idleVariant === 'sky' ||
@@ -517,7 +534,10 @@
       s.reaction === 'loading' ||
       s.reaction === 'water-remind' ||
       s.reaction === 'volume-change' ||
-      s.reaction === 'dodge'
+      s.reaction === 'dodge' ||
+      s.reaction === 'typing-stop' ||
+      s.reaction === 'shake-gentle' ||
+      s.reaction === 'paw-middle'
     ) {
       return 'curious';
     }
@@ -649,12 +669,24 @@
             pose.reaction = reactionId;
             pose.reactionPhase = slot.phase;
             const env = phaseProgress(slot);
-            pose.reactionBeat = cont(beatValue(slot, freq), 0, 1);
+            // R59: input-driven reactions beat at the continuous paw
+            // speed from the vocab engine (rhythm -> paw speed), not a
+            // fixed tier frequency.
+            const beatFreq = (opts && opts.inputDriven && internal.inputParams)
+              ? clamp(internal.inputParams.pawSpeedHz, 1.5, 10) : freq;
+            pose.reactionBeat = cont(beatValue(slot, beatFreq), 0, 1);
+            if (opts && opts.paw) {
+              pose.pawTap = cont(pose.reactionBeat * env, 0, 1);
+              pose.pawSide = opts.paw === 'left' ? -1
+                : opts.paw === 'right' ? 1
+                : (internal.inputPawSide || 1); // typing/middle alternate
+              if (opts.paw === 'both') pose.pawBoth = cont(env, 0, 1);
+            }
             pose.reactionEnv = cont(env, 0, 1);
             const scale = reduced ? 0.35 : 1;
             let sx = false;
             if (bodySquash) {
-              sx = bodySquash(slot, env, pose.reactionBeat, scale, internal.squashHintObj);
+              sx = bodySquash(slot, env, pose.reactionBeat, scale, internal.squashHintObj, internal);
               if (sx) pose.squashHint = internal.squashHintObj;
             }
             // R20 anticipation/follow-through audit fix: reactions whose
@@ -702,6 +734,68 @@
             } else if (reactionId === 'volume-change' || reactionId === 'dodge') {
               pose.earPerk = cont(env, 0, 1);
               pose.mouthOpen = cont(env, 0, 1);
+            } else if (reactionId === 'input-tap' ||
+                reactionId === 'type-tap' || reactionId === 'type-fast' ||
+                reactionId === 'type-frantic') {
+              // Ear press grows with rhythm intensity (continuous).
+              const press = internal.inputParams ? internal.inputParams.earPress : 0;
+              pose.earPerk = cont(env * (0.7 - 0.55 * press), 0, 1);
+              pose.earPress = cont(env * press, 0, 1);
+            } else if (reactionId === 'paw-left' || reactionId === 'paw-right') {
+              pose.earPerk = cont(env * 0.8, 0, 1);
+              pose.gazeX = cont((reactionId === 'paw-left' ? -0.6 : 0.6) * env);
+            } else if (reactionId === 'paw-middle') {
+              // Both paws + surprised look-up: distinct from L/R swat.
+              pose.earPerk = cont(env, 0, 1);
+              pose.gazeY = cont(-0.7 * env);
+              pose.mouthOpen = cont(env * 0.5, 0, 1);
+            } else if (reactionId === 'wheel-up' || reactionId === 'wheel-down') {
+              const dir = reactionId === 'wheel-down' ? 1 : -1;
+              if (!reduced) pose.headTilt = cont(dir * env * 0.9, -2, 2);
+              pose.gazeY = cont(dir * 0.5 * env);
+              pose.dizzy = cont(env * 0.45, 0, 1);
+              pose.earPerk = cont(env * 0.5, 0, 1);
+            } else if (reactionId === 'volume-meow') {
+              pose.earPerk = cont(env, 0, 1);
+              pose.mouthOpen = cont(env, 0, 1);
+            } else if (reactionId === 'shake-gentle') {
+              // Eyes-closed tremble: gaze sinks, small fast head shiver.
+              pose.gazeY = cont(0.65 * env);
+              if (!reduced) {
+                pose.headTilt = cont(Math.sin(slot.phaseElapsed * 34) * 0.22 * env, -2, 2);
+              }
+              pose.earPress = cont(env * 0.5, 0, 1);
+            } else if (reactionId === 'shake-hard') {
+              // Dizzy: big slow head roll + unfocused gaze.
+              if (!reduced) {
+                pose.headTilt = cont(Math.sin(slot.phaseElapsed * 5.2) * 1.25 * env, -2, 2);
+                pose.gazeX = cont(Math.sin(slot.phaseElapsed * 3.1) * 0.8 * env);
+              }
+              pose.dizzy = cont(env, 0, 1);
+              pose.earPress = cont(env * 0.8, 0, 1);
+              pose.mouthOpen = cont(env * 0.35, 0, 1);
+            } else if (reactionId === 'overload') {
+              pose.earPress = cont(env, 0, 1);
+              pose.mouthOpen = cont(env * 0.7, 0, 1);
+              if (!reduced) {
+                pose.headTilt = cont(Math.sin(slot.phaseElapsed * 22) * 0.3 * env, -2, 2);
+              }
+            } else if (reactionId === 'typing-stop') {
+              // Look up at the user: gaze rises, ears up, slight tilt.
+              pose.gazeY = cont(-0.75 * env);
+              pose.earPerk = cont(env, 0, 1);
+              if (!reduced) pose.headTilt = cont(0.45 * env, -2, 2);
+            } else if (reactionId === 'idle-play') {
+              pose.gazeX = cont(Math.sin(slot.phaseElapsed * 2.4) * 0.8 * env);
+              pose.gazeY = cont(0.45 * env);
+              pose.earPerk = cont(env * 0.7, 0, 1);
+            } else if (reactionId === 'idle-lie' || reactionId === 'idle-sleep') {
+              pose.gazeY = cont(0.7 * env);
+              pose.earPress = cont(env * 0.35, 0, 1);
+            } else if (reactionId === 'wake-stretch') {
+              pose.gazeY = cont(-0.5 * env);
+              pose.earPerk = cont(env * 0.8, 0, 1);
+              pose.mouthOpen = cont(env * (slot.phase === 'loop' ? 0.85 : 0.4), 0, 1);
             } else if (reactionId === 'paw-pat') {
               pose.patDir = internal.patDir;
               pose.gazeX = cont(internal.patDir * (reduced ? 0.5 : 1) * env);
@@ -918,6 +1012,166 @@
             return true;
           }
           return false;
+        }
+      }),
+      // R50: global typing/click/scroll reaction — short paw tap,
+      // refreshable at typing cadence via the 0.14s cooldown coalesce.
+      // Kept as the legacy fallback id; R59 vocab ids below are primary.
+      'input-tap': makeReactionDefs('input-tap', 0.06, 0.34, 0.12, {
+        beatFreq: 5.0, paw: 'alternate',
+        bodySquash(slot, env, beat, scale, out) {
+          if (slot.phase === 'loop') {
+            const amt = 0.05 * beat * scale;
+            out.x = clamp(1 + amt * 0.6, 0.92, 1.1);
+            out.y = clamp(1 - amt * 0.5, 0.92, 1.1);
+            return true;
+          }
+          return false;
+        }
+      }),
+      // ---- R59 input vocabulary (roadmap G1) ----
+      // Typing tiers share the continuous-parameter drive: paw speed,
+      // body compression and ear press ride the rhythm (inputParams),
+      // tiers only set the envelope size.
+      'type-tap': makeReactionDefs('type-tap', 0.06, 0.34, 0.12, {
+        beatFreq: 3.0, paw: 'alternate', inputDriven: true,
+        bodySquash(slot, env, beat, scale, out, internal) {
+          if (slot.phase !== 'loop') return false;
+          const c = internal && internal.inputParams ? internal.inputParams.compress : 0.15;
+          const amt = (0.03 + 0.07 * c) * beat * scale;
+          out.x = clamp(1 + amt * 0.6, 0.92, 1.12);
+          out.y = clamp(1 - amt * 0.55, 0.9, 1.1);
+          return true;
+        }
+      }),
+      'type-fast': makeReactionDefs('type-fast', 0.06, 0.4, 0.12, {
+        beatFreq: 5.0, paw: 'alternate', inputDriven: true,
+        bodySquash(slot, env, beat, scale, out, internal) {
+          if (slot.phase !== 'loop') return false;
+          const c = internal && internal.inputParams ? internal.inputParams.compress : 0.45;
+          const amt = (0.05 + 0.09 * c) * beat * scale;
+          out.x = clamp(1 + amt * 0.65, 0.9, 1.14);
+          out.y = clamp(1 - amt * 0.6, 0.88, 1.1);
+          return true;
+        }
+      }),
+      'type-frantic': makeReactionDefs('type-frantic', 0.05, 0.45, 0.14, {
+        beatFreq: 8.0, paw: 'alternate', inputDriven: true,
+        bodySquash(slot, env, beat, scale, out, internal) {
+          if (slot.phase !== 'loop') return false;
+          const c = internal && internal.inputParams ? internal.inputParams.compress : 0.8;
+          const amt = (0.07 + 0.11 * c) * beat * scale;
+          out.x = clamp(1 + amt * 0.7, 0.88, 1.16);
+          out.y = clamp(1 - amt * 0.65, 0.86, 1.1);
+          return true;
+        }
+      }),
+      'typing-stop': makeReactionDefs('typing-stop', 0.22, 0.9, 0.3, {
+        beatFreq: 1.6,
+        bodySquash(slot, env, beat, scale, out) {
+          // Rise up tall to look at the user, then settle.
+          const amt = 0.07 * env * scale;
+          out.x = clamp(1 - amt * 0.6, 0.9, 1.1);
+          out.y = clamp(1 + amt, 0.9, 1.14);
+          return amt > 0.004;
+        }
+      }),
+      'paw-left': makeReactionDefs('paw-left', 0.05, 0.3, 0.12, {
+        beatFreq: 4.5, paw: 'left'
+      }),
+      'paw-right': makeReactionDefs('paw-right', 0.05, 0.3, 0.12, {
+        beatFreq: 4.5, paw: 'right'
+      }),
+      'paw-middle': makeReactionDefs('paw-middle', 0.07, 0.42, 0.16, {
+        beatFreq: 4.0, paw: 'both',
+        bodySquash(slot, env, beat, scale, out) {
+          if (slot.phase !== 'loop') return false;
+          const amt = 0.09 * beat * scale; // two-paw press-down
+          out.x = clamp(1 + amt * 0.7, 0.9, 1.14);
+          out.y = clamp(1 - amt * 0.7, 0.88, 1.1);
+          return true;
+        }
+      }),
+      'wheel-up': makeReactionDefs('wheel-up', 0.08, 0.5, 0.16, { beatFreq: 3.2 }),
+      'wheel-down': makeReactionDefs('wheel-down', 0.08, 0.5, 0.16, { beatFreq: 3.2 }),
+      'volume-meow': makeReactionDefs('volume-meow', 0.08, 0.42, 0.14, {
+        beatFreq: 4.5,
+        bodySquash(slot, env, beat, scale, out) {
+          const amt = (slot.phase === 'start' ? 0.11 * env : 0.06 * beat) * scale;
+          if (amt <= 0.005) return false;
+          out.x = clamp(1 - amt * 0.65, 0.9, 1.12);
+          out.y = clamp(1 + amt, 0.9, 1.14);
+          return true;
+        }
+      }),
+      'shake-gentle': makeReactionDefs('shake-gentle', 0.1, 0.7, 0.25, {
+        beatFreq: 9.0,
+        bodySquash(slot, env, beat, scale, out) {
+          if (slot.phase !== 'loop') return false;
+          const amt = 0.045 * beat * scale; // closed-eye tremble
+          out.x = clamp(1 + amt, 0.94, 1.08);
+          out.y = clamp(1 - amt * 0.8, 0.92, 1.08);
+          return true;
+        }
+      }),
+      'shake-hard': makeReactionDefs('shake-hard', 0.12, 1.5, 0.4, {
+        beatFreq: 2.2,
+        bodySquash(slot, env, beat, scale, out) {
+          // Dizzy sway-compress, slower and bigger than gentle.
+          const amt = 0.1 * env * (0.4 + 0.6 * beat) * scale;
+          out.x = clamp(1 + amt * 0.7, 0.9, 1.14);
+          out.y = clamp(1 - amt * 0.75, 0.88, 1.1);
+          return amt > 0.004;
+        }
+      }),
+      overload: makeReactionDefs('overload', 0.1, 1.1, 0.35, {
+        beatFreq: 7.0, paw: 'both', inputDriven: true,
+        bodySquash(slot, env, beat, scale, out, internal) {
+          const c = internal && internal.inputParams ? internal.inputParams.compress : 0.85;
+          const amt = (0.08 + 0.1 * c) * env * (0.5 + 0.5 * beat) * scale;
+          out.x = clamp(1 + amt * 0.75, 0.88, 1.18);
+          out.y = clamp(1 - amt * 0.8, 0.85, 1.1);
+          return amt > 0.004;
+        }
+      }),
+      'idle-play': makeReactionDefs('idle-play', 0.25, 2.2, 0.3, {
+        beatFreq: 2.6, paw: 'alternate',
+        bodySquash(slot, env, beat, scale, out) {
+          if (slot.phase !== 'loop') return false;
+          const amt = 0.06 * beat * scale; // pouncing at the tumbleweed
+          out.x = clamp(1 + amt * 0.6, 0.92, 1.12);
+          out.y = clamp(1 - amt * 0.5 + 0.04 * beat, 0.9, 1.14);
+          return true;
+        }
+      }),
+      'idle-lie': makeReactionDefs('idle-lie', 0.5, 5.0, 0.5, {
+        beatFreq: 0.5,
+        bodySquash(slot, env, beat, scale, out) {
+          // Sustained lie-down: wide and low for the whole loop.
+          const amt = 0.13 * env * scale;
+          out.x = clamp(1 + amt * 0.8, 0.9, 1.16);
+          out.y = clamp(1 - amt, 0.84, 1.08);
+          return amt > 0.004;
+        }
+      }),
+      'idle-sleep': makeReactionDefs('idle-sleep', 0.55, 2.0, 0.4, {
+        beatFreq: 0.45,
+        bodySquash(slot, env, beat, scale, out) {
+          const amt = 0.15 * env * scale;
+          out.x = clamp(1 + amt * 0.8, 0.9, 1.18);
+          out.y = clamp(1 - amt, 0.82, 1.08);
+          return amt > 0.004;
+        }
+      }),
+      'wake-stretch': makeReactionDefs('wake-stretch', 0.25, 0.9, 0.35, {
+        beatFreq: 1.4, paw: 'both',
+        bodySquash(slot, env, beat, scale, out) {
+          // Big upward stretch (mirrors nap-waking stretch, standalone
+          // so waking from idle-lie reads the same as from idle-sleep).
+          const amt = 0.14 * env * scale;
+          out.x = clamp(1 - amt * 0.65, 0.88, 1.1);
+          out.y = clamp(1 + amt, 0.9, 1.18);
+          return amt > 0.004;
         }
       })
     };
@@ -1282,6 +1536,9 @@
       // Batch 3 fields (defensive defaults)
       earPerk: 0,
       mouthOpen: 0,
+      // R59 continuous input channels (vocab engine -> pose)
+      earPress: 0, dizzy: 0, pawBoth: 0,
+      inputIntensity: 0, inputPawSpeedHz: 2, inputCompress: 0,
       dodgeArc: 0,
       starePhase: 'none',
       patDir: 0,
@@ -1329,10 +1586,19 @@
     // Reactions suppressed while focus mode is on (ambient/system events).
     // Tool-completion reactions are deliberately absent: finishing a
     // pomodoro / drinking water / completing a todo must still celebrate.
-    const FOCUS_SUPPRESSED_REACTIONS = new Set(['hourly-chime', 'volume-change', 'paw-pat']);
+    // R59: focus suppresses theatrical input reactions (shake/wheel/
+    // volume/overload/idle) but keeps work-coupled typing/click/
+    // typing-stop — mirrors input-events SUPPRESSION.focus.
+    const FOCUS_SUPPRESSED_REACTIONS = new Set([
+      'hourly-chime', 'volume-change', 'paw-pat',
+      'shake-gentle', 'shake-hard', 'wheel-up', 'wheel-down',
+      'volume-meow', 'overload', 'idle-play', 'idle-lie', 'idle-sleep',
+      'wake-stretch'
+    ]);
     const FOCUS_ALLOWED_REACTION_PREFIXES = [
       'react-pomodoro-done-', 'react-water-remind-', 'react-water-done-',
-      'react-todo-done-', 'react-loading-'
+      'react-todo-done-', 'react-loading-',
+      'react-type-', 'react-typing-stop-', 'react-paw-'
     ];
 
     const eventLastEmitAt = Object.create(null);
@@ -1419,6 +1685,10 @@
         kind: '', phase: 'none', side: -1, beat: 0, sway: 0,
         legSwing: 0, hatRisk: 0, lazySleep: false
       },
+      // R59 continuous input params (smoothed in tick, decay to rest)
+      inputParams: { intensity: 0, pawSpeedHz: 2, compress: 0, earPress: 0 },
+      inputParamsAt: -Infinity,
+      inputPawSide: 1,
       // Pointer gesture disambiguator
       gesture: {
         state: 'idle',
@@ -1461,6 +1731,11 @@
       pose.tailTuck = 0;
       pose.earPerk = 0;
       pose.mouthOpen = 0;
+      pose.earPress = 0;
+      pose.dizzy = 0;
+      pose.pawBoth = 0;
+      // inputIntensity/inputPawSpeedHz/inputCompress survive reset:
+      // they are smoothed continuous state (stepInputParams owns them).
       pose.dodgeArc = 0;
       pose.starePhase = 'none';
       pose.patDir = 0;
@@ -2165,6 +2440,73 @@
       return res;
     }
 
+    // R50/R59 global input (typing/click/scroll/shake/idle anywhere):
+    // ambient P2 reaction, never interrupts direct interaction (P1) or
+    // P0 locks, never steals an open menu, and never wakes a manual nap.
+    // The one wake path is wake-stretch from an auto idle stage
+    // (payload.fromIdleStage), which rides the nap waking transition.
+    // Focus suppresses only the theatrical subset (see
+    // FOCUS_SUPPRESSED_REACTIONS); typing along stays.
+    const INPUT_REACTIONS = new Set([
+      'input-tap', 'type-tap', 'type-fast', 'type-frantic', 'typing-stop',
+      'paw-left', 'paw-right', 'paw-middle', 'wheel-up', 'wheel-down',
+      'volume-meow', 'shake-gentle', 'shake-hard', 'overload',
+      'idle-play', 'idle-lie', 'idle-sleep', 'wake-stretch'
+    ]);
+    function handleInputReaction(payload) {
+      const p = payload || {};
+      const reaction = INPUT_REACTIONS.has(p.reaction) ? p.reaction : 'input-tap';
+      // Continuous params update even when the action is gated out, so
+      // compression/ear-press keep tracking rhythm (anti-twitch design).
+      if (p.params && typeof p.params === 'object') {
+        internal.inputParams.intensity = clamp(Number(p.params.intensity) || 0, 0, 1);
+        internal.inputParams.pawSpeedHz = clamp(Number(p.params.pawSpeedHz) || 2, 1.5, 10);
+        internal.inputParams.compress = clamp(Number(p.params.compress) || 0, 0, 1);
+        internal.inputParams.earPress = clamp(Number(p.params.earPress) || 0, 0, 1);
+        internal.inputParamsAt = internal.elapsedTime;
+      }
+      if (p.menuOpen || p.fullscreen) {
+        return { accepted: false, suppressed: true, reason: p.menuOpen ? 'menuOpen' : 'fullscreen', reaction };
+      }
+      const wakeFromIdle = reaction === 'wake-stretch' &&
+        (p.fromIdleStage === 'sleep' || p.fromIdleStage === 'lie');
+      if (
+        isP0Suppressed() ||
+        internal.isLifted ||
+        internal.gesture.state !== 'idle' ||
+        (internal.napPhase !== 'awake' && !wakeFromIdle)
+      ) {
+        return { accepted: false, suppressed: true, reaction };
+      }
+      if (slots.body.active && slots.body.priority < PRIORITIES.P2) {
+        return { accepted: false, blockedByPriority: true, reaction };
+      }
+      if (reaction.indexOf('type-') === 0 || reaction === 'paw-middle') {
+        internal.inputPawSide = internal.inputPawSide >= 0 ? -1 : 1;
+      }
+      const cooldown = (cfg.inputCooldowns && cfg.inputCooldowns[reaction] !== undefined)
+        ? cfg.inputCooldowns[reaction] : cfg.inputCooldownSec;
+      return handleToolReaction('input.reaction:' + reaction, reaction, cooldown, p);
+    }
+
+    // R59: smooth continuous input params into pose; decay to rest
+    // ~0.6s after the last input event so compression never sticks.
+    function stepInputParams(dt) {
+      const stale = internal.elapsedTime - internal.inputParamsAt > 0.6;
+      const target = stale
+        ? { intensity: 0, pawSpeedHz: 2, compress: 0, earPress: 0 }
+        : internal.inputParams;
+      const a = 1 - Math.exp(-dt / 0.16);
+      pose.inputIntensity += (target.intensity - pose.inputIntensity) * a;
+      pose.inputPawSpeedHz += (target.pawSpeedHz - pose.inputPawSpeedHz) * a;
+      pose.inputCompress += (target.compress - pose.inputCompress) * a;
+      if (Math.abs(pose.inputIntensity) < 0.002) pose.inputIntensity = 0;
+      if (Math.abs(pose.inputCompress) < 0.002) pose.inputCompress = 0;
+      pose.inputIntensity = cont(pose.inputIntensity, 0, 1);
+      pose.inputPawSpeedHz = cont(pose.inputPawSpeedHz, 1.5, 10);
+      pose.inputCompress = cont(pose.inputCompress, 0, 1);
+    }
+
     // Event bus: maps named events to layer actions; unknown events are safely ignored.
     function emit(name, payload) {
       if (typeof name !== 'string' || !name) return { accepted: false, ignored: true };
@@ -2187,6 +2529,8 @@
           return handleToolReaction(name, 'hourly-chime', cfg.chimeCooldownSec, payload);
         case 'sys.volume.change':
           return handleVolumeChange(payload);
+        case 'input.reaction':
+          return handleInputReaction(payload);
         case 'tool.pomodoro.done':
           return handleToolReaction(name, 'pomodoro-done', cfg.pomodoroCooldownSec, payload);
         case 'tool.water.remind':
@@ -2723,6 +3067,7 @@
         }
       }
       smoothFace(dt);
+      stepInputParams(dt);
 
       // 8. Apply nap transition pose (pillow hat + gentle wake stretch)
       pose.napPhase = internal.napPhase;
@@ -2904,7 +3249,9 @@
         gaitSpeed: internal.gaitSpeed,
         spatialKind: internal.spatial.kind,
         spatialPhase: internal.spatial.phase,
-        emotion: pose.expression ? pose.expression.emotion : 'neutral'
+        emotion: pose.expression ? pose.expression.emotion : 'neutral',
+        inputIntensity: pose.inputIntensity,
+        inputPawSpeedHz: pose.inputPawSpeedHz
       };
     }
 

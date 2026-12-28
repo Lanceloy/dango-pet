@@ -253,6 +253,7 @@ window.PetApp = window.PetApp || {};
   }
 
   function clearLicenseFields() {
+    licenseGen += 1; // R55 I2: invalidate in-flight verifies
     state.isPro = false;
     state.keyMask = '';
     state.activatedAt = null;
@@ -331,6 +332,8 @@ window.PetApp = window.PetApp || {};
   //  - retries back off 1m -> 5m -> 15m; a 6h periodic re-verify runs while
   //    the app stays open so long sessions cannot outlive verification
   let verifyServerFailures = 0;
+  let verifyInFlight = false; // R55 I2
+  let licenseGen = 0; // bumped on activate/deactivate/clear
   let verifyRetryTimer = null;
   let verifyPeriodicTimer = null;
   const VERIFY_RETRY_DELAYS_MS = [60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000];
@@ -368,13 +371,19 @@ window.PetApp = window.PetApp || {};
   }
 
   async function silentVerifyOnline() {
+    if (verifyInFlight) return; // R55 I2 single-flight
     if (!isValidToken(state.token) || !isHttpsApiBase()) return;
+    verifyInFlight = true;
+    const genAtStart = licenseGen;
+    const tokenAtStart = state.token;
+    const stale = () => genAtStart !== licenseGen || state.token !== tokenAtStart;
     try {
       const res = await fetchWithTimeout(`${CONFIG.apiBaseUrl.replace(/\/$/, '')}/api/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: state.token, deviceId: state.deviceId })
+        body: JSON.stringify({ token: tokenAtStart, deviceId: state.deviceId })
       });
+      if (stale()) return; // R55 I2: newer activation wins
       if (res.status === 401 || res.status === 403) {
         verifyServerFailures = 0;
         clearLicenseFields();
@@ -387,6 +396,7 @@ window.PetApp = window.PetApp || {};
         return;
       }
       const data = await res.json().catch(() => null);
+      if (stale()) return;
       if (!data || typeof data !== 'object') {
         noteServerVerifyFailure();
         return;
@@ -406,7 +416,9 @@ window.PetApp = window.PetApp || {};
       if (data.valid === true || data.ok === true) {
         // Once signed tokens are required, a server "ok" is not enough:
         // the stored token itself must verify against the pinned key.
-        if (!(await tokenGrantsPro(state.token))) {
+        const grants = await tokenGrantsPro(tokenAtStart);
+        if (stale()) return;
+        if (!grants) {
           clearLicenseFields();
           saveState();
           emitChange();
@@ -434,7 +446,9 @@ window.PetApp = window.PetApp || {};
       // Genuinely offline / timeout: keep Pro only inside the grace window
       // (enforced by isPro), retry with backoff. Not counted as a server
       // failure so legitimate offline users are not punished.
-      scheduleVerifyRetry();
+      if (!stale()) scheduleVerifyRetry();
+    } finally {
+      verifyInFlight = false;
     }
   }
 
@@ -498,7 +512,10 @@ window.PetApp = window.PetApp || {};
       if (state.isPro && CONFIG.requireSignedToken) {
         // Restored Pro must prove its token signature before it counts.
         state.isPro = false;
-        tokenGrantsPro(state.token).then((ok) => {
+        const initGen = licenseGen;
+        const initToken = state.token;
+        tokenGrantsPro(initToken).then((ok) => {
+          if (initGen !== licenseGen || state.token !== initToken) return; // R55 I2
           if (ok && isValidToken(state.token)) {
             state.isPro = true;
             saveState();
@@ -603,6 +620,7 @@ window.PetApp = window.PetApp || {};
         state.expiresAt = null;
         state.provider = 'demo';
         state.token = null;
+        licenseGen += 1;
         saveState();
         emitChange();
         return { ok: true, code: 'demo', message: '演示 Pro 授权已激活！（上线前请关闭 enableDemoKey）' };
@@ -643,6 +661,7 @@ window.PetApp = window.PetApp || {};
         state.verifiedAt = Date.now();
         state.expiresAt = parseExpiryMs(data.expiresAt) !== null ? data.expiresAt : null;
         state.token = data.token.trim();
+        licenseGen += 1; // R55 I2
         state.provider = typeof data.provider === 'string' ? data.provider.slice(0, 32) : 'cloud';
         saveState();
         emitChange();

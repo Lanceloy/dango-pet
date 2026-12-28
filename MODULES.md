@@ -16,8 +16,8 @@
 | `web/index.html` | 159 | 入口页：CSP、画布/气泡/工具箱 DOM、经典脚本加载序（见下） |
 | `web/engine/i18n.js` | 348 | R26/R27 国际化纯逻辑+DOM 翻译宿主（UMD）：zh/en/de 三语 locale 循环、精确词典+模式规则翻译、chrome 根节点 MutationObserver 翻译层（WeakMap 原文恢复、en↔de 直切回源重译、微任务调度防闪烁、气泡/用户内容不译、data-i18n-skip） |
 | `web/engine/a11y-announcer.js` | 247 | R26/R27 屏幕阅读器播报纯逻辑（UMD）：状态快照跃迁判定（心情/精力档位、亲密度升级、休息、空间玩法、电报 waiting/error/done）、polite 节流去重、assertive 仅重要提醒、安静抑制、三语模板+画布 aria-label 摘要 |
-| `web/data/i18n-en.js` | 1172 | R26/R27 英文词典数据：1193 条精确词条（chrome/十页签/菜单/帮助中心/设置搜索+R27 来信/明信片/徽章/商店目录等渲染内容）+模式规则（计数/名字/on-off/邮件标题） |
-| `web/data/i18n-de.js` | 1318 | R27 德语词典：1194 条（chrome/页签/菜单/日常工具/偏好标签+R29 全部 30 封小镇来信+R30 商店目录/明信片收藏/徽章称号/小镇与邮局页签+R31 帮助七章长文与 index 快捷指南+R35 换装偏好/设置存档/导入页长尾+R36 电报站/搭档驿站/通缉恶作剧长尾+R37 剩余长尾收尾（英文已覆盖全覆盖），键全部 ⊆ 英文词典防漂移）+112 条模式规则（R38 与英文等量，R44 +11）；台词走 dialogue-de 核心池+content-de 内容包、分享卡绘字三语 |
+| `web/data/i18n-en.js` | 1172 | R26/R27 英文词典数据：1205 条精确词条（chrome/十页签/菜单/帮助中心/设置搜索+R27 来信/明信片/徽章/商店目录等渲染内容）+模式规则（计数/名字/on-off/邮件标题） |
+| `web/data/i18n-de.js` | 1318 | R27 德语词典：1202 条（chrome/页签/菜单/日常工具/偏好标签+R29 全部 30 封小镇来信+R30 商店目录/明信片收藏/徽章称号/小镇与邮局页签+R31 帮助七章长文与 index 快捷指南+R35 换装偏好/设置存档/导入页长尾+R36 电报站/搭档驿站/通缉恶作剧长尾+R37 剩余长尾收尾（英文已覆盖全覆盖），键全部 ⊆ 英文词典防漂移）+112 条模式规则（R38 与英文等量，R44 +11）；台词走 dialogue-de 核心池+content-de 内容包、分享卡绘字三语 |
 | `web/engine/health-log.js` | 377 | R25 崩溃恢复+诊断纯逻辑（UMD，渲染层与主进程共用）：有界环形日志+指纹去重、脱敏（密钥/数据URL/家目录）、帧耗时直方图、启动时间线、自动重载守卫（3次/10分钟）、反馈诊断报告；浏览器侧装 window error/unhandledrejection 记录器 |
 | `web/engine/perf-budget.js` | 94 | R10 性能预算单一事实源：帧率档/粒子/缓存/mesh 上限/tick 与内存预算 |
 | `web/engine/storage.js` | 255 | 持久化适配（Electron IPC / localStorage）+ R21 snapshot/applyRestore 存档备份接缝 |
@@ -51,6 +51,7 @@
 | `web/engine/gif-encoder.js` | 321 | R8 零依赖 GIF89a 编码器 |
 | `web/engine/pet-helpers.js` | 172 | R10 自 pet-engine 拆出：版本比较/日期解析/雷电几何等纯函数 |
 | `web/engine/fx-sprites.js` | 194 | R10 自 pet-engine 拆出：食物/粒子像素绘制器（ctx 注入工厂） |
+| `web/engine/default-prefs.js` | 100 | R60 默认档位表：默认开（钩子/音量反应）/一键可达（声音/跟随/安静）/深藏（小镇/电报站/邮局/图鉴/恶作剧）单一定义处，resolvePrefs 读时解析、存档值优先不迁移 |
 | `web/engine/menu-bubble.js` | 352 | R18 自 pet-engine 拆出：右键菜单 DOM（构建/激活/定位/键盘导航/焦点恢复）+ 语音气泡 DOM（say/定位/定时），host live getter 注入，逐字搬移 |
 | `web/engine/hot-update.js` | 303 | R32 自 pet-engine 拆出：云端热更新静默轮询+横幅（版本抓取 256KB 封顶/壳过旧守卫/安全自动重载/30 分钟轮询），host live getter 注入，逐字搬移 |
 | `web/engine/pack-host.js` | 218 | R41 自 pet-engine 拆出：R8 宠物包宿主接线（安装/启用/卸载/快照/boot 注册 177 行逐字搬移），host live getter 注入，packVoiceByCharId 经 getter 暴露 |

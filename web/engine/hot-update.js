@@ -92,9 +92,9 @@
       }
       updateBanner.classList.add('hidden');
       const delay = isAuto ? 1400 : 250;
-      if (isAuto) {
+      if (isAuto && !host.quietMode) {
         const noteTip = updateState.note ? `（${updateState.note}）` : '';
-        host.say(`检测到云端新版本${noteTip}，正在无感升级…`, 1800, true);
+        host.say(`检测到云端新版本${noteTip}，正在无感升级…`, 1800, false);
       }
       setTimeout(() => {
         if (host.isElectron && host.window.desktopPet && typeof host.window.desktopPet.reloadApp === 'function') {
@@ -108,6 +108,11 @@
     function isSafeForAutoReload() {
       if (!updateState.available || !host.autoHotUpdate || updateState.dismissed) return false;
       if (host.focusMode || host.pet.isDragging || host.thunderboltMode) return false;
+      // R55 I1: never auto-reload over quiet/nap/a performance/typing.
+      if (host.quietMode) return false;
+      if (host.petState === 'nap') return false;
+      if (host.duoActive || host.mischiefActive) return false;
+      if (host.typingRecently) return false;
       if (host.foods.length > 0) return false;
       if (host.panel && !host.panel.classList.contains('hidden')) return false;
       if (host.ctxMenu && !host.ctxMenu.classList.contains('hidden')) return false;
@@ -210,7 +215,7 @@
 
           if (isSafeForAutoReload()) {
             applyUpdate(true);
-          } else if (isNewlyFound) {
+          } else if (isNewlyFound && !host.quietMode) { // R55 I1 quiet defers silently
             const noteTip = info.note ? `（${info.note}）` : '';
             host.say(`发现云端新版本${noteTip}！点击顶部「立即更新」即可秒升级~`, 4500, true);
           }

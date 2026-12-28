@@ -274,7 +274,29 @@
         applying = false;
       }
     }
-    function schedule() {
+    var pendingNodes = [];
+    function sweepNodes(nodes) {
+      // R56 H5: translate only the mutated subtrees. Ancestor
+      // dedupe keeps a re-rendered section from being walked twice.
+      if (applying || locale === 'zh' || !nodes || !nodes.length) return;
+      applying = true;
+      try {
+        var list = nodes.filter(function (n) {
+          return n && !nodes.some(function (m) {
+            return m !== n && m && typeof m.contains === 'function' && m.contains(n);
+          });
+        });
+        list.forEach(function (n) { translateNode(n); });
+      } finally {
+        applying = false;
+      }
+    }
+    function schedule(nodes) {
+      if (nodes && nodes.length) {
+        for (var i = 0; i < nodes.length; i++) {
+          if (pendingNodes.indexOf(nodes[i]) < 0) pendingNodes.push(nodes[i]);
+        }
+      }
       if (pending || applying) return;
       pending = true;
       var done = false;
@@ -282,7 +304,10 @@
         if (done) return;
         done = true;
         pending = false;
-        sweep();
+        var batch = pendingNodes;
+        pendingNodes = [];
+        if (batch.length) sweepNodes(batch);
+        else sweep();
       };
       // R27 audit: the app re-renders chrome (tab bar) periodically, so
       // translation must land in the same frame or labels flicker back
@@ -309,8 +334,22 @@
     }
     function start() {
       if (observer || typeof MutationObserver !== 'function') return;
-      observer = new MutationObserver(function () {
-        if (!applying && locale !== 'zh') schedule();
+      observer = new MutationObserver(function (records) {
+        if (applying || locale === 'zh') return;
+        // R56 H5: incremental — only mutated nodes, not all 2550.
+        // Our own writes re-trigger once with already-translated
+        // values, which translateNode then no-ops.
+        var nodes = [];
+        (records || []).forEach(function (rec) {
+          if (rec.type === 'childList') {
+            if (rec.addedNodes) {
+              for (var i = 0; i < rec.addedNodes.length; i++) nodes.push(rec.addedNodes[i]);
+            }
+          } else if (rec.target) {
+            nodes.push(rec.target);
+          }
+        });
+        if (nodes.length) schedule(nodes);
       });
       roots().forEach(function (el) {
         observer.observe(el, {
@@ -327,6 +366,7 @@
       setLocale: setLocale,
       getLocale: function () { return locale; },
       sweep: sweep,
+      sweepNodes: sweepNodes,
       start: start,
       stop: stop
     };

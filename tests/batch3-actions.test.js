@@ -238,7 +238,7 @@ test('batch3 hourly chime: next-hour alignment math, default OFF, P2 event & qui
   assert.ok(wardrobeSrc.includes('btn-pref-chime'), 'settings UI toggle for hourly chime must exist');
 });
 
-test('batch3 volume media keys: >=800ms throttling, quiet/nap suppression, opt-in default OFF & graceful failure', () => {
+test('batch3 volume media keys: >=800ms throttling, quiet/nap suppression, R60 hook-observed default ON, never swallowed', () => {
   // 1. Director rate limiting (>=800ms) & pose fields
   const dir = AD.createActionDirector();
   assert.ok(dir.config.volumeCooldownSec >= 0.8);
@@ -277,20 +277,20 @@ test('batch3 volume media keys: >=800ms throttling, quiet/nap suppression, opt-i
   assert.equal(dirNap.emit('sys.volume.change', { kind: 'up' }).accepted, false);
   assert.equal(dirNap.pose.napPhase, 'sleeping');
 
-  // 2. Verify main.js & preload.js opt-in safety, no-retry graceful failure, and unregisterAll on will-quit
+  // 2. R60: volume reaction rides the observe-only hook, default ON;
+  // the RegisterHotKey path that swallowed system volume is retired.
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('RegisterHotKey'), 'main.js must document RegisterHotKey key-swallowing risk');
-  assert.ok(mainSrc.includes("VolumeUp") && mainSrc.includes("VolumeDown") && mainSrc.includes("VolumeMute"));
+  assert.ok(!mainSrc.includes('set-volume-keys-enabled'), 'no volume shortcut IPC');
+  assert.ok(!mainSrc.includes("accel: 'VolumeUp'"), 'no volume accel registration');
   assert.ok(mainSrc.includes('globalShortcut.unregisterAll()'), 'main.js must call unregisterAll on exit');
-  assert.ok(mainSrc.includes("ipcMain.handle('set-volume-keys-enabled'"));
-  assert.ok(mainSrc.includes('unregisterVolumeKeys()'));
 
   const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
-  assert.ok(preloadSrc.includes('setVolumeKeysEnabled'));
-  assert.ok(preloadSrc.includes('onVolumeKey'));
+  assert.ok(!preloadSrc.includes('setVolumeKeysEnabled'));
+  assert.ok(preloadSrc.includes("ev.type === 'volume'"), 'volume kind rides global-input');
 
   const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'web', 'engine', 'pet-engine.js'), 'utf8');
-  assert.ok(engineSrc.includes("storage.get('volumeReactEnabled', false)"), 'volumeReactEnabled should default OFF for key-swallow safety');
+  assert.ok(engineSrc.includes("storage.get('volumeReactEnabled', true) !== false"),
+    'volumeReactEnabled defaults ON via observe-only hook (R60)');
 });
 
 test('batch3 nearby click paw-pat heuristic: positive jitter & abrupt-stop, negative anti-false-positive, P2 >=6s cooldown', () => {
@@ -468,7 +468,7 @@ test('batch3 cowboy-panda defensive draw: dodge, stare tilt, hourly-chime bell, 
   }
 });
 
-test('batch3 audit regressions: quiet mid-action, P1.5 vs P1/P2 arbitration, and main.js globalShortcut lifecycle', () => {
+test('batch3 audit regressions: quiet mid-action, P1.5 vs P1/P2 arbitration, and R60 no volume-key registration', () => {
   // 1. Quiet mode turned on mid-dodge & mid-stare resets pose cleanly and never replays
   const dir = AD.createActionDirector();
   const dodgeArgs = {
@@ -504,74 +504,11 @@ test('batch3 audit regressions: quiet mid-action, P1.5 vs P1/P2 arbitration, and
   assert.ok(engineSrc.includes('groundedForDodge'), 'dodge must check grounded state to avoid mid-air glide bug');
   assert.ok(engineSrc.includes('clearBatch3Motion()'), 'mousedown/focus/quiet/nap/stop must clear batch3 motion');
 
-  // 3. Mocked Electron globalShortcut test on main.js register/fail/unregister/will-quit lifecycle
+  // 3. R60: shell never registers volume keys (observe-only hook);
+  // pet shortcuts still release on navigation/hide and quit.
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   assert.ok(mainSrc.includes("mainWindow.webContents.on('did-start-navigation'"));
-  assert.ok(mainSrc.includes("if (typeof enabled !== 'boolean')"));
-
-  // Run isolated registerVolumeKeys / unregisterVolumeKeys behavior against a mocked globalShortcut
-  const registeredMap = new Map();
-  let registerAttempts = 0;
-  let unregisterAllCalls = 0;
-  const mockGlobalShortcut = {
-    register(accel, cb) {
-      registerAttempts += 1;
-      if (accel === 'VolumeMute') return false; // simulate failure on one key (must NOT retry)
-      registeredMap.set(accel, cb);
-      return true;
-    },
-    unregister(accel) {
-      registeredMap.delete(accel);
-    },
-    unregisterAll() {
-      unregisterAllCalls += 1;
-      registeredMap.clear();
-    }
-  };
-  const ipcSent = [];
-  const fakeWin = {
-    isDestroyed: () => false,
-    isVisible: () => true,
-    webContents: { send: (ch, kind) => ipcSent.push({ ch, kind }) }
-  };
-
-  // Extract volume key block cleanly from main.js to test real implementation
-  const startMark = 'const VOLUME_KEY_ACCELS = [';
-  const endMark = 'let preferredDisplayId';
-  const sliceStart = mainSrc.indexOf(startMark);
-  assert.ok(sliceStart >= 0);
-  const fnEnd = mainSrc.indexOf('return { ok: failed.length === 0 && registered.length === VOLUME_KEY_ACCELS.length, registered, failed };', sliceStart);
-  assert.ok(fnEnd > sliceStart);
-  const blockEnd = mainSrc.indexOf('\n}', fnEnd) + 2;
-  const snippet = mainSrc.slice(sliceStart, blockEnd) + '\nmodule.exports = { registerVolumeKeys, unregisterVolumeKeys, registeredVolumeAccels };';
-  const mod = { exports: {} };
-  vm.runInNewContext(snippet, {
-    module: mod,
-    globalShortcut: mockGlobalShortcut,
-    mainWindow: fakeWin,
-    console: { warn() {} },
-    Set, Array, Boolean
-  });
-
-  const regRes = mod.exports.registerVolumeKeys();
-  assert.deepEqual(Array.from(regRes.registered), ['VolumeUp', 'VolumeDown']);
-  assert.deepEqual(Array.from(regRes.failed), ['VolumeMute']);
-  assert.equal(regRes.ok, false, 'partial registration is failure, not success (P1-13)');
-  assert.equal(registerAttempts, 3, 'failed shortcut must NOT be retried');
-
-  // Trigger callback -> sends IPC without popping hidden window
-  registeredMap.get('VolumeUp')();
-  assert.deepEqual(ipcSent, [{ ch: 'volume-key', kind: 'up' }]);
-
-  // Hidden window does NOT receive volume-key events
-  fakeWin.isVisible = () => false;
-  registeredMap.get('VolumeDown')();
-  assert.equal(ipcSent.length, 1);
-
-  // Unregister cleans up all registered accelerators
-  mod.exports.unregisterVolumeKeys();
-  assert.equal(registeredMap.size, 0);
-  assert.equal(mod.exports.registeredVolumeAccels.size, 0);
-  mockGlobalShortcut.unregisterAll();
-  assert.equal(unregisterAllCalls, 1);
+  assert.ok(!mainSrc.includes('registerVolumeKeys'), 'volume registration retired');
+  assert.ok(!mainSrc.includes('unregisterVolumeKeys'), 'volume registration retired');
+  assert.ok(mainSrc.includes('globalShortcut.unregisterAll()'));
 });

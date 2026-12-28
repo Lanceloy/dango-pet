@@ -145,8 +145,10 @@ for (const [ev, payload] of SCENES) {
   const audit = AD.auditActionTiming();
   const minStart = Math.min(...audit.map((a) => a.startDur));
   const minStop = Math.min(...audit.map((a) => a.stopDur));
-  check('action timing: 64 definitions, anticipation+settle sampled >=2 frames @60fps',
-    audit.length === 64 && minStart * 60 >= 2 && minStop * 60 >= 2,
+  // R59: count grows with the input vocabulary (68 -> 136); gate is a
+  // floor so new actions are audited, never a reason to shrink coverage.
+  check('action timing: >=68 definitions, anticipation+settle sampled >=2 frames @60fps',
+    audit.length >= 68 && minStart * 60 >= 2 && minStop * 60 >= 2,
     `n=${audit.length} minStart ${minStart}s minStop ${minStop}s`);
 }
 

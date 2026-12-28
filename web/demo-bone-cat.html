@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>骨骼橘猫原型 · bone-cat demo (R51 route B)</title>
+<style>
+  body { margin:0; font-family: system-ui, sans-serif; background:#f7ead9; color:#3a2a1c;
+         display:flex; flex-direction:column; align-items:center; gap:10px; padding:18px; }
+  h1 { font-size:17px; margin:0; }
+  p { margin:0; font-size:13px; opacity:.75; max-width:640px; text-align:center; }
+  #stage { background:linear-gradient(#fdf6ea,#f3dfc2); border:2px solid #e3c9a3;
+           border-radius:16px; cursor:pointer; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
+  button { border:1.5px solid #d97c22; background:#fff8ee; color:#8a4d10; border-radius:999px;
+           padding:6px 14px; font-size:13px; cursor:pointer; }
+  button:hover { background:#ffe9cf; }
+  #state { font:600 13px ui-monospace, monospace; background:#3a2a1c; color:#ffd9a0;
+           padding:4px 12px; border-radius:999px; }
+</style>
+</head>
+<body>
+<h1>骨骼橘猫「橘子」原型 — R51 路线 B（并行可选，默认关）</h1>
+<p>打字 = 左右交替拍爪 · 滚轮 = 歪头 · 点画布左右 = 对应爪 · 鼠标移动 = 视线跟随。
+   部件全部代码矢量绘制，关节 FK + 弹簧次级运动，零图片素材。</p>
+<canvas id="stage" width="520" height="440"></canvas>
+<div id="state">idle</div>
+<div class="row">
+  <button data-act="idle">idle 待机</button>
+  <button data-act="walk">walk 走路</button>
+  <button data-act="tap-left">tap-left 左爪</button>
+  <button data-act="tap-right">tap-right 右爪</button>
+  <button data-act="head-tilt">head-tilt 歪头</button>
+  <button data-act="sleep">sleep-curl 蜷睡</button>
+  <button data-act="wake">wake 醒来</button>
+  <button data-act="meow">meow 喵</button>
+</div>
+<script src="engine/bone-cat.js"></script>
+<script>
+(function () {
+  'use strict';
+  var canvas = document.getElementById('stage');
+  var ctx = canvas.getContext('2d');
+  var label = document.getElementById('state');
+  var cat = window.PetApp.boneCat.createBoneCat({});
+
+  // Screenshot/QA hooks: ?state=sleep-curl&advance=3 freezes after N seconds
+  // of simulated time so frame captures are deterministic.
+  var q = new URLSearchParams(location.search);
+  var want = q.get('state');
+  if (want === 'walk') cat.walk();
+  else if (want === 'tap-left') cat.tap('left');
+  else if (want === 'tap-right') cat.tap('right');
+  else if (want === 'head-tilt') cat.headTilt(1);
+  else if (want === 'sleep-curl') cat.sleep();
+  if (q.get('gaze')) {
+    var g = q.get('gaze').split(',').map(Number);
+    cat.setGaze(g[0] || 0, g[1] || 0);
+  }
+  var advance = Number(q.get('advance') || 0);
+  for (var t = 0; t < advance; t += 1 / 60) cat.update(1 / 60);
+  var frozen = q.get('freeze') === '1';
+
+  function frame(now) {
+    if (!frozen) {
+      var dt = Math.min(0.05, (now - (frame.last || now)) / 1000);
+      frame.last = now;
+      cat.update(dt);
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Western-town ground line + sun, kept minimal.
+    ctx.fillStyle = '#f7c948';
+    ctx.beginPath(); ctx.arc(452, 62, 26, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#d9b380'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(24, 372); ctx.lineTo(496, 372); ctx.stroke();
+    cat.draw(ctx, 260, 372, 1.55);
+    if (cat.state === 'sleep-curl') {
+      ctx.fillStyle = '#8a6a45';
+      ctx.font = '700 26px system-ui';
+      var bob = Math.sin(cat.time * 1.6) * 4;
+      ctx.fillText('z', 352, 208 + bob);
+      ctx.font = '700 34px system-ui';
+      ctx.fillText('Z', 378, 178 + bob);
+    }
+    label.textContent = cat.state + ' · taps ' + cat.tapCount;
+    if (!frozen) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  document.querySelectorAll('button[data-act]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var act = btn.dataset.act;
+      if (act === 'idle') cat.idle();
+      else if (act === 'walk') cat.walk();
+      else if (act === 'tap-left') cat.tap('left');
+      else if (act === 'tap-right') cat.tap('right');
+      else if (act === 'head-tilt') cat.headTilt(Math.random() < 0.5 ? -1 : 1);
+      else if (act === 'sleep') cat.sleep();
+      else if (act === 'wake') cat.wake();
+      else if (act === 'meow') cat.meow();
+    });
+  });
+  // R49 vocabulary, same privacy contract: key identity is never read.
+  window.addEventListener('keydown', function () { cat.react('type-tap'); });
+  window.addEventListener('wheel', function (e) {
+    cat.react(e.deltaY > 0 ? 'wheel-down' : 'wheel-up');
+  }, { passive: true });
+  canvas.addEventListener('pointermove', function (e) {
+    var r = canvas.getBoundingClientRect();
+    cat.setGaze(((e.clientX - r.left) / r.width) * 2 - 1,
+                ((e.clientY - r.top) / r.height) * 2 - 1);
+  });
+  canvas.addEventListener('pointerdown', function (e) {
+    var r = canvas.getBoundingClientRect();
+    cat.react(e.clientX - r.left < r.width / 2 ? 'paw-left' : 'paw-right');
+  });
+})();
+</script>
+</body>
+</html>

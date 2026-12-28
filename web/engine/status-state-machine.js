@@ -22,6 +22,7 @@
   var CONFIG = Object.freeze({
     QUEUE_MAX: 12,
     DEFERRED_FOCUS_MAX: 8,
+    DEFERRED_FOCUS_EXPIRE_MS: 600000, // R55 F3 10min
     MERGE_WINDOW_MS: 8000,
     MAX_RENEWALS: 3,
     COOLDOWN_MS: 350,
@@ -143,11 +144,20 @@
       }
       return arr;
     }
-    var out = {};
+    // R55 F1: preserve null-prototype maps (agents) through clones.
+    var out = Object.getPrototypeOf(val) === null ? Object.create(null) : {};
     var keys = Object.keys(val);
     for (var k = 0; k < keys.length; k++) {
       var key = keys[k];
-      out[key] = deepClone(val[key]);
+      // R55 F1: '__proto__' assignment would set the prototype and
+      // lose the slot; define it as a plain own property instead.
+      if (key === '__proto__') {
+        Object.defineProperty(out, key, {
+          value: deepClone(val[key]), enumerable: true, writable: true, configurable: true
+        });
+      } else {
+        out[key] = deepClone(val[key]);
+      }
     }
     return out;
   }
@@ -172,7 +182,7 @@
       queue: [],
       deferredFocusQueue: [],
       deferredReadyAt: null,
-      agents: {},
+      agents: Object.create(null), // R55 F1
       badges: [],
       trayDotColor: null,
       cooldownUntil: 0
@@ -766,7 +776,11 @@
 
     // 5. Release deferred focus queue when ready
     if (!e.focusMode && next.deferredReadyAt != null && now >= next.deferredReadyAt) {
-      var released = next.deferredFocusQueue;
+      // R55 F3: stale deferred events expire instead of popping
+      // hours later when focus finally ends.
+      var released = next.deferredFocusQueue.filter(function (entry) {
+        return entry && (now - entry.enqueuedAt) <= CONFIG.DEFERRED_FOCUS_EXPIRE_MS;
+      });
       next.deferredFocusQueue = [];
       next.deferredReadyAt = null;
       for (var di = 0; di < released.length; di++) {
@@ -917,7 +931,7 @@
         syncTrayDot(next, commands);
       }
     } else if (kind === 'CLEAR_ALL') {
-      next.agents = {};
+      next.agents = Object.create(null); // R55 F1
       next.badges = [];
       next.queue = [];
       next.deferredFocusQueue = [];
@@ -946,6 +960,26 @@
 
     if (prev.focusMode && !curr.focusMode) {
       next.deferredReadyAt = now + CONFIG.FOCUS_RELEASE_DELAY_MS;
+    }
+
+    if (!prev.focusMode && curr.focusMode) {
+      // R55 F2: focus starting hides a showing low-priority bubble
+      // (P3 stays compact); P2 defers, P0/P1 drop to dot-only.
+      if (next.activeBubble && next.activeBubble.priority < 3) {
+        commands.push({
+          kind: 'HIDE_BUBBLE',
+          payload: { eventId: next.activeBubble.eventId, reason: 'focus_mode' }
+        });
+        if (next.activeBubble.priority === 2 && !next.activeBubble.requeued) {
+          next.deferredFocusQueue.push({
+            event: next.activeBubble.event, enqueuedAt: now, requeued: true
+          });
+        }
+        next.activeBubble = null;
+      }
+      next.queue = next.queue.filter(function (entry) {
+        return resolveEventPriority(entry.event) === 3;
+      });
     }
 
     if (!prev.quietMode && curr.quietMode) {

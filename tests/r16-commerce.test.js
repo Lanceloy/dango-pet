@@ -213,7 +213,7 @@ test('r16 changelog: catalog, in-app panel and docs page agree', () => {
     assert.ok(page.includes(item.zh.slice(0, 18)), item.zh.slice(0, 18));
   }
   assert.match(page, /id="feedback"/);
-  assert.match(page, /需核实/);
+  assert.match(page, /反馈联系方式待公布/); // R58: pending stated plainly
   const guide = read('web/tools/guide-ui.js');
   assert.match(guide, /新版看点/);
   assert.match(guide, /commerce\.CHANGELOG/);

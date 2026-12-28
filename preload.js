@@ -57,12 +57,31 @@ contextBridge.exposeInMainWorld('desktopPet', {
     ipcRenderer.on('shortcuts-state', listener);
     return () => ipcRenderer.removeListener('shortcuts-state', listener);
   },
-  setVolumeKeysEnabled: (enabled) => ipcRenderer.invoke('set-volume-keys-enabled', Boolean(enabled)),
-  onVolumeKey: (cb) => {
-    const listener = (_e, kind) => cb(kind);
-    ipcRenderer.on('volume-key', listener);
-    return () => ipcRenderer.removeListener('volume-key', listener);
+  // R50 global input hook: events arrive pre-sanitized from main
+  // (key = timestamp only, never keycode). Shape again here so a
+  // compromised/older main cannot smuggle identity fields through.
+  setGlobalInputEnabled: (enabled) => ipcRenderer.invoke('set-global-input-enabled', Boolean(enabled)),
+  onGlobalInput: (cb) => {
+    const listener = (_e, ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'key') cb({ type: 'key', at: Number(ev.at) || Date.now() });
+      // R60: volume keys ride the observe-only hook (kind only);
+      // the old globalShortcut path that swallowed them is retired.
+      else if (ev.type === 'volume') cb({ type: 'volume', at: Number(ev.at) || Date.now(), kind: ['up', 'down', 'mute'].includes(ev.kind) ? ev.kind : 'up' });
+      else if (ev.type === 'mouse-down') cb({ type: 'mouse-down', at: Number(ev.at) || Date.now(), button: ['left', 'right', 'middle'].includes(ev.button) ? ev.button : 'left' });
+      else if (ev.type === 'wheel') cb({ type: 'wheel', at: Number(ev.at) || Date.now(), delta: ev.delta > 0 ? 1 : -1 });
+    };
+    ipcRenderer.on('global-input', listener);
+    return () => ipcRenderer.removeListener('global-input', listener);
   },
+  onGlobalInputState: (cb) => {
+    const listener = (_e, state) => cb(state);
+    ipcRenderer.on('global-input-state', listener);
+    return () => ipcRenderer.removeListener('global-input-state', listener);
+  },
+  // R61 autostart login item (Settings toggle; tray shares it).
+  getAutoLaunch: () => ipcRenderer.invoke('get-auto-launch'),
+  setAutoLaunch: (enabled) => ipcRenderer.invoke('set-auto-launch', Boolean(enabled)),
   // R5 local status hook: token never crosses to the renderer; copy
   // actions are performed by the main process clipboard handlers.
   statusGetRuntime: () => ipcRenderer.invoke('status-get-runtime'),
@@ -89,10 +108,5 @@ contextBridge.exposeInMainWorld('desktopPet', {
     const listener = (_e, signal) => cb(signal);
     ipcRenderer.on('status-system-signal', listener);
     return () => ipcRenderer.removeListener('status-system-signal', listener);
-  },
-  onVolumeKeysState: (cb) => {
-    const listener = (_e, state) => cb(state);
-    ipcRenderer.on('volume-keys-state', listener);
-    return () => ipcRenderer.removeListener('volume-keys-state', listener);
   }
 });

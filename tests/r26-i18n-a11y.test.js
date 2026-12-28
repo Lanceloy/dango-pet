@@ -240,11 +240,11 @@ test('r26 wiring: index/app/wardrobe/save-vault/help/changelog', () => {
   assert.match(help, /英文\/德语界面与屏幕阅读器播报/);
   const commerce = require('../web/engine/commerce.js');
   const items = commerce.CHANGELOG[0].items;
-  assert.equal(items.length, 31); // R42 appended click-through fix // R36 appended German long-tail two
-  assert.match(items[items.length - 16].zh, /EN 一键切换英文界面/); // R37 shifted
-  assert.match(items[items.length - 16].en, /English interface/);
+  assert.equal(items.length, 33); // R58-R61 appended input/first-60 entry // R42 appended click-through fix // R36 appended German long-tail two
+  assert.match(items[items.length - 18].zh, /EN 一键切换英文界面/); // R37 shifted
+  assert.match(items[items.length - 18].en, /English interface/);
   const docs = read('docs/changelog.html');
-  assert.ok(docs.includes(items[items.length - 6].zh), 'docs changelog synced');
+  assert.ok(docs.includes(items[items.length - 7].zh), 'docs changelog synced');
   const css = read('web/css/style.css');
   assert.match(css, /\.sr-only \{/);
   const pet = read('web/engine/pet-engine.js');

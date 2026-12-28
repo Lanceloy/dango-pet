@@ -86,7 +86,17 @@
     'pomodoro-done': 'excited', 'water-remind': 'curious',
     'water-done': 'happy', 'todo-done': 'excited', loading: 'focused',
     'hourly-chime': 'happy', 'volume-change': 'surprised',
-    'paw-pat': 'curious', dodge: 'surprised'
+    'paw-pat': 'curious', dodge: 'surprised',
+    // R59 input vocabulary: every reaction has a face (pixel panda
+    // reads this spectrum; bone cat mirrors it in its own states).
+    'input-tap': 'content', 'type-tap': 'content', 'type-fast': 'focused',
+    'type-frantic': 'focused', 'typing-stop': 'curious',
+    'paw-left': 'content', 'paw-right': 'content', 'paw-middle': 'surprised',
+    'wheel-up': 'curious', 'wheel-down': 'curious',
+    'volume-meow': 'surprised', 'shake-gentle': 'content',
+    'shake-hard': 'annoyed', overload: 'grumpy',
+    'idle-play': 'playful', 'idle-lie': 'sleepy', 'idle-sleep': 'sleepy',
+    'wake-stretch': 'yawning'
   });
   const IDLE_EMOTION = Object.freeze({
     sky: 'curious', scratch: 'content', yawn: 'yawning',

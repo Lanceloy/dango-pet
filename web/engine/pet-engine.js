@@ -93,15 +93,41 @@ window.PetApp = window.PetApp || {};
     let dpr = displayLayout.effectiveDpr(window.devicePixelRatio, W, H);
     let focusMode = false;
     let userScale = Math.max(0.5, Math.min(2.0, Number(storage.get('scale', 1.0)) || 1.0));
-    let showShadow = storage.get('showShadow', true) !== false;
-    let quietMode = Boolean(storage.get('quietMode', false));
-    let autoHotUpdate = storage.get('autoHotUpdate', true) !== false;
-    let hourlyChimeEnabled = Boolean(storage.get('hourlyChimeEnabled', false));
-    let volumeReactEnabled = Boolean(storage.get('volumeReactEnabled', false));
-    let followCursorEnabled = Boolean(storage.get('followCursorEnabled', false));
+    // R60 default tier table (engine/default-prefs.js): the default
+    // is the finished product — hook reactions + volume reaction ON,
+    // sound/follow/quiet one-click OFF, town/telegraph/atlas deep.
+    // Stored values always win; only absent keys take tier defaults
+    // (old saves keep their settings). Inline fallback mirrors the
+    // table for shells whose index predates the module.
+    const bootPrefs = (window.PetApp && window.PetApp.defaultPrefs)
+      ? window.PetApp.defaultPrefs.resolvePrefs((k, d) => storage.get(k, d))
+      : {
+        showShadow: storage.get('showShadow', true) !== false,
+        quietMode: Boolean(storage.get('quietMode', false)),
+        autoHotUpdate: storage.get('autoHotUpdate', true) !== false,
+        hourlyChimeEnabled: Boolean(storage.get('hourlyChimeEnabled', false)),
+        volumeReactEnabled: storage.get('volumeReactEnabled', true) !== false,
+        globalInputEnabled: storage.get('globalInputEnabled', true) !== false,
+        followCursorEnabled: Boolean(storage.get('followCursorEnabled', false)),
+        dayNightEnabled: storage.get('dayNightEnabled', true) !== false
+      };
+    let showShadow = bootPrefs.showShadow;
+    let quietMode = bootPrefs.quietMode;
+    let autoHotUpdate = bootPrefs.autoHotUpdate;
+    let hourlyChimeEnabled = bootPrefs.hourlyChimeEnabled;
+    // R60: volume reaction ON by default via the observe-only hook
+    // (never swallows system volume); sound itself stays default OFF.
+    let volumeReactEnabled = bootPrefs.volumeReactEnabled;
+    // R50 global input hook: ON by default (Lance 2026-12-28). Only an
+    // explicit stored false turns it off. Counts rhythm, never key identity
+    // (volume keys excepted, kind only — see global-input-hook.js).
+    let globalInputEnabled = bootPrefs.globalInputEnabled;
+    let globalInputError = '';
+    let globalInputAvailable = null; // null = shell not yet reported
+    let followCursorEnabled = bootPrefs.followCursorEnabled;
     // R2 storybook town day/night color temperature (default on, can disable;
     // night = lantern-lit indigo surfaces, day = cream parchment).
-    let dayNightEnabled = storage.get('dayNightEnabled', true) !== false;
+    let dayNightEnabled = bootPrefs.dayNightEnabled;
     let dayNightTimer = null;
     function applyDayNightTheme() {
       let theme = 'day';
@@ -489,6 +515,8 @@ window.PetApp = window.PetApp || {};
     let electronIsIgnoring = true;
     let electronIgnoreSentAt = 0;
     let electronPointerDown = false;
+    let electronPointerOutsideSince = 0; // R55 A1
+    function clearElectronPointerDown() { electronPointerDown = false; electronPointerOutsideSince = 0; }
     const IGNORE_HEARTBEAT_MS = 1500;
     function setElectronIgnoreMouse(flag, force = false) {
       if (!IS_ELECTRON || !window.desktopPet || !window.desktopPet.setIgnoreMouse) return;
@@ -570,7 +598,15 @@ window.PetApp = window.PetApp || {};
       get pet() { return pet; },
       get foods() { return foods; },
       get director() { return director; },
-      get wakeLoopNow() { return wakeLoopNow; }
+      get wakeLoopNow() { return wakeLoopNow; },
+      get quietMode() { return quietMode; },
+      get petState() { return pet ? pet.state : ''; },
+      get duoActive() { return Boolean(duoFrame && duoFrame.active); },
+      get mischiefActive() { return Boolean(mischiefFrame && mischiefFrame.active); },
+      get typingRecently() {
+        try { return Boolean(inputBus && inputBus.rhythm && inputBus.rhythm.rate() > 0); }
+        catch (_) { return false; }
+      }
     });
     const updateState = hotUpdate.updateState;
     const updateListeners = hotUpdate.updateListeners;
@@ -719,10 +755,17 @@ window.PetApp = window.PetApp || {};
     let approachTargetX = null;
     let hourlyChimeTimer = null;
     let lastChimedHourKey = '';
-    let volumeKeyUnsub = null;
-    let volumeKeyStateUnsub = null;
-    let volumeReactError = '';
-    let volumeReactSeq = 0;
+    let globalInputUnsub = null;
+    let globalInputStateUnsub = null;
+    const inputBus = (window.PetApp && window.PetApp.inputEvents)
+      ? window.PetApp.inputEvents.createBus() : null;
+    // R59 vocab engine: shake/typing-stop/idle timeline/overload/budget.
+    const inputVocab = (window.PetApp && window.PetApp.inputEvents &&
+      typeof window.PetApp.inputEvents.createVocabEngine === 'function')
+      ? window.PetApp.inputEvents.createVocabEngine() : null;
+    let inputAutoIdleSleep = false; // auto idle-sleep (wakes on input),
+    // as opposed to a manual nap (never wakes from input)
+    let inputPollAccumSec = 0;
 
     const pet = {
       x: Math.max(140, window.innerWidth * 0.72),
@@ -984,7 +1027,7 @@ window.PetApp = window.PetApp || {};
         const s = v.replace(/[\u0000-\u001f\u007f]/g, '').replace(/<[^>]*>/g, '').trim().slice(0, max);
         return s || null;
       };
-      const cleanId = (v, fallback) => (typeof v === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(v) ? v : fallback);
+      const cleanId = (v, fallback) => (typeof v === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(v) && v !== '__proto__' && v !== 'constructor' && v !== 'prototype' ? v : fallback); // R55 F1
       const action = (ev.action && typeof ev.action === 'object' && !Array.isArray(ev.action)) ? ev.action : {};
       return {
         id: typeof ev.id === 'string' && ev.id.length <= 64 ? ev.id : 'evt_' + Math.random().toString(36).slice(2, 14),
@@ -1276,7 +1319,7 @@ window.PetApp = window.PetApp || {};
     }
     if (behaviorEngine) {
       behaviorPersistTimer = setInterval(persistBehaviorState, 30000);
-      window.addEventListener('beforeunload', persistBehaviorState);
+      if (storage.onBeforeFlush) storage.onBeforeFlush(persistBehaviorState); else window.addEventListener('beforeunload', persistBehaviorState);
       // Reunion greeting once per launch when away >= 18h (engine gates
       // the condition + 12h cooldown + daily cap; quiet/focus suppress).
       if (behaviorAwayHours >= 18) {
@@ -1394,9 +1437,15 @@ window.PetApp = window.PetApp || {};
         }
         if (archive.length === 0) return;
         const prev = storage.get('town.archive', []);
-        const merged = (Array.isArray(prev) ? prev : []).concat(archive).slice(-500);
+        const prevList = Array.isArray(prev) ? prev : [];
+        const seenIds = new Set(prevList.map((t) => t && t.id));
+        const fresh = archive.filter((t) => !(t && seenIds.has(t.id))); // R55 E5 dedupe
+        const merged = prevList.concat(fresh).slice(-500);
         storage.set('town.archive', merged);
         storage.set('todos', keep);
+        // R55 E5: bump a version so an open todo panel reloads instead
+        // of resurrecting archived rows on its next save.
+        storage.set('todos.archiveVersion', (Number(storage.get('todos.archiveVersion', 0)) || 0) + 1);
       } catch (_) {}
     }
     if (townStore) {
@@ -1434,10 +1483,12 @@ window.PetApp = window.PetApp || {};
           }
         } catch (_) {}
       }, 60000);
-      window.addEventListener('beforeunload', () => {
+      const townBeforeFlush = () => {
         refundUneatenTownFoods();
         try { townStore.flush(); } catch (_) {}
-      });
+      };
+      if (storage.onBeforeFlush) storage.onBeforeFlush(townBeforeFlush);
+      else window.addEventListener('beforeunload', townBeforeFlush);
     }
     function refundUneatenTownFoods() {
       if (!townStore) return;
@@ -1963,7 +2014,7 @@ window.PetApp = window.PetApp || {};
     }
     if (duoDirector) {
       duoPersistTimer = setInterval(duoPersist, 30000);
-      window.addEventListener('beforeunload', duoPersist);
+      if (storage.onBeforeFlush) storage.onBeforeFlush(duoPersist); else window.addEventListener('beforeunload', duoPersist);
       // Resident mode: companion auto-enters on launch (free, remembered).
       const duoBoot = duoDirector.getState();
       // Respect the last user choice: only auto-enter if the companion
@@ -2379,7 +2430,7 @@ window.PetApp = window.PetApp || {};
     }
     if (mischiefDirector) {
       mischiefPersistTimer = setInterval(mischiefPersist, 30000);
-      window.addEventListener('beforeunload', mischiefPersist);
+      if (storage.onBeforeFlush) storage.onBeforeFlush(mischiefPersist); else window.addEventListener('beforeunload', mischiefPersist);
     }
 
     // All deformation assignments go through applySquash: clamp to safe range & zero spring velocity
@@ -2708,24 +2759,240 @@ window.PetApp = window.PetApp || {};
       hourlyChimeTimer = setTimeout(onHourlyChimeTick, computeNextHourDelayMs(new Date()));
     }
 
-    function syncElectronVolumeKeys(flag) {
-      if (!IS_ELECTRON || !window.desktopPet || typeof window.desktopPet.setVolumeKeysEnabled !== 'function') {
-        return Promise.resolve({ ok: false, registered: [], failed: [] });
-      }
-      return Promise.resolve(window.desktopPet.setVolumeKeysEnabled(Boolean(flag))).catch(() => ({
-        ok: false,
-        registered: [],
-        failed: []
-      }));
-    }
-
+    // R60: volume keys arrive through the observe-only global hook
+    // (kind only, system volume untouched — the RegisterHotKey path
+    // that swallowed them is retired). Reaction is default ON;
+    // sound stays default OFF: the SFX level linkage only steps
+    // when pixel sound is already enabled, so pressing system
+    // volume-up can never turn the pet's sound on by itself.
     function handleVolumeKeyInput(kind) {
       if (!started || !volumeReactEnabled || document.hidden) return;
-      // R20 volume-key linkage: step/toggle pixel SFX level first
-      // (preview pitch tracks level); pet reaction still focus-gated.
-      if (audio && typeof audio.handleVolumeKey === 'function') audio.handleVolumeKey(kind, storage);
+      if (quietMode || pet.state === 'nap') return;
+      if (audio && typeof audio.handleVolumeKey === 'function' &&
+          typeof audio.getSettings === 'function' && audio.getSettings().enabled) {
+        audio.handleVolumeKey(kind, storage);
+      }
       if (focusMode) return;
+      pet.idleTime = 0;
       emitPetEvent('sys.volume.change', { kind: typeof kind === 'string' ? kind : 'change' });
+      wakeLoopNow();
+    }
+
+    // R50: global input events arrive pre-sanitized (key = timestamp
+    // only). The bus re-sanitizes and tracks typing rhythm; the
+    // reaction vocabulary decides, quiet/nap/drag suppress here and
+    // again in the director (defense in depth, never wake from nap).
+    // R59 scene context for the suppression matrix (input-events).
+    // fullscreen: no reliable producer in shell/renderer yet, so it is
+    // deliberately omitted rather than faked (see matrix doc residual).
+    function inputSceneCtx() {
+      return {
+        quiet: quietMode,
+        focus: focusMode,
+        dragging: pet.isDragging || pet.isLifted,
+        napping: pet.state === 'nap' && !inputAutoIdleSleep,
+        menuOpen: Boolean(ctxMenu && !ctxMenu.classList.contains('hidden'))
+      };
+    }
+
+    // R59: one dispatch path for vocab decisions (global input, cursor
+    // shake, typing-stop/idle poll). Suppressed/coalesced decisions
+    // never start an action; coalesced ones still refresh the
+    // director's continuous params.
+    function dispatchInputDecision(dec) {
+      if (!dec || !dec.reaction || dec.suppressed) return false;
+      if (dec.coalesced) {
+        if (director && dec.params) {
+          emitPetEvent('input.reaction', {
+            reaction: dec.reaction, params: dec.params,
+            menuOpen: inputSceneCtx().menuOpen
+          });
+        }
+        return false;
+      }
+      if (dec.reaction === 'idle-sleep') {
+        startNap(3600, null); // long idle: sleep + Zz, any input wakes
+        inputAutoIdleSleep = true;
+        wakeLoopNow();
+        return true;
+      }
+      if (dec.reaction === 'idle-play' && startSpatial('weed', false)) {
+        wakeLoopNow(); // short idle: plays with the tumbleweed
+        return true;
+      }
+      if (dec.reaction === 'wake-stretch') {
+        inputAutoIdleSleep = false;
+        if (pet.state === 'nap') wakeFromNap({});
+      }
+      const res = emitPetEvent('input.reaction', {
+        reaction: dec.reaction, params: dec.params,
+        rhythmTier: dec.rhythmTier || null,
+        fromIdleStage: dec.fromIdleStage || null, menuOpen: false
+      });
+      if (dec.reaction.indexOf('idle-') !== 0) pet.idleTime = 0;
+      wakeLoopNow();
+      return Boolean(res && res.accepted);
+    }
+
+    function handleGlobalInput(raw) {
+      if (!started || !globalInputEnabled || document.hidden || !inputBus) return;
+      // R60 volume branch: kind (up/down/mute) is not part of the
+      // bus vocabulary shape, and the reaction must fire once —
+      // handle here instead of also emitting input.reaction.
+      if (raw && raw.type === 'volume') {
+        // R59: still counts as activity / can wake auto idle-sleep.
+        if (inputVocab) {
+          const dec = inputVocab.decide({
+            type: 'volume', at: Date.now(),
+            direction: raw.kind === 'down' ? 'down' : 'up'
+          }, inputSceneCtx());
+          if (dec && dec.reaction === 'wake-stretch') dispatchInputDecision(dec);
+        }
+        handleVolumeKeyInput(['up', 'down', 'mute'].includes(raw.kind) ? raw.kind : 'up');
+        return;
+      }
+      const ev = inputBus.emit(raw);
+      if (!ev) return;
+      if (inputVocab) {
+        const dec = inputVocab.decide(ev, inputSceneCtx());
+        if (dispatchInputDecision(dec)) {
+          noteFirstInputReaction(); // R61: disclosure follows first reaction
+        }
+        return;
+      }
+      const api = window.PetApp.inputEvents;
+      const reaction = api.reactionFor(ev, {
+        quiet: quietMode,
+        napping: pet.state === 'nap',
+        dragging: pet.isDragging || pet.isLifted,
+        rhythmTier: ev.rhythmTier
+      });
+      if (!reaction) return;
+      pet.idleTime = 0;
+      emitPetEvent('input.reaction', { reaction, rhythmTier: ev.rhythmTier || null });
+      noteFirstInputReaction(); // R61: disclosure follows first reaction
+      wakeLoopNow();
+    }
+
+    function syncElectronGlobalInput(flag) {
+      if (!IS_ELECTRON || !window.desktopPet || typeof window.desktopPet.setGlobalInputEnabled !== 'function') {
+        return Promise.resolve({ ok: false, enabled: false, available: false, error: 'no-shell-bridge' });
+      }
+      return Promise.resolve(window.desktopPet.setGlobalInputEnabled(Boolean(flag)))
+        .then((res) => {
+          if (res && typeof res.available === 'boolean') globalInputAvailable = res.available;
+          globalInputError = (res && res.error) ? String(res.error) : '';
+          return res || { ok: false, enabled: false, available: false };
+        })
+        .catch(() => ({ ok: false, enabled: false, available: false, error: 'ipc-failed' }));
+    }
+
+    // R61 first 60 seconds (planFirst60 in first-run.js): pet first,
+    // first input reaction, then this one disclosure bubble, then the
+    // optional naming/partner invite. Default ON must never be silent,
+    // but it also must not interrogate before the pet has reacted:
+    // armed with a 90s no-input fallback, pulled forward to 1.2s after
+    // the first reaction. Replayable from Settings (replayHookDisclosure).
+    let globalInputDisclosureTimer = null;
+    let first60InviteTimer = null;
+    let first60FailureTimer = null;
+    let first60AutostartTimer = null;
+    let first60Reacted = false;
+    let autoLaunchOn = null; // null = shell has not reported / old shell
+    function first60Timing(key, fallback) {
+      const fr = window.PetApp.firstRun;
+      const v = fr && fr.FIRST60_TIMING ? fr.FIRST60_TIMING[key] : null;
+      return Number.isFinite(v) ? v : fallback;
+    }
+    function first60Text(key) {
+      const fr = window.PetApp.firstRun;
+      if (!fr) return '';
+      const locale = window.PetApp.getUiLocale ? window.PetApp.getUiLocale() : 'zh';
+      return fr.first60Copy(key, locale);
+    }
+    function ceremonySettled() {
+      const c = storage.get('firstRun.v1', null);
+      return Boolean(c && (c.completedAt || c.skipped || c.startedAt));
+    }
+    // Deferred optional invite: once ever, ignorable forever, never a
+    // form. Skipped entirely if the ceremony was already touched.
+    function scheduleFirst60Invite() {
+      if (first60InviteTimer || ceremonySettled()) return;
+      if (storage.get('first60InviteShown', false)) return;
+      first60InviteTimer = setTimeout(() => {
+        first60InviteTimer = null;
+        if (!started || ceremonySettled()) return;
+        if (quietMode || document.hidden) { scheduleFirst60Invite(); return; }
+        say(first60Text('invite'), 6500, true);
+        storage.set('first60InviteShown', true);
+      }, first60Timing('inviteAfterDisclosureMs', 25000));
+    }
+    function maybeGlobalInputDisclosure(delayMs) {
+      if (!IS_ELECTRON || !globalInputEnabled) return;
+      if (storage.get('globalInputDisclosed', false)) return;
+      clearTimeout(globalInputDisclosureTimer);
+      // R55 D2: only mark disclosed once the bubble actually shows;
+      // quiet defers instead of swallowing the one-time notice.
+      globalInputDisclosureTimer = setTimeout(() => {
+        globalInputDisclosureTimer = null;
+        if (!started || !globalInputEnabled) return;
+        if (quietMode || document.hidden) { maybeGlobalInputDisclosure(4000); return; }
+        say('我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。', 5200, true);
+        storage.set('globalInputDisclosed', true);
+        scheduleFirst60Invite();
+      }, delayMs === undefined ? first60Timing('disclosureFallbackMs', 90000) : delayMs);
+    }
+    function noteFirstInputReaction() {
+      if (first60Reacted) return;
+      first60Reacted = true;
+      if (!storage.get('globalInputDisclosed', false)) {
+        maybeGlobalInputDisclosure(first60Timing('disclosureAfterReactionMs', 1200));
+      }
+    }
+    // Hook load failure (native module missing / blocked): say so once,
+    // plainly, and keep accompanying. Never fake reactions, never die.
+    function maybeHookFailureDisclosure() {
+      if (!IS_ELECTRON || !globalInputEnabled) return;
+      if (globalInputAvailable !== false) return;
+      if (storage.get('globalInputFailureDisclosed', false)) return;
+      if (first60FailureTimer) return;
+      first60FailureTimer = setTimeout(() => {
+        first60FailureTimer = null;
+        if (!started || !globalInputEnabled || globalInputAvailable !== false) return;
+        if (quietMode || document.hidden) { maybeHookFailureDisclosure(); return; }
+        say(first60Text('hookFailure'), 6500, true);
+        storage.set('globalInputFailureDisclosed', true);
+        scheduleFirst60Invite();
+      }, 2500);
+    }
+    // Autostart: default off, never asked on first launch. One bubble
+    // on a later open day when the shell reports it off (planAutostartInvite).
+    function maybeAutostartInvite() {
+      const fr = window.PetApp.firstRun;
+      if (!fr || first60AutostartTimer) return;
+      first60AutostartTimer = setTimeout(() => {
+        first60AutostartTimer = null;
+        if (!started) return;
+        const ok = fr.planAutostartInvite({
+          isElectron: IS_ELECTRON,
+          autoLaunchOn,
+          inviteShown: Boolean(storage.get('first60AutostartInviteShown', false)),
+          openDays: storage.get('dailyGreetingOpenDays', 0)
+        });
+        if (!ok) return;
+        if (quietMode || document.hidden) { maybeAutostartInvite(); return; }
+        say(first60Text('autostartInvite'), 6500, true);
+        storage.set('first60AutostartInviteShown', true);
+      }, first60Timing('autostartInviteDelayMs', 8000));
+    }
+    function refreshAutoLaunch() {
+      if (!IS_ELECTRON || !window.desktopPet ||
+          typeof window.desktopPet.getAutoLaunch !== 'function') return;
+      Promise.resolve(window.desktopPet.getAutoLaunch()).then((res) => {
+        autoLaunchOn = res && typeof res.openAtLogin === 'boolean' ? res.openAtLogin : null;
+        emitPrefChange();
+        maybeAutostartInvite();
+      }).catch(() => { autoLaunchOn = null; });
     }
 
 
@@ -2850,6 +3117,7 @@ window.PetApp = window.PetApp || {};
     }
 
     function wakeFromNap(opts) {
+      inputAutoIdleSleep = false;
       const o = opts || {};
       const napActive = pet.state === 'nap' || Boolean(director && director.pose && director.pose.napPhase !== 'awake');
       if (!napActive) return false;
@@ -3741,6 +4009,15 @@ window.PetApp = window.PetApp || {};
 
     function update(dt) {
       tickStatusHost();
+      // R59: typing-stop + idle timeline poll (4Hz is plenty; the
+      // vocab engine owns last-input time and stage transitions).
+      if (inputVocab && started && !document.hidden) {
+        inputPollAccumSec += dt;
+        if (inputPollAccumSec >= 0.25) {
+          inputPollAccumSec = 0;
+          dispatchInputDecision(inputVocab.poll(Date.now(), inputSceneCtx()));
+        }
+      }
       const groundY = getGroundY();
       const sz = getSpriteSize();
       const nowMs = performance.now();
@@ -4185,7 +4462,7 @@ window.PetApp = window.PetApp || {};
           if (thunderboltMode) {
             pet.dir = pointerX >= pet.x ? 1 : -1;
             pet.stateTimer = 2;
-          } else if (pet.idleTime > 26 && !followCursorEnabled && !focusMode && !quietMode && !poseBusy && !duoOwnsPrimary() && !mischiefOwnsPrimary()) {
+          } else if (pet.idleTime > 26 && !inputVocab && !followCursorEnabled && !focusMode && !quietMode && !poseBusy && !duoOwnsPrimary() && !mischiefOwnsPrimary()) {
             startNap(45 + Math.random() * 45, getActiveLines().nap || '打个盹… Zzz');
           } else {
             if (behaviorEngine && !quietMode && !isPointerPending && !poseBusy && !duoOwnsPrimary() && !mischiefActive()) {
@@ -4756,11 +5033,9 @@ window.PetApp = window.PetApp || {};
     // session resumes instead of being marked "seen" unseen. Legacy users
     // (hasSeenOnboarding from the old single bubble, no step list) are
     // treated as done and never re-onboarded.
+    // R57: one sentence, no counter, no congrats bubble.
     const ONBOARDING_STEPS = [
-      { id: 'greet', hint: '初次见面！点我一下打个招呼，或在我头顶来回搓搓摸摸头', hintEn: 'First meeting! Click me to say hi, or rub my head for a pat' },
-      { id: 'drag', hint: '试试按住我拖一拖再松手抛出去，看我 Q 弹落地', hintEn: 'Try dragging me and letting go — watch the bouncy landing' },
-      { id: 'menu', hint: '右键点我，可以投喂零食、做专属动作，或开启安静勿扰', hintEn: 'Right-click me for snacks, special actions, or quiet mode' },
-      { id: 'toolbox', hint: '最后点右上角「工具箱」：能换装，还能导入你自己的图片上桌', hintEn: 'Finally, the Toolbox top-right: outfits and importing your own picture' }
+      { id: 'welcome', hint: '我是团子，右键找我，平时不用管我', hintEn: "I'm Dango — right-click me; otherwise just leave me be" }
     ];
     let onboardingRetries = 0;
     let onboardingShownStepId = null;
@@ -4769,6 +5044,7 @@ window.PetApp = window.PetApp || {};
     function getOnboardingDone() {
       const raw = storage.get('onboardingDoneSteps', null);
       if (Array.isArray(raw)) {
+        if (raw.includes('greet') || raw.includes('menu')) return new Set(['welcome']);
         const known = new Set(ONBOARDING_STEPS.map((s) => s.id));
         return new Set(raw.filter((id) => known.has(id)));
       }
@@ -4802,18 +5078,16 @@ window.PetApp = window.PetApp || {};
           return;
         }
         onboardingRetries = 0;
-        if (!next) {
-          onboardingCongratsPending = false;
-          say(window.PetApp.getUiLocale && window.PetApp.getUiLocale() === 'en' ? 'Onboarding complete! The ? in the toolbox replays the guide anytime' : '新手引导完成！工具箱右上角「?」里随时能重看玩法指南', 5200, true);
-          return;
-        }
+        if (!next) { onboardingCongratsPending = false; return; }
         if (next.id === onboardingShownStepId) return; // already shown this session; don't nag
         onboardingShownStepId = next.id;
-        say(window.PetApp.getUiLocale && window.PetApp.getUiLocale() === 'en' ? `${next.hintEn} (guide ${done.size}/${ONBOARDING_STEPS.length})` : `${next.hint}（新手引导 ${done.size}/${ONBOARDING_STEPS.length}）`, 6500, true);
+        say(window.PetApp.getUiLocale && window.PetApp.getUiLocale() === 'en' ? next.hintEn : next.hint, 6500, true);
       }, Math.max(0, delayMs || 0));
     }
 
     function completeOnboardingStep(id, hintDelayMs) {
+      // R57: legacy greet/menu completions finish the one sentence.
+      if (id === 'greet' || id === 'menu') id = 'welcome';
       const done = getOnboardingDone();
       if (done.has(id)) return false;
       done.add(id);
@@ -5065,9 +5339,16 @@ window.PetApp = window.PetApp || {};
     function getTargetFrameIntervalMs() {
       // P1-2: nap 'zzz' particles are slow ambient drift; they must not force
       // full 60fps for the whole nap (spawn 1.35s / life 1.8s = never empty).
+      // R56 H4: slow particles (dust/star/heart/zzz/twinkle) ride the
+      // 33ms tier; only fast FX (confetti/electric/water/sweat/crumb)
+      // force full rate.
       let hasActiveParticles = false;
+      let hasSlowParticles = false;
       for (let i = 0; i < particles.length; i++) {
-        if (particles[i].type !== 'zzz') { hasActiveParticles = true; break; }
+        const t = particles[i].type;
+        if (t === 'zzz' || t === 'dust' || t === 'star' || t === 'heart' || t === 'twinkleStar') {
+          hasSlowParticles = true;
+        } else { hasActiveParticles = true; break; }
       }
       // R6 duo frame tiers, but never throttle primary physics/drag:
       // airborne, spatial, foods, companion drag stay full-rate below.
@@ -5095,23 +5376,36 @@ window.PetApp = window.PetApp || {};
         pet.bounceCount > 0 ||
         Math.abs(pet.vy) > 1 ||
         Math.abs(pet.vx) > 2 ||
-        Math.abs(pet.squashX - 1) >= 0.001 ||
-        Math.abs(pet.squashY - 1) >= 0.001 ||
-        Math.abs(pet.squashVX) >= 0.01 ||
-        Math.abs(pet.squashVY) >= 0.01 ||
-        pet.blink01 > 0.02 ||
+        Math.abs(pet.squashVX) >= 0.05 ||
+        Math.abs(pet.squashVY) >= 0.05 ||
         (director && director.needsFullFrame()) ||
         (spatial && spatial.isActive()) ||
-        (pet.state !== 'idle' && pet.state !== 'nap')
+        (pet.state !== 'idle' && pet.state !== 'nap' && pet.state !== 'walk')
       ) {
         return 0; // full 60fps for active motion / physics / FX
+      }
+      // R56 H4 slow tier (33ms): blink, squash settle, slow particles
+      // and walk (66px/s) read fine at ~30fps; they used to pin 60.
+      if (
+        pet.blink01 > 0.02 ||
+        Math.abs(pet.squashX - 1) >= 0.001 ||
+        Math.abs(pet.squashY - 1) >= 0.001 ||
+        hasSlowParticles ||
+        pet.state === 'walk'
+      ) {
+        return FRAME_MS.duoActive;
       }
       // R5: thinking/waiting overlay animates at ~15fps; static otherwise.
       if (statusSM && statusState && !quietMode && !prefersReducedMotion) {
         const primary = statusSM.getPrimaryAgent(statusState);
         if (primary && (primary.status === 'thinking' || primary.status === 'waiting')) return FRAME_MS.calm;
       }
-      if (ambientPlan.total > 0 && pet.state !== 'nap') return FRAME_MS.calm; // R9 ambient 15fps
+      // R56 H4: ambient-only (no rain layer) drops to idle 100ms;
+      // rain keeps calm 66ms so streaks stay smooth.
+      if (ambientPlan.total > 0 && pet.state !== 'nap') {
+        const hasRain = (ambientPlan.layers || []).some((l) => l && l.kind === 'rain');
+        return hasRain ? FRAME_MS.calm : FRAME_MS.idle;
+      }
       return pet.state === 'nap' ? FRAME_MS.nap : FRAME_MS.idle; // nap 5fps, idle 10fps
     }
 
@@ -5307,6 +5601,17 @@ window.PetApp = window.PetApp || {};
     });
 
     function handleCursorSample(x, y) {
+      // R59: cursor movement is activity for the idle timeline and
+      // feeds the shake detector (speed + direction reversals; not
+      // dependent on grabbing the pet). Suppression matrix applies.
+      if (inputVocab && started && !document.hidden) {
+        const dec = inputVocab.noteCursor(x, y, Date.now(), inputSceneCtx());
+        // Activity tracking runs even with the global hook off (the
+        // idle timeline must not sleep through an active mouse), but
+        // shake reactions respect the hook opt-out.
+        const shakeOptedOut = dec && dec.reaction.indexOf('shake-') === 0 && !globalInputEnabled;
+        if (dec && !shakeOptedOut && dispatchInputDecision(dec)) noteFirstInputReaction();
+      }
       // Friendly cursor feedback when hovering pet (only writes DOM style on change)
       const overPetNow = hitTestPet(x, y);
       setStageCursor((overPetNow || hitTestCompanion(x, y)) ? 'grab' : 'default');
@@ -5997,12 +6302,13 @@ window.PetApp = window.PetApp || {};
         pointerX = e.clientX;
         pointerY = e.clientY;
         electronPointerDown = true;
+        electronPointerOutsideSince = 0;
         setElectronIgnoreMouse(false);
       }, true);
       window.addEventListener('mouseup', (e) => {
         pointerX = e.clientX;
         pointerY = e.clientY;
-        electronPointerDown = false;
+        clearElectronPointerDown();
         syncMouseIgnoreFromPoint(e.clientX, e.clientY);
       }, true);
       // Re-evaluate after click handlers close menus/panels so cursor over empty space doesn't stay stuck blocking
@@ -6015,7 +6321,7 @@ window.PetApp = window.PetApp || {};
         if (!electronPointerDown && !thunderboltMode) setElectronIgnoreMouse(true);
       });
       window.addEventListener('blur', () => {
-        electronPointerDown = false;
+        clearElectronPointerDown();
         // Never restore mouse passthrough while Thunderbolt aiming is active!
         if (!thunderboltMode) {
           setElectronIgnoreMouse(true);
@@ -6027,7 +6333,7 @@ window.PetApp = window.PetApp || {};
       // electronPointerDown flag too, else click-through stays disabled on re-show.
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
-          electronPointerDown = false;
+          clearElectronPointerDown();
           if (!thunderboltMode) setElectronIgnoreMouse(true);
         }
       });
@@ -6035,6 +6341,13 @@ window.PetApp = window.PetApp || {};
       window.addEventListener('mousemove', (e) => {
         if (thunderboltMode) {
           setElectronIgnoreMouse(false);
+          return;
+        }
+        // R55 A1: released outside the window => no mouseup arrives;
+        // a move with no buttons held proves the press is over.
+        if (electronPointerDown && e.buttons === 0) {
+          clearElectronPointerDown();
+          syncMouseIgnoreFromPoint(e.clientX, e.clientY);
           return;
         }
         if (electronPointerDown) return;
@@ -6303,53 +6616,54 @@ window.PetApp = window.PetApp || {};
         emitPrefChange();
       },
       getVolumeReactEnabled() { return volumeReactEnabled; },
-      getVolumeReactError() { return volumeReactError; },
-      // P1-13: enabling is only kept when the shell confirms ALL THREE media
-      // keys registered. Old shell (no IPC), non-desktop, total or partial
-      // registration failure all roll the switch back to OFF with a reason,
-      // instead of showing "on" while nothing (or only some keys) works.
+      // Hint, not an error: the reaction rides the global hook, so
+      // with the hook off (or unavailable) the switch is on but inert.
+      getVolumeReactError() {
+        if (!volumeReactEnabled) return '';
+        if (!IS_ELECTRON) return '音量键反应仅桌面版可用';
+        if (!globalInputEnabled) return '全局输入反应已关，音量键反应随之暂停（打开全局输入反应即可）';
+        if (globalInputAvailable === false) return '全局输入钩子不可用，音量键反应暂停';
+        return '';
+      },
+      // R60: plain preference toggle. No shell registration, nothing
+      // to roll back — the observe-only hook never swallows volume
+      // keys, so there is no failure mode to confirm with the shell.
       setVolumeReactEnabled(flag) {
-        const want = Boolean(flag);
-        const seq = ++volumeReactSeq;
-        if (!want) {
-          volumeReactEnabled = false;
-          volumeReactError = '';
-          storage.set('volumeReactEnabled', false);
-          emitPrefChange();
-          if (IS_ELECTRON) syncElectronVolumeKeys(false);
-          return Promise.resolve({ ok: true, enabled: false });
-        }
-        if (!IS_ELECTRON || !window.desktopPet || typeof window.desktopPet.setVolumeKeysEnabled !== 'function') {
-          volumeReactEnabled = false;
-          volumeReactError = IS_ELECTRON
-            ? '当前桌面壳版本过旧，不支持音量键反应，请下载新版 EXE'
-            : '音量键反应仅桌面版可用';
-          storage.set('volumeReactEnabled', false);
-          emitPrefChange();
-          say(`${volumeReactError}`, 3600, true);
-          return Promise.resolve({ ok: false, enabled: false, error: volumeReactError });
-        }
-        volumeReactEnabled = true;
-        volumeReactError = '';
-        storage.set('volumeReactEnabled', true);
+        volumeReactEnabled = Boolean(flag);
+        storage.set('volumeReactEnabled', volumeReactEnabled);
         emitPrefChange();
-        return syncElectronVolumeKeys(true).then((res) => {
-          if (seq !== volumeReactSeq) return res; // superseded by a newer toggle
-          const registered = (res && Array.isArray(res.registered)) ? res.registered : [];
-          const failed = (res && Array.isArray(res.failed)) ? res.failed : [];
-          if (!res || res.ok !== true || registered.length < 3 || failed.length > 0) {
-            volumeReactEnabled = false;
-            volumeReactError = registered.length > 0
-              ? `系统音量键仅注册成功 ${registered.length}/3（其余被其他程序占用），已自动关闭`
-              : '系统音量键注册失败（可能被其他程序占用），已自动关闭';
-            storage.set('volumeReactEnabled', false);
-            emitPrefChange();
-            syncElectronVolumeKeys(false); // release any partial registration
-            say(`${volumeReactError}`, 4000, true);
-            return { ok: false, enabled: false, error: volumeReactError };
-          }
-          return { ok: true, enabled: true };
+        return Promise.resolve({ ok: true, enabled: volumeReactEnabled });
+      },
+      getGlobalInputEnabled() { return globalInputEnabled; },
+      getGlobalInputError() { return globalInputError; },
+      getGlobalInputAvailable() { return globalInputAvailable; },
+      setGlobalInputEnabled(flag) {
+        globalInputEnabled = Boolean(flag);
+        storage.set('globalInputEnabled', globalInputEnabled);
+        emitPrefChange();
+        if (!IS_ELECTRON) return Promise.resolve({ ok: false, enabled: globalInputEnabled, available: false });
+        return syncElectronGlobalInput(globalInputEnabled).then((res) => {
+          emitPrefChange();
+          return res;
         });
+      },
+      // R61: settings re-view of the one-sentence hook disclosure.
+      replayHookDisclosure() {
+        say(first60Text('hookDisclosure'), 6500, true);
+      },
+      getAutoLaunchOn() { return autoLaunchOn; },
+      setAutoLaunch(flag) {
+        if (!IS_ELECTRON || !window.desktopPet ||
+            typeof window.desktopPet.setAutoLaunch !== 'function') {
+          return Promise.resolve({ ok: false, openAtLogin: autoLaunchOn });
+        }
+        return Promise.resolve(window.desktopPet.setAutoLaunch(Boolean(flag)))
+          .then((res) => {
+            if (res && typeof res.openAtLogin === 'boolean') autoLaunchOn = res.openAtLogin;
+            emitPrefChange();
+            return res || { ok: false, openAtLogin: autoLaunchOn };
+          })
+          .catch(() => ({ ok: false, openAtLogin: autoLaunchOn }));
       },
       getUpdateInfo() { return Object.assign({}, updateState); },
       checkForUpdate,
@@ -6567,40 +6881,61 @@ window.PetApp = window.PetApp || {};
               // R42: cursor polling is authoritative for click-through
               // too — forwarded mousemove alone left the window stuck
               // ignoring clicks when forwarding failed on Windows.
-              if (point.inside) syncMouseIgnoreFromPoint(point.x, point.y);
+              if (point.inside) { electronPointerOutsideSince = 0; syncMouseIgnoreFromPoint(point.x, point.y); }
               else if (!electronPointerDown && !thunderboltMode) setElectronIgnoreMouse(true);
+              else if (electronPointerDown && !thunderboltMode) {
+                // R55 A1: press held outside >800ms = released out there
+                // (or abandoned); clear so the transparent window stops
+                // blocking desktop clicks. Inside drags unaffected.
+                if (!electronPointerOutsideSince) electronPointerOutsideSince = performance.now();
+                else if (performance.now() - electronPointerOutsideSince > 800) {
+                  clearElectronPointerDown();
+                  setElectronIgnoreMouse(true);
+                }
+              }
               if (!changed) return;
               if (!pet.isDragging && !thunderboltMode &&
                   !(director && director.getGestureState() === 'pending')) {
                 handleCursorSample(point.x, point.y);
               }
-              wakeLoopNow();
-            });
-          }
-          if (typeof window.desktopPet.onVolumeKey === 'function') {
-            volumeKeyUnsub = window.desktopPet.onVolumeKey(handleVolumeKeyInput);
-          }
-          // Shell re-registers media keys on window show (P1-4); if that
-          // fails it reports here and the switch rolls back with a reason.
-          if (typeof window.desktopPet.onVolumeKeysState === 'function') {
-            volumeKeyStateUnsub = window.desktopPet.onVolumeKeysState((st) => {
-              if (!volumeReactEnabled || !st) return;
-              const registered = Array.isArray(st.registered) ? st.registered : [];
-              if (st.ok !== true || registered.length < 3) {
-                volumeReactEnabled = false;
-                volumeReactError = '系统音量键重新注册失败（可能被其他程序占用），已自动关闭';
-                storage.set('volumeReactEnabled', false);
-                emitPrefChange();
-                syncElectronVolumeKeys(false);
-                say(`${volumeReactError}`, 4000, true);
+              // R56 H1: far cursor movement must not pin the loop at
+              // 60fps. handleCursorSample already wakes for gaze /
+              // dodge / head-rub; here only follow/drag/aim/gesture
+              // and inside-boundary transitions wake immediately.
+              // Click-through sync above is NOT gated (R42 lesson).
+              if (followCursorEnabled || pet.isDragging || pet.isLifted ||
+                  thunderboltMode ||
+                  (director && director.getGestureState() === 'pending')) {
+                wakeLoopNow();
               }
             });
           }
-          if (volumeReactEnabled) {
-            // Re-validate a persisted ON at startup through the same
-            // rollback path (old shell / keys now taken => switch off).
-            api.setVolumeReactEnabled(true);
+          // R60: no volume-key registration to wire or re-validate —
+          // volume events arrive via onGlobalInput below.
+          // R50 global input: subscribe + sync preference (default ON).
+          // Old shell without the bridge: mark unavailable, stay quiet.
+          if (typeof window.desktopPet.onGlobalInput === 'function') {
+            globalInputUnsub = window.desktopPet.onGlobalInput(handleGlobalInput);
+            if (typeof window.desktopPet.onGlobalInputState === 'function') {
+              globalInputStateUnsub = window.desktopPet.onGlobalInputState((st) => {
+                if (!st) return;
+                if (typeof st.available === 'boolean') globalInputAvailable = st.available;
+                globalInputError = st.error ? String(st.error) : '';
+                emitPrefChange();
+                maybeHookFailureDisclosure(); // R61 degraded, said plainly
+              });
+            }
+            syncElectronGlobalInput(globalInputEnabled).then(() => {
+              emitPrefChange();
+              maybeHookFailureDisclosure();
+            });
+            maybeGlobalInputDisclosure(); // 90s fallback; reaction pulls it up
+          } else {
+            globalInputAvailable = false;
+            globalInputError = '当前桌面壳版本过旧，不支持全局输入反应，请下载新版 EXE';
+            maybeHookFailureDisclosure();
           }
+          refreshAutoLaunch(); // R61 settings state + day-2 invite gate
         }
         // R5 status hook wiring: external events (main-process loopback
         // server, opt-in), agent clear, wake signal, network online/offline.
@@ -6688,6 +7023,14 @@ window.PetApp = window.PetApp || {};
         cancelScheduledFrame();
         clearTimeout(onboardingTimer);
         onboardingTimer = null;
+        clearTimeout(globalInputDisclosureTimer);
+        globalInputDisclosureTimer = null;
+        clearTimeout(first60InviteTimer);
+        first60InviteTimer = null;
+        clearTimeout(first60FailureTimer);
+        first60FailureTimer = null;
+        clearTimeout(first60AutostartTimer);
+        first60AutostartTimer = null;
         clearTimeout(dailyGreetingTimer);
         dailyGreetingTimer = null;
         if (dayNightTimer) { clearInterval(dayNightTimer); dayNightTimer = null; }
@@ -6716,16 +7059,16 @@ window.PetApp = window.PetApp || {};
           cursorUnsub();
           cursorUnsub = null;
         }
-        if (typeof volumeKeyUnsub === 'function') {
-          volumeKeyUnsub();
-          volumeKeyUnsub = null;
+        if (typeof globalInputUnsub === 'function') {
+          globalInputUnsub();
+          globalInputUnsub = null;
         }
-        if (typeof volumeKeyStateUnsub === 'function') {
-          volumeKeyStateUnsub();
-          volumeKeyStateUnsub = null;
+        if (typeof globalInputStateUnsub === 'function') {
+          globalInputStateUnsub();
+          globalInputStateUnsub = null;
         }
-        if (IS_ELECTRON && volumeReactEnabled) {
-          syncElectronVolumeKeys(false);
+        if (IS_ELECTRON && globalInputEnabled) {
+          syncElectronGlobalInput(false);
         }
         dailyGreetingPending = false;
         dailyGreetingRetries = 0;

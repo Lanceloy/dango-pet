@@ -200,19 +200,14 @@ test('r15 wiring: modules loaded, registered, ceremony + help hosted', () => {
   assert.ok(!guide.includes('innerHTML = state'), 'no state innerHTML');
 });
 
-test('r15 wiring: registry IA keeps R12 tab semantics, adds search/pin/frequent', () => {
+test('r57 wiring: registry keeps R12 tab semantics, meta-UI cut, deep links stay', () => {
   const registry = read('web/tools/registry.js');
   assert.match(registry, /setAttribute\('role', 'tablist'\)/);
   assert.match(registry, /ArrowRight/);
-  assert.match(registry, /tab-search-input/);
-  assert.match(registry, /searchTabs/);
-  assert.match(registry, /togglePin/);
-  assert.match(registry, /frequentTabs/);
-  assert.match(registry, /TAB_IDS/); // R43 core+more fold, groups no longer rendered
+  assert.ok(!registry.includes('tab-search-input'), 'tab search cut R57');
+  assert.ok(!registry.includes('frequentTabs'), 'frequent chips cut R57');
   assert.match(registry, /activateTab\(id\)/);
-  assert.match(registry, /toolbox\.pins\.v1/);
-  assert.match(registry, /toolbox\.usage\.v1/);
-  // Arrow keys skip search-hidden tabs.
+  assert.match(registry, /toolbox\.usage\.v1/); // usage data retained
   assert.match(registry, /classList\.contains\('hidden'\)/);
 });
 

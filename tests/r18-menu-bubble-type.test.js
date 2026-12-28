@@ -165,30 +165,21 @@ test('r18 bubble: position clamps to stage and dedupes unchanged frames', () => 
 });
 
 // ---------- menu build ----------
-test('r18 menu: build lists feed/custom/duo/spatial/state/town/quit in order', () => {
+test('r57 menu: four items feed/quiet/mischief-stop/settings/quit', () => {
   const { host, ctxMenu } = makeHost();
   const mb = createMenuBubble(host);
   mb.buildContextMenu();
   const items = mb.getCtxMenuItems();
   const actions = items.map((el) => el.dataset.action || ('custom:' + el.dataset.custom));
   assert.deepEqual(actions, [
-    'feed-apple', 'feed-bamboo', 'custom:wave', 'duo-toggle',
-    'spatial-climb', 'spatial-sit', 'spatial-weed', 'nap', 'quiet',
-    'follow-cursor', 'mischief-stop', 'town-status', 'toolbox',
-    'share-card', 'reset', 'quit'
+    'feed-apple', 'quiet', 'mischief-stop', 'toolbox', 'quit'
   ]);
   const labels = items.map((el) => el.textContent);
-  assert.match(labels[3], /摇铃叫搭档来串门/);
-  assert.match(labels[8], /安静勿扰：关/);
-  assert.match(labels[11], /小镇 ★42 · 心情70 精力56 亲密Lv\.2/);
-  // Hostile custom label stays inert text (textContent only, no children).
-  const wave = items[2];
-  assert.equal(wave.children.length, 1);
-  assert.equal(wave.children[0].children.length, 0);
-  assert.equal(wave.textContent, '<img src=x onerror=alert(1)>');
+  assert.match(labels[1], /安静勿扰：关/);
+  assert.equal(labels[3], '设置…');
   // Separators are aria-hidden, items are menuitems with roving tabindex.
   const seps = ctxMenu.children.filter((el) => el.className === 'ctx-sep');
-  assert.equal(seps.length, 2);
+  assert.equal(seps.length, 1);
   for (const el of items) {
     assert.equal(el.attrs.role, 'menuitem');
     assert.equal(el.attrs.tabindex, '-1');
@@ -200,7 +191,7 @@ test('r18 menu: build lists feed/custom/duo/spatial/state/town/quit in order', (
   mb.buildContextMenu();
   const labels2 = mb.getCtxMenuItems().map((el) => el.textContent);
   assert.ok(labels2.some((l) => l === '安静勿扰：开'));
-  assert.ok(labels2.some((l) => l === '叫醒伙伴'));
+  assert.ok(!labels2.some((l) => l === '叫醒伙伴'), 'nap item cut in R57');
   assert.ok(!itemByAction(mb, 'mischief-stop'), 'stop item only when mischief on');
 });
 
@@ -214,7 +205,7 @@ test('r18 menu: non-electron build has no quit item', () => {
 });
 
 // ---------- menu activation ----------
-test('r18 menu: activate dispatches feed/spatial/quiet/nap/custom/quit', () => {
+test('r57 menu: activate dispatches feed/quiet/quit (nap/custom handlers retained)', () => {
   const { host, calls, ctxMenu } = makeHost();
   const mb = createMenuBubble(host);
   mb.buildContextMenu();
@@ -223,17 +214,11 @@ test('r18 menu: activate dispatches feed/spatial/quiet/nap/custom/quit', () => {
   assert.ok(ctxMenu.classList.contains('hidden'), 'activation hides menu');
   assert.deepEqual(calls.at(-1), ['spawnFood', 'apple', 950, 720]); // x=800 not > W/2, food lands +150
   mb.buildContextMenu();
-  mb.activateCtxMenuItem(itemByAction(mb, 'spatial-climb'));
-  assert.deepEqual(calls.at(-1), ['startSpatial', 'climb', true]);
-  mb.buildContextMenu();
   mb.activateCtxMenuItem(itemByAction(mb, 'quiet'));
   assert.deepEqual(calls.at(-1), ['setQuietMode', true]);
-  mb.buildContextMenu();
-  mb.activateCtxMenuItem(itemByAction(mb, 'nap'));
+  mb.activateCtxMenuItem({ dataset: { action: 'nap' } });
   assert.deepEqual(calls.at(-1), ['startNap', 180, '晚安', true]);
-  mb.buildContextMenu();
-  const wave = mb.getCtxMenuItems().find((el) => el.dataset.custom === 'wave');
-  mb.activateCtxMenuItem(wave);
+  mb.activateCtxMenuItem({ dataset: { custom: 'wave' } });
   assert.deepEqual(calls.at(-1), ['triggerAction', 'wave', 1.4, 'star', undefined, 'happy']);
   mb.buildContextMenu();
   mb.activateCtxMenuItem(itemByAction(mb, 'mischief-stop'));

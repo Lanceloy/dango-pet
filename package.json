@@ -27,10 +27,15 @@
       "shell-config.json",
       "status-hook-server.js",
       "shortcut-registry.js",
+      "global-input-hook.js",
       "package.json",
+      "node_modules/uiohook-napi/**",
       "web/**/*",
       "!web/characters/reborn/**",
       "!web/characters/lilith/**"
+    ],
+    "asarUnpack": [
+      "node_modules/uiohook-napi/prebuilds/**/*.node"
     ],
     "win": {
       "signAndEditExecutable": false,
@@ -46,5 +51,8 @@
     "portable": {
       "artifactName": "DangoPet_v${version}.exe"
     }
+  },
+  "dependencies": {
+    "uiohook-napi": "^1.5.5"
   }
 }
