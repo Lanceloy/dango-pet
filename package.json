@@ -28,6 +28,7 @@
       "status-hook-server.js",
       "shortcut-registry.js",
       "global-input-hook.js",
+      "hot-update-fetch.js",
       "package.json",
       "node_modules/uiohook-napi/**",
       "web/**/*",

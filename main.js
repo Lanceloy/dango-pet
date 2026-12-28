@@ -9,6 +9,7 @@ const healthLog = require('./web/engine/health-log.js'); // R25 scrub + recovery
 const statusHook = require('./status-hook-server.js');
 const shortcutRegistry = require('./shortcut-registry.js');
 const { createGlobalInputHook } = require('./global-input-hook.js');
+const { fetchFollowingSameOriginRedirects } = require('./hot-update-fetch.js');
 
 let mainWindow = null;
 let tray = null;
@@ -758,7 +759,9 @@ async function fetchHttpsText(url, timeoutMs, maxBytes = FETCH_CAP_HTML_BYTES) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchFn(url, { redirect: 'error', cache: 'no-store', signal: controller.signal });
+    // Same-origin redirects followed manually (CF assets 307s /index.html -> /);
+    // cross-origin/downgrade hops throw. See hot-update-fetch.js.
+    const res = await fetchFollowingSameOriginRedirects(fetchFn, url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const contentType = String(res.headers.get('content-type') || '');
     const text = (await readBodyCapped(res, maxBytes)).toString('utf-8');
@@ -776,7 +779,9 @@ async function fetchHttpsBytes(url, timeoutMs, maxBytes = FETCH_CAP_FILE_BYTES) 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchFn(url, { redirect: 'error', cache: 'no-store', signal: controller.signal });
+    // Same-origin redirects followed manually (CF assets 307s /index.html -> /);
+    // cross-origin/downgrade hops throw. See hot-update-fetch.js.
+    const res = await fetchFollowingSameOriginRedirects(fetchFn, url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await readBodyCapped(res, maxBytes);
   } finally {
@@ -883,7 +888,13 @@ async function verifyManifestFiles(manifest, timeoutMs) {
     if (!MANIFEST_PATH_RE.test(relPath) || relPath.includes('..') || relPath.startsWith('/')) {
       throw new Error(`Remote manifest has unsafe path ${relPath}`);
     }
-    const fileUrl = new URL(relPath, REMOTE_URL_INFO.href);
+    // CF assets canonicalizes /index.html -> / with a 307; fetch the
+    // directory root directly for index entries (hash is over the same
+    // bytes). Other .html entries rely on same-origin redirect following.
+    const fetchPath = relPath === 'index.html' ? ''
+      : relPath.endsWith('/index.html') ? relPath.slice(0, -'index.html'.length)
+      : relPath;
+    const fileUrl = new URL(fetchPath, REMOTE_URL_INFO.href);
     if (fileUrl.origin !== ALLOWED_REMOTE_ORIGIN) {
       throw new Error(`Remote manifest path escapes origin: ${relPath}`);
     }
