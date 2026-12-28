@@ -11,7 +11,6 @@ window.PetApp = window.PetApp || {};
     const perfBudget = window.PetApp.perfBudget;
     const displayLayout = window.PetApp.displayLayout; // R24 multi-monitor/DPI geometry
     const ground25 = window.PetApp.ground25; // 2.5D floor plane (depth/scale/shadow law)
-    const FRAME_MS = perfBudget.FRAME_INTERVAL_MS;
     const SQUASH_MIN = petHelpers.SQUASH_MIN;
     const SQUASH_MAX = petHelpers.SQUASH_MAX;
     const compareShellVersions = petHelpers.compareShellVersions;
@@ -102,6 +101,11 @@ window.PetApp = window.PetApp || {};
         volumeReactEnabled: storage.get('volumeReactEnabled', true) !== false,
         globalInputEnabled: storage.get('globalInputEnabled', true) !== false,
         followCursorEnabled: Boolean(storage.get('followCursorEnabled', false)),
+        pointerPartnerEnabled: Boolean(storage.get('pointerPartnerEnabled', false)),
+        partnerClickEnabled: storage.get('partnerClickEnabled', true) !== false,
+        partnerWheelEnabled: storage.get('partnerWheelEnabled', true) !== false,
+        partnerDragEnabled: storage.get('partnerDragEnabled', true) !== false,
+        partnerIdleEnabled: storage.get('partnerIdleEnabled', true) !== false,
         dayNightEnabled: storage.get('dayNightEnabled', true) !== false
       };
     let showShadow = bootPrefs.showShadow;
@@ -117,7 +121,51 @@ window.PetApp = window.PetApp || {};
     let globalInputEnabled = bootPrefs.globalInputEnabled;
     let globalInputError = '';
     let globalInputAvailable = null; // null = shell not yet reported
+    let globalInputRunning = null; // R83 live native-hook state
+    let globalInputSuspended = null; // 'quiet'|'hidden'|'power'|'renderer'|null
     let followCursorEnabled = bootPrefs.followCursorEnabled;
+    // R71 pointer-partner mode (opt-in, default OFF) + per-channel
+    // switches (default ON inside partner mode). action-system owns
+    // the gate; pointer-partner owns marker/station geometry.
+    let pointerPartnerEnabled = Boolean(bootPrefs.pointerPartnerEnabled);
+    const partnerChannels = {
+      click: bootPrefs.partnerClickEnabled !== false,
+      wheel: bootPrefs.partnerWheelEnabled !== false,
+      drag: bootPrefs.partnerDragEnabled !== false,
+      idle: bootPrefs.partnerIdleEnabled !== false
+    };
+    const pointerPartner = (window.PetApp && window.PetApp.pointerPartner)
+      ? window.PetApp.pointerPartner.createPartner() : null;
+    function partnerPrefs() {
+      return { partner: pointerPartnerEnabled, channels: partnerChannels };
+    }
+    function partnerGate(reactionId) {
+      const sys = window.PetApp && window.PetApp.actionSystem;
+      if (!sys) return true;
+      return sys.gate(reactionId, partnerPrefs(), inputSceneCtx()).allowed;
+    }
+    // R82 single follow predicate: wander/spatial suppression, poll
+    // rate and station keeping all broke the same way (checking the
+    // plain-follow flag, forgetting partner mode).
+    function isFollowing() { return followCursorEnabled || pointerPartnerEnabled; }
+    // R82 drag performance gate: the drag itself is never gated, the
+    // show (hang offset, drop ring, lift pop/speech, landing bounce)
+    // is — partner drag channel + quiet, evaluated live so toggling
+    // mid-carry/mid-air takes effect at once / at landing.
+    function partnerDragShow() {
+      return !quietMode && (!pointerPartnerEnabled || partnerChannels.drag);
+    }
+    let airborneFromDrag = false; // R82: bounce gate scope (drag landings only)
+    // R82 lifted hang offset px: partner+drag-on hangs the body
+    // beside the cursor (edge clears the drop line); any other
+    // state eases back to the exact companion carry. dt<=0 (mouse
+    // event path) reads the current eased value without advancing.
+    function partnerHangOffset(dt) {
+      if (!pointerPartner) return 0;
+      const on = pointerPartnerEnabled && partnerDragShow();
+      return pointerPartner.dragOffset(dt, on, pointerX, W, 55,
+        getSpriteSize() * 0.42, prefersReducedMotion);
+    }
     // R2 storybook town day/night color temperature (default on, can disable;
     // night = lantern-lit indigo surfaces, day = cream parchment).
     let dayNightEnabled = bootPrefs.dayNightEnabled;
@@ -149,6 +197,11 @@ window.PetApp = window.PetApp || {};
     // Old saves may name a cut character (self-use/imported): get()
     // returns null and the red panda takes over, no crash.
     let activeChar = window.PetApp.characters.get(storage.get('characterId', 'cowboy-panda')) || fallbackChar();
+    // R81: persist the fallback so a cut character id does not linger
+    // in the store (and every backup) forever.
+    if (storage.get('characterId', null) !== activeChar.id) {
+      storage.set('characterId', activeChar.id);
+    }
     let lastStageCursor = '';
     const scaleListeners = [];
     const prefListeners = [];
@@ -181,7 +234,17 @@ window.PetApp = window.PetApp || {};
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
       : null;
     let prefersReducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
-    const onReducedMotionChange = (e) => { prefersReducedMotion = Boolean(e && e.matches); };
+    const onReducedMotionChange = (e) => {
+      prefersReducedMotion = Boolean(e && e.matches);
+      // R73: the panda reads prefersReducedMotion live every frame,
+      // but the bone cat captured it once at creation — forward OS
+      // toggles so chase/pounce/roll damping follows mid-session.
+      // (boneCat is declared below; this only runs on a change event,
+      // long after engine init has executed the declaration.)
+      if (boneCat && typeof boneCat.setReducedMotion === 'function') {
+        boneCat.setReducedMotion(prefersReducedMotion);
+      }
+    };
     if (reducedMotionQuery) {
       if (typeof reducedMotionQuery.addEventListener === 'function') {
         reducedMotionQuery.addEventListener('change', onReducedMotionChange);
@@ -237,15 +300,33 @@ window.PetApp = window.PetApp || {};
     const INTERACTIVE_UI_IDS = ['help-overlay',
       'update-banner', 'storage-error-toast', 'startup-error-banner',
       'loop-fatal-banner'];
-    function isInteractivePoint(mx, my) {
-      const uiNodes = [pillBtn, panel, ctxMenu,
-        ...INTERACTIVE_UI_IDS.map((id) => document.getElementById(id))];
-      for (const node of uiNodes) {
-        if (!node || node.classList.contains('hidden')) continue;
-        const r = node.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (mx >= r.left - 4 && mx <= r.right + 4 && my >= r.top - 4 && my <= r.bottom + 4) return true;
+    // R84: rect cache (perf-budget) — cursor polling drives this at
+    // up to 62.5Hz while the cursor moves; the old per-call array +
+    // 5x getElementById + rect-per-visible-node could force a
+    // synchronous layout whenever panel text / say() / theme had
+    // dirtied it. Invalidation: attribute mutation on any node or
+    // <html> (theme), ResizeObserver size change, window resize
+    // (right-anchored nodes move without resizing), font loads.
+    // Pet/food math below stays per-call and uncached.
+    const interactiveRectCache = perfBudget.createInteractiveRectCache({
+      resolveNodes: () => [pillBtn, panel, ctxMenu,
+        ...INTERACTIVE_UI_IDS.map((id) => document.getElementById(id))],
+      rootNode: document.documentElement,
+      MutationObserverImpl: typeof MutationObserver === 'function' ? MutationObserver : null,
+      ResizeObserverImpl: typeof ResizeObserver === 'function' ? ResizeObserver : null,
+      pad: 4
+    });
+    window.addEventListener('resize', () => interactiveRectCache.invalidate());
+    if (document.fonts) {
+      if (document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+        document.fonts.ready.then(() => interactiveRectCache.invalidate());
       }
+      if (typeof document.fonts.addEventListener === 'function') {
+        document.fonts.addEventListener('loadingdone', () => interactiveRectCache.invalidate());
+      }
+    }
+    function isInteractivePoint(mx, my) {
+      if (interactiveRectCache.test(mx, my)) return true;
       if (hitTestPet(mx, my)) return true;
       for (const f of foods) {
         if (Math.hypot(mx - f.x, my - f.y) < 28 * ground25.scaleAt(f.depth !== undefined ? f.depth : petDepth)) return true;
@@ -321,6 +402,19 @@ window.PetApp = window.PetApp || {};
     // Procedural squash-and-stretch spring & landing physics constants
     const SPRING_K = 340; // ANIM 2026-12-26 livelier squash
     const SPRING_C = 11;
+    // R77 envelope timing (VISUAL-SYSTEM §6.2 panda column; values
+    // locked to visual-system RHYTHM.panda by r77 tests). The panda
+    // used to snap to full land squash in the touchdown frame and
+    // its anticipation impulse peaked at 69ms; now both peaks are
+    // reached over a driven easeOutQuad attack from the current
+    // squash (air stretch included), then the spring releases.
+    const LAND_ATTACK_SEC = 0.09;
+    const ANTICIPATION_SEC = 0.11;
+    const LAND_DAMPING_BOOST = 1.8; // §6.3: C x1.8 after landing...
+    const LAND_DAMPING_SEC = 0.25;  // ...for 250ms (one small overshoot)
+    let drivenSquash = null; // {t,dur,fromX,fromY,toX,toY}
+    let landDampT = 0;
+    let pendingJumpT = 0; // anticipation coil before takeoff
     const REDUCED_SPRING_K = 180;
     const REDUCED_SPRING_C = 28;
     const MAX_SPRING_SUBSTEP = 1 / 120;
@@ -384,7 +478,7 @@ window.PetApp = window.PetApp || {};
     let followWalkSpeed = cursorFollow ? cursorFollow.CONFIG.followWalkSpeed : 96;
     function syncCursorPollState() {
       if (IS_ELECTRON && window.desktopPet && typeof window.desktopPet.setCursorPollState === 'function') {
-        window.desktopPet.setCursorPollState({ quiet: quietMode, followEnabled: followCursorEnabled });
+        window.desktopPet.setCursorPollState({ quiet: quietMode, followEnabled: isFollowing() && !quietMode });
       }
     }
     function cursorPollIsFresh() {
@@ -418,6 +512,13 @@ window.PetApp = window.PetApp || {};
     // as opposed to a manual nap (never wakes from input)
     let inputPollAccumSec = 0;
 
+    // R75: gravity for the current airborne phase. Autonomous jumps
+    // snapshot ground25.jumpPhysicsAt gravity (1550*k) so apex/body
+    // and air time match the bone cat at every depth; throws/drops
+    // carry user screen velocity and reset to reference 1550, or a
+    // far pet would float in slow motion. Landing impact is judged
+    // via ground25.normalizeImpact(impact, airGravity).
+    let airGravity = 1550;
     const pet = {
       x: Math.max(140, window.innerWidth * 0.72),
       y: getGroundY(),
@@ -479,7 +580,23 @@ window.PetApp = window.PetApp || {};
     let boneCat = null;
     let yarnBall = null;
     let boneMotionOwns = false;
-    let boneStickerEnabled = storage.get('boneStickerEnabled', true) !== false;
+    // R70 unified finish migration: the old cat-only sticker toggle is
+    // gone; a user who had it off (and never picked a finish mode)
+    // lands on 'off' instead of silently regaining the white border.
+    const boneStickerAbsent = {};
+    if (storage.get('boneStickerEnabled', boneStickerAbsent) !== boneStickerAbsent) {
+      if (storage.get('boneStickerEnabled', true) === false &&
+          !storage.get('storybookFinish', null) &&
+          window.PetApp.storybookFinish) {
+        window.PetApp.storybookFinish.setMode('off');
+      }
+      // R81: migration consumed (or already superseded by a finish
+      // choice) — delete the legacy toggle so it leaves the store
+      // and backups. Runs after setMode persists the new key.
+      if (typeof storage.remove === 'function') {
+        storage.remove('boneStickerEnabled');
+      }
+    }
     let lastBonePetState = '';
     let lastBoneScale = 0;
     function isBoneChar() { return Boolean(activeChar && activeChar.type === 'bone'); }
@@ -487,7 +604,6 @@ window.PetApp = window.PetApp || {};
     function ensureBoneCat() {
       if (!boneCat && window.PetApp.boneCat) {
         boneCat = window.PetApp.boneCat.createBoneCat({ reducedMotion: prefersReducedMotion });
-        boneCat.setSticker(boneStickerEnabled);
         boneCat.setChaseEnabled(false);
         boneCat.onMotionEvent((name) => {
           if (quietMode || !audio) return;
@@ -510,9 +626,21 @@ window.PetApp = window.PetApp || {};
     function boneSetCursorTarget(cursorX) {
       const cat = ensureBoneCat();
       if (!cat || !cursorFollow) return;
+      const margin = Math.max(58, getSpriteSize() * 0.45);
+      // R71 partner mode stations beside the pointer (dead zone +
+      // stand-off, click target outranks cursor); plain follow keeps
+      // the cursor-follow steering.
+      if (pointerPartnerEnabled && pointerPartner) {
+        const st = pointerPartner.followTarget(cursorX, pet.x, W, margin,
+          performance.now() / 1000, getSpriteSize() * 0.42);
+        const s2 = boneScale();
+        if (st) cat.setTarget(st.x / s2, getGroundY() / s2, { kind: 'cursor' });
+        else cat.setTarget(pet.x / s2, getGroundY() / s2, { kind: 'cursor' });
+        return;
+      }
       const steer = cursorFollow.computeFollowTarget({
         petX: pet.x, cursorX, windowWidth: W,
-        margin: Math.max(58, getSpriteSize() * 0.45), cursorSpeed
+        margin, cursorSpeed
       });
       const s = boneScale();
       cat.setTarget(steer.targetX / s, getGroundY() / s, { kind: 'cursor' });
@@ -532,9 +660,10 @@ window.PetApp = window.PetApp || {};
       const groundY = getGroundY();
       const dir = pet.x > W / 2 ? -1 : 1;
       yarnBall = window.PetApp.boneCat.createYarnBall(
-        (pet.x + dir * 220) / s, (groundY - 160) / s,
+        (pet.x + dir * 220) / s,
+        (groundY - (prefersReducedMotion ? 80 : 160)) / s,
         { bounds: { minX: 70 / s, maxX: (W - 70) / s } });
-      yarnBall.vx = dir * 260;
+      yarnBall.vx = dir * (prefersReducedMotion ? 130 : 260);
       cat.setYarnBall(yarnBall);
       if (pet.state === 'nap') wakeFromNap({ immediate: true });
       say('毛线球来啦，看我拍它！', 2000, true);
@@ -552,7 +681,7 @@ window.PetApp = window.PetApp || {};
       const cat = ensureBoneCat();
       if (!cat) { boneMotionOwns = false; return false; }
       // 2.5D chase: depth walks toward the cursor's depth first.
-      const chaseDepthWanted = !boneSuppressed() && followCursorEnabled && cursorKnown &&
+      const chaseDepthWanted = !boneSuppressed() && isFollowing() && cursorKnown &&
         pointerInsideWindow && !yarnBall && (pet.state === 'idle' || pet.state === 'walk');
       if (chaseDepthWanted) {
         const tDepth = ground25.followDepthTarget(pointerY, getPlane());
@@ -567,13 +696,17 @@ window.PetApp = window.PetApp || {};
       groundY = getGroundY();
       const s = boneScale();
       const suppressed = boneSuppressed();
-      const chaseWanted = !suppressed && followCursorEnabled && cursorKnown &&
+      const chaseWanted = !suppressed && isFollowing() && cursorKnown &&
         pointerInsideWindow && (pet.state === 'idle' || pet.state === 'walk');
       const yarnWanted = !suppressed && Boolean(yarnBall) &&
         (pet.state === 'idle' || pet.state === 'walk');
       const owns = chaseWanted || yarnWanted;
       if (owns && !boneMotionOwns) {
-        cat.setPosition(pet.x / s, groundY / s);
+        // R79: entry sync — pet.dir is truth until chase steering
+        // takes over; preserveTurn keeps a non-chase turn envelope
+        // playing across the same-position handoff.
+        if (typeof cat.setFacing === 'function') cat.setFacing(pet.dir);
+        cat.setPosition(pet.x / s, groundY / s, { preserveTurn: true });
         if (yarnBall) {
           yarnBall.bounds = { minX: 70 / s, maxX: (W - 70) / s };
           cat.setYarnBall(yarnBall);
@@ -596,6 +729,22 @@ window.PetApp = window.PetApp || {};
       if (!owns) cat.clearTarget();
       else if (chaseWanted && !yarnBall) boneSetCursorTarget(pointerX);
       cat.setFloor(groundY / s);
+      // R76: short-window ceiling, the cat half of the R75 headroom
+      // law. Visible top (VISUAL_TOP_UNITS design units) stops 8px
+      // below the window edge — same margin as the panda's
+      // groundY - spriteSize - 8. Recomputed every frame after any
+      // rescale above and before cat.update below, because the
+      // margin term depends on the current draw scale s.
+      if (typeof cat.setCeiling === 'function' && window.PetApp.boneCat) {
+        cat.setCeiling(window.PetApp.boneCat.VISUAL_TOP_UNITS + 8 / s);
+      }
+      // R77: gait parity reads screen speed (design vx * drawScale).
+      if (typeof cat.setDrawScale === 'function') cat.setDrawScale(s);
+      // R82: partner mode disables the cat's internal 7s parked lie;
+      // the unified 45/150/300 idle timeline drives both characters.
+      if (typeof cat.setIdleLieAfter === 'function') {
+        cat.setIdleLieAfter(pointerPartnerEnabled ? Infinity : null);
+      }
       // Gaze follows the cursor like the panda's director gaze.
       if (cursorKnown && !quietMode && pet.state !== 'nap') {
         cat.setGaze(Math.max(-1, Math.min(1, (pointerX - pet.x) / 320)),
@@ -615,6 +764,19 @@ window.PetApp = window.PetApp || {};
         }
       }
       lastBonePetState = pet.state;
+      // R79: non-chase facing ownership — engine pet.dir (wander /
+      // food / follow-fallback / spatial / dodge / pat / partner-
+      // suppressed) feeds the cat turn envelope every frame, so
+      // the renderer never mirror-snaps. Held or pet-airborne
+      // flips (drag/lift/wall-bounce) stay instant: orientation is
+      // hand/ballistics owned, like the cat air/roll rule. In
+      // chase the cat owns facing and pet.dir syncs from it below.
+      if (!owns && typeof cat.setFacing === 'function') {
+        cat.setFacing(pet.dir, {
+          instant: pet.isDragging || pet.isLifted ||
+            pet.y < groundY - 0.5 || pet.vy < 0
+        });
+      }
       cat.update(dt);
       if (owns) {
         const m = cat.motion;
@@ -790,16 +952,47 @@ window.PetApp = window.PetApp || {};
     // All deformation assignments go through applySquash: clamp to safe range & zero spring velocity
     // so releasing from any impulse consistently accelerates back toward equilibrium.
     function applySquash(sx, sy) {
+      drivenSquash = null; // instant contact owns the axis
       pet.squashX = clampSquash(sx);
       pet.squashY = clampSquash(sy);
       pet.squashVX = 0;
       pet.squashVY = 0;
     }
 
+    // R77 driven envelope attack: easeOutQuad from the CURRENT
+    // squash (touchdown starts from air stretch, not from 1.0, so
+    // there is no first-frame collapse) to the peak over dur, zero
+    // derivative at the peak, then the spring releases from rest.
+    function startDrivenSquash(toX, toY, dur) {
+      drivenSquash = {
+        t: 0, dur: Math.max(0.01, dur),
+        fromX: pet.squashX, fromY: pet.squashY,
+        toX: clampSquash(toX), toY: clampSquash(toY)
+      };
+      pet.squashVX = 0;
+      pet.squashVY = 0;
+    }
+    function stepDrivenSquash(dt) {
+      if (!drivenSquash) return false;
+      drivenSquash.t += dt;
+      const p = Math.min(1, drivenSquash.t / drivenSquash.dur);
+      const e = 1 - (1 - p) * (1 - p);
+      pet.squashX = drivenSquash.fromX + (drivenSquash.toX - drivenSquash.fromX) * e;
+      pet.squashY = drivenSquash.fromY + (drivenSquash.toY - drivenSquash.fromY) * e;
+      pet.squashVX = 0;
+      pet.squashVY = 0;
+      if (p >= 1) drivenSquash = null;
+      return true;
+    }
+
     function stepSquashSpring(dt, targetX, targetY) {
       if (dt <= 0) return;
       const k = prefersReducedMotion ? REDUCED_SPRING_K : SPRING_K;
-      const c = prefersReducedMotion ? REDUCED_SPRING_C : SPRING_C;
+      // R77 §6.3: landing damping overlay (global spring untouched,
+      // it also drives walk/drag deformation). Overshoot at routine
+      // impact drops 1.065 -> ~1.025, inside the <=1.03 spec.
+      const c = prefersReducedMotion ? REDUCED_SPRING_C
+        : SPRING_C * (landDampT > 0 ? LAND_DAMPING_BOOST : 1);
       // Fixed-cap substepping with semi-implicit Euler keeps 30fps/60fps/120fps and lag spikes stable
       const steps = Math.max(1, Math.ceil(dt / MAX_SPRING_SUBSTEP));
       const h = dt / steps;
@@ -872,6 +1065,35 @@ window.PetApp = window.PetApp || {};
         const oldFg = ground25.groundYAt(fd, oldPlane);
         const above = Math.max(0, (oldFg - 12) - f.y);
         f.y = newFg - 12 - above * (getPlane().spanY / Math.max(1, oldPlane.spanY));
+      }
+      // R72: the bone cat and yarn ball live in design units
+      // (px / boneScale) and were not remapped: on display switch
+      // mid-chase the next frame overwrote pet.x from stale cat
+      // coordinates (undoing remapCast), and the yarn could sit
+      // off-screen with stale bounds. Remap both through the same
+      // display-layout law as pet/food, in px, then back to design
+      // units. Velocities stay absolute (draw scale unchanged).
+      // DPI-only/same: CSS px did not move, nothing to remap.
+      if (kind === 'resize' && oldW > 0 && oldH > 0 && W > 0 && H > 0 &&
+          (boneCat || yarnBall)) {
+        const s = boneScale();
+        const newGroundY = getGroundY();
+        const minY = Math.max(0, Math.min(90, newGroundY));
+        const mapX = (dx) => displayLayout.remapX(dx * s, oldW, W, 70) / s;
+        const mapY = (dy) =>
+          displayLayout.remapGroundY(dy * s, oldGroundY, newGroundY, minY) / s;
+        if (boneCat && typeof boneCat.remap === 'function') {
+          boneCat.remap(mapX, mapY, {
+            newFloorY: newGroundY / s,
+            newBounds: { minX: 70 / s, maxX: (W - 70) / s }
+          });
+        }
+        if (yarnBall) {
+          yarnBall.x = mapX(yarnBall.x);
+          yarnBall.y = mapY(yarnBall.y);
+          yarnBall.bounds = { minX: 70 / s, maxX: (W - 70) / s };
+          if (boneCat) boneCat.setYarnBall(yarnBall);
+        }
       }
       resetBubblePositionCache(); prevDirtyRect = null;
       if (kind === 'resize') {
@@ -992,6 +1214,21 @@ window.PetApp = window.PetApp || {};
     // director's continuous params.
     function dispatchInputDecision(dec) {
       if (!dec || !dec.reaction || dec.suppressed) return false;
+      // R71 partner channel switches mute only their own reactions,
+      // and only inside partner mode (companion default untouched).
+      if (!partnerGate(dec.reaction)) return false;
+      // R71 partner click: ring + offset paw print at the pointer,
+      // pat in place when near, short chase station when far. The
+      // marker never covers the click point (pointer-partner).
+      // R82: accepted clicks update the marker 1:1 (fast clicks at
+      // new coordinates must move the ring); coalesced spam neither
+      // creates nor extends it.
+      if (!dec.coalesced && pointerPartnerEnabled && pointerPartner && cursorKnown &&
+          (dec.reaction === 'paw-left' || dec.reaction === 'paw-right' ||
+           dec.reaction === 'paw-middle')) {
+        pointerPartner.onClick(pointerX, pointerY, pet.x, performance.now() / 1000);
+        wakeLoopNow();
+      }
       if (dec.coalesced) {
         if (director && dec.params) {
           emitPetEvent('input.reaction', {
@@ -1002,14 +1239,28 @@ window.PetApp = window.PetApp || {};
         return false;
       }
       if (dec.reaction === 'idle-sleep') {
+        if (pointerPartner) pointerPartner.clearIdle();
         startNap(3600, null); // long idle: sleep + Zz, any input wakes
         inputAutoIdleSleep = true;
         wakeLoopNow();
         return true;
       }
-      if (dec.reaction === 'idle-play' && startSpatial('weed', false)) {
+      // R82 partner idle 45s: outward 挪步 at the station (same
+      // timing as companionship, different show) instead of leaving
+      // the cursor to chase a tumbleweed. No outward room = the
+      // in-place gaze/idle-play tell below still plays.
+      if (dec.reaction === 'idle-play' && pointerPartnerEnabled && pointerPartner) {
+        if (cursorKnown) {
+          pointerPartner.onIdleShift(pointerX, pet.x, W,
+            Math.max(58, getSpriteSize() * 0.45), performance.now() / 1000);
+        }
+        // fall through: director/bone idle-play tell + station walk
+      } else if (dec.reaction === 'idle-play' && startSpatial('weed', false)) {
         wakeLoopNow(); // short idle: plays with the tumbleweed
         return true;
+      }
+      if (dec.reaction === 'idle-lie' && pointerPartner) {
+        pointerPartner.clearIdle(); // curl at the station, no shift
       }
       if (dec.reaction === 'wake-stretch') {
         inputAutoIdleSleep = false;
@@ -1041,6 +1292,10 @@ window.PetApp = window.PetApp || {};
           if (dec && dec.reaction === 'wake-stretch') dispatchInputDecision(dec);
         }
         handleVolumeKeyInput(['up', 'down', 'mute'].includes(raw.kind) ? raw.kind : 'up');
+        // R83: a volume key can be the very first sensed input; the
+        // disclosure follows it too (only when a reaction can show —
+        // the after-reaction copy anchors to visible movement).
+        if (volumeReactEnabled && !quietMode) noteFirstInputReaction();
         return;
       }
       const ev = inputBus.emit(raw);
@@ -1073,6 +1328,8 @@ window.PetApp = window.PetApp || {};
       return Promise.resolve(window.desktopPet.setGlobalInputEnabled(Boolean(flag)))
         .then((res) => {
           if (res && typeof res.available === 'boolean') globalInputAvailable = res.available;
+          if (res && typeof res.running === 'boolean') globalInputRunning = res.running;
+          if (res && 'suspended' in res) globalInputSuspended = res.suspended || null;
           globalInputError = (res && res.error) ? String(res.error) : '';
           return res || { ok: false, enabled: false, available: false };
         })
@@ -1101,17 +1358,23 @@ window.PetApp = window.PetApp || {};
       const locale = window.PetApp.getUiLocale ? window.PetApp.getUiLocale() : 'zh';
       return fr.first60Copy(key, locale);
     }
-    function maybeGlobalInputDisclosure(delayMs) {
+    function maybeGlobalInputDisclosure(delayMs, reactedVariant) {
       if (!IS_ELECTRON || !globalInputEnabled) return;
       if (storage.get('globalInputDisclosed', false)) return;
       clearTimeout(globalInputDisclosureTimer);
       // R55 D2: only mark disclosed once the bubble actually shows;
       // quiet defers instead of swallowing the one-time notice.
+      // R83: two copy variants (after-reaction anchor vs fallback),
+      // localized via first60Text (was hardcoded zh), and gated on
+      // the hook actually being available — a blocked hook gets the
+      // failure disclosure instead of a sensing claim, and the
+      // one-time flag stays unset so a later fixed hook still tells.
       globalInputDisclosureTimer = setTimeout(() => {
         globalInputDisclosureTimer = null;
         if (!started || !globalInputEnabled) return;
-        if (quietMode || document.hidden) { maybeGlobalInputDisclosure(4000); return; }
-        say('我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。', 5200, true);
+        if (globalInputAvailable === false) { maybeHookFailureDisclosure(); return; }
+        if (quietMode || document.hidden) { maybeGlobalInputDisclosure(4000, false); return; }
+        say(first60Text(reactedVariant ? 'hookDisclosureReacted' : 'hookDisclosure'), 8000, true);
         storage.set('globalInputDisclosed', true);
       }, delayMs === undefined ? first60Timing('disclosureFallbackMs', 90000) : delayMs);
     }
@@ -1119,7 +1382,7 @@ window.PetApp = window.PetApp || {};
       if (first60Reacted) return;
       first60Reacted = true;
       if (!storage.get('globalInputDisclosed', false)) {
-        maybeGlobalInputDisclosure(first60Timing('disclosureAfterReactionMs', 1200));
+        maybeGlobalInputDisclosure(first60Timing('disclosureAfterReactionMs', 1200), true);
       }
     }
     // Hook load failure (native module missing / blocked): say so once,
@@ -1403,19 +1666,33 @@ window.PetApp = window.PetApp || {};
       pet.state = actionId;
       pet.stateTimer = duration;
       pet.idleTime = 0;
-      // R20 anticipation: crouch impulse into the squash spring, so
-      // salute/dance/petted wind up and settle instead of pose-snapping.
-      if (!prefersReducedMotion) { pet.squashVY -= 1.6; pet.squashVX += 1.1; }
+      // R77 anticipation: driven coil to sy 0.92/sx 1.06 peaking at
+      // 110ms (§6.2 panda column; the old spring impulse peaked at
+      // 69ms, faster than the cat's 80ms coil — weight倒挂). Jump
+      // takeoff waits for the coil, like the cat's crouch.
+      if (!prefersReducedMotion && !isBoneChar()) {
+        startDrivenSquash(1.06, 0.92, ANTICIPATION_SEC);
+      }
       if (particle) spawnParticles(particle, 4);
       const sfxId = sfx === 'pop' && actionId === 'salute' ? 'salute'
         : sfx === 'pop' && actionId === 'dance' ? 'star' : sfx;
       if (!quietMode && sfxId && typeof audio[sfxId] === 'function') audio[sfxId]();
       // 2.5D hop: parabola above depth ground; shadow separates.
+      // R75 depth law: vy AND gravity scale by k (see ground25), so
+      // apex/body ~0.83 and air time ~0.83s at every depth, matching
+      // the bone cat. Headroom caps apex below the window top.
       if (actionId === 'jump' && !isBoneChar() && !quietMode &&
           !pet.isDragging && !pet.isLifted && pet.y >= getGroundY() - 0.5) {
-        pet.vy = -640 * Math.max(0.55, getDepthScale());
-        pet.vx = pet.dir * 60 * getDepthScale();
-        pet.bounceCount = 0;
+        if (prefersReducedMotion) {
+          const jp = ground25.jumpPhysicsAt(petDepth, userScale,
+            getGroundY() - getSpriteSize() - 8);
+          pet.vy = -jp.takeoffVy; airborneFromDrag = false; // R82 autonomous jump
+          airGravity = jp.gravity;
+          pet.vx = pet.dir * 60 * jp.effectiveScale;
+          pet.bounceCount = 0;
+        } else {
+          pendingJumpT = ANTICIPATION_SEC; // coil first, then launch
+        }
       }
       if (isBoneChar() && ensureBoneCat()) {
         if (actionId === 'meow') { boneCat.meow(); boneCat.tap(); }
@@ -1537,6 +1814,8 @@ window.PetApp = window.PetApp || {};
       if (res.mode === 'drop' && !pet.isDragging && !pet.isLifted) {
         pet.vx = Number(res.vx) || 0;
         pet.vy = Math.max(0, pet.vy);
+        airGravity = 1550; // spatial hand-back fall: reference gravity
+        airborneFromDrag = false;
         pet.bounceCount = 0;
         pet.state = 'idle';
         pet.stateTimer = 2.5;
@@ -1600,6 +1879,8 @@ window.PetApp = window.PetApp || {};
         } else if (ev.type === 'drop') {
           pet.vx = Number(ev.vx) || 0;
           pet.vy = 0;
+          airGravity = 1550; // spatial hand-back fall: reference gravity
+        airborneFromDrag = false;
           pet.bounceCount = 0;
           pet.state = (director && director.pose && director.pose.napPhase !== 'awake') ? 'nap' : 'idle';
           pet.stateTimer = 2.5;
@@ -1842,9 +2123,14 @@ window.PetApp = window.PetApp || {};
       pet.lastMouseX = pointerX;
       pet.lastMouseY = pointerY;
       setStageCursor('grabbing');
-      if (!quietMode) audio.pop();
-      const pickupSpeech = behaviorInteractionSpeech('pickup', 0);
-      if (pickupSpeech) say(pickupSpeech.text, pickupSpeech.durationMs, true);
+      // R82 drag-lift performance gate (action-system drag channel):
+      // hang side chosen now, pop/speech muted when the show is off.
+      if (pointerPartner) pointerPartner.beginDrag(pointerX, pet.x, W);
+      if (partnerGate('drag-lift') && partnerDragShow()) {
+        audio.pop();
+        const pickupSpeech = behaviorInteractionSpeech('pickup', 0);
+        if (pickupSpeech) say(pickupSpeech.text, pickupSpeech.durationMs, true);
+      }
       wakeLoopNow();
     }
 
@@ -1861,6 +2147,8 @@ window.PetApp = window.PetApp || {};
         pet.vx = Math.max(-LIFT_THROW_MAX_VX, Math.min(LIFT_THROW_MAX_VX, pet.vx * 0.25));
         petVDepth = Math.max(-0.7, Math.min(0.7, pet.vy / getPlane().spanY));
         pet.vy = Math.max(0, Math.min(LIFT_THROW_MAX_VY, pet.vy * 0.25));
+        airGravity = 1550; // user throw: screen velocity, reference gravity
+        airborneFromDrag = true; // R82 bounce gate scope
         if (pet.state === 'drag' && pet.y >= getGroundY() - 0.5) {
           pet.state = 'idle';
           pet.stateTimer = 2.0;
@@ -1910,6 +2198,7 @@ window.PetApp = window.PetApp || {};
     }
 
     function update(dt) {
+      if (pointerPartner) pointerPartner.update(dt); // R71 marker aging
       // R59: typing-stop + idle timeline poll (4Hz is plenty; the
       // vocab engine owns last-input time and stage transitions).
       if (inputVocab && started && !document.hidden) {
@@ -1924,6 +2213,23 @@ window.PetApp = window.PetApp || {};
       pet.depth = petDepth; pet.depthDir = petDepthDir;
       const nowMs = performance.now();
       pet.animTime += dt;
+      // R77 jump coil: launch when the anticipation envelope peaks;
+      // any interruption (drag/quiet/state change) cancels cleanly.
+      if (pendingJumpT > 0) {
+        pendingJumpT -= dt;
+        if (pendingJumpT <= 0) {
+          pendingJumpT = 0;
+          if (!isBoneChar() && !quietMode && !pet.isDragging && !pet.isLifted &&
+              pet.state === 'jump' && pet.y >= getGroundY() - 0.5) {
+            const jp = ground25.jumpPhysicsAt(petDepth, userScale,
+              getGroundY() - getSpriteSize() - 8);
+            pet.vy = -jp.takeoffVy; airborneFromDrag = false; // R82 autonomous jump
+            airGravity = jp.gravity;
+            pet.vx = pet.dir * 60 * jp.effectiveScale;
+            pet.bounceCount = 0;
+          }
+        }
+      }
 
       // Decay cursor velocity to 0 shortly after mouse stops moving so stare dwell & abrupt-stop work accurately
       if (lastCursorSampleMs > 0 && nowMs - lastCursorSampleMs > 120) {
@@ -1982,6 +2288,9 @@ window.PetApp = window.PetApp || {};
           enterLiftedFromGesture();
         }
         pet.pose = director.pose;
+        if (boneCat && isBoneChar() && pet.pose && pet.pose.expression) {
+          boneCat.setExpression(pet.pose.expression);
+        }
 
         // Consume curious stare approach request (2 small steps toward cursor, clamped & never in cursor's face)
         const approachReq = typeof director.consumePendingApproach === 'function' ? director.consumePendingApproach() : null;
@@ -2078,7 +2387,8 @@ window.PetApp = window.PetApp || {};
         if (pet.isLifted) {
           const minLiftY = Math.max(90, Math.min(liftHeadAnchorOffset, getNearGroundY() - 12));
           const maxLiftY = Math.max(minLiftY, getNearGroundY() - 10);
-          const targetX = Math.min(Math.max(pointerX, 55), W - 55);
+          const targetX = Math.min(Math.max(
+            pointerX + partnerHangOffset(dt), 55), W - 55);
           const targetY = Math.min(Math.max(pointerY + liftHeadAnchorOffset, minLiftY), maxLiftY);
           const follow = 1 - Math.exp(-dt * 22);
           pet.x += (targetX - pet.x) * follow;
@@ -2106,10 +2416,14 @@ window.PetApp = window.PetApp || {};
           petVDepth *= Math.exp(-dt * 1.6);
           if (Math.abs(petVDepth) < 0.01) petVDepth = 0;
         }
-        pet.vy += 1550 * dt;
+        pet.vy += airGravity * dt;
         pet.x += pet.vx * dt;
         pet.y += pet.vy * dt;
-        pet.hatLagY = Math.max(-2.5, Math.min(2, -pet.vy * 0.004));
+        // hatLag is in local (pre-scale) units: judge vy in reference
+        // units or a far jump barely moves the hat and a huge near
+        // one pins it for the whole flight.
+        pet.hatLagY = Math.max(-2.5, Math.min(2,
+          -pet.vy / (airGravity / 1550) * 0.004));
 
         const margin = Math.max(48, sz * 0.4);
         if (pet.x < margin || pet.x > W - margin) {
@@ -2134,34 +2448,51 @@ window.PetApp = window.PetApp || {};
         if (pet.y >= getGroundY()) {
           pet.y = getGroundY(); petVDepth = 0;
           const impactVy = Math.abs(pet.vy);
-          if (impactVy >= LAND_MIN_IMPACT_VY) {
-            const u = Math.min(1, (impactVy - LAND_MIN_IMPACT_VY) / 1120);
+          // R75: squash/sfx/dust/bounce thresholds were tuned at k=1.
+          // Autonomous jumps land at 640*k; normalize by the gravity
+          // actually flown so every depth lands alike. Throws fly at
+          // reference gravity (velScale 1) and stay screen-judged.
+          const normImpact = ground25.normalizeImpact(impactVy, airGravity);
+          if (normImpact >= LAND_MIN_IMPACT_VY) {
+            const u = Math.min(1, (normImpact - LAND_MIN_IMPACT_VY) / 1120);
             const rawAmt = 0.05 + 0.27 * Math.pow(u, 0.75);
             const amt = prefersReducedMotion ? rawAmt * 0.35 : rawAmt;
             const sx = clampSquash(1 + amt);
-            applySquash(sx, 1 / sx);
+            // R77: peak squash reached over 90ms from the current
+            // (air-stretched) squash; damping overlay from touchdown.
+            if (prefersReducedMotion) applySquash(sx, 1 / sx);
+            else startDrivenSquash(sx, 1 / sx, LAND_ATTACK_SEC);
+            landDampT = LAND_DAMPING_SEC;
             contactSquashApplied = true;
           }
-          if (director && impactVy >= 200) {
-            hatImpulsePayload.strength = Math.min(1, impactVy / 700);
+          if (director && normImpact >= 200) {
+            hatImpulsePayload.strength = Math.min(1, normImpact / 700);
             hatImpulsePayload.reducedMotion = prefersReducedMotion;
             director.emit('pet.hat.impulse', hatImpulsePayload);
           }
-          if (impactVy >= 150) {
-            let dustCount = Math.min(10, Math.max(2, Math.round((impactVy - 100) / 110)));
+          if (normImpact >= 150) {
+            let dustCount = Math.min(10, Math.max(2, Math.round((normImpact - 100) / 110)));
             if (prefersReducedMotion) dustCount = Math.min(3, dustCount);
             spawnParticles('dust', dustCount, pet.x, groundY - 4);
           }
-          if (!quietMode && impactVy >= LAND_SFX_MIN_VY && (pet.bounceCount === 0 || impactVy >= LAND_SFX_REPEAT_MIN_VY)) {
+          if (!quietMode && normImpact >= LAND_SFX_MIN_VY && (pet.bounceCount === 0 || normImpact >= LAND_SFX_REPEAT_MIN_VY)) {
             audio.land();
           }
 
           let reboundVy = 0;
-          if (!prefersReducedMotion && impactVy >= LAND_BOUNCE_MIN_VY && pet.bounceCount < LAND_MAX_BOUNCES) {
-            const t = Math.min(1, (impactVy - LAND_BOUNCE_MIN_VY) / 1100);
+          // R82 drag-drop gate, scoped to drag landings only: partner
+          // drag-off / quiet = plain landing (squash physics stays);
+          // autonomous jump/spatial landings keep companion bounce.
+          // Evaluated at landing time, so mid-air toggles count.
+          const dragShow = !airborneFromDrag ||
+            (partnerGate('drag-drop') && partnerDragShow());
+          if (dragShow && !prefersReducedMotion && normImpact >= LAND_BOUNCE_MIN_VY && pet.bounceCount < LAND_MAX_BOUNCES) {
+            const t = Math.min(1, (normImpact - LAND_BOUNCE_MIN_VY) / 1100);
             const restitution = 0.42 - 0.14 * t;
             const candidate = impactVy * restitution;
-            if (candidate >= LAND_MIN_REBOUND_VY) {
+            // Screen floor: a proportional rebound under ~90px/s is a
+            // few px of jitter, not a bounce worth extra air time.
+            if (candidate >= Math.max(90, LAND_MIN_REBOUND_VY * (airGravity / 1550))) {
               reboundVy = candidate;
             }
           }
@@ -2172,6 +2503,9 @@ window.PetApp = window.PetApp || {};
             pet.bounceCount += 1;
           } else {
             pet.vy = 0;
+            airGravity = 1550;
+            airborneFromDrag = false; // R82: no stale gate scope
+            if (pointerPartner) pointerPartner.endDrag();
             pet.vx *= 0.4;
             pet.bounceCount = 0;
             if (pet.state === 'drag') {
@@ -2195,17 +2529,39 @@ window.PetApp = window.PetApp || {};
         // quiet/focus/drag/lift/nap/eat/dodge (see cursor-follow).
         let followSteer = null;
         if (cursorFollow && !cursorFollow.followSuppressed({
-          enabled: followCursorEnabled, quiet: quietMode, focus: focusMode,
+          enabled: isFollowing(), quiet: quietMode, focus: focusMode,
           dragging: pet.isDragging, lifted: pet.isLifted,
           pending: isPointerPending, dodging: Boolean(dodgeMotion), state: pet.state,
           hidden: document.hidden || (panel && !panel.classList.contains('hidden')) || (ctxMenu && !ctxMenu.classList.contains('hidden')), cursorKnown, cursorInside: pointerInsideWindow
         }) && foods.length === 0) {
-          followSteer = cursorFollow.computeFollowTarget({
-            petX: pet.x, cursorX: pointerX, windowWidth: W,
-            margin: Math.max(58, sz * 0.45), cursorSpeed
-          });
+          if (pointerPartnerEnabled && pointerPartner && !isBoneChar()) {
+            // R82: panda partner uses the SAME station geometry as
+            // the cat (118 stand-off, side hysteresis, click chase,
+            // idle shift, edge flip) — one mode, one geometry. The
+            // bone cat steers itself in stepBoneCat.
+            const st = pointerPartner.followTarget(pointerX, pet.x, W,
+              Math.max(58, sz * 0.45), performance.now() / 1000, sz * 0.42);
+            if (st) {
+              const gap = st.x - pet.x;
+              followSteer = {
+                targetX: st.x, gap, shouldMove: true,
+                dir: gap >= 0 ? 1 : -1,
+                // Shift 挪步 ambles; click chase trots when far.
+                speed: st.kind === 'shift' ? 52
+                  : (Math.abs(gap) > 430 || cursorSpeed > 700 ? 230 : 96),
+                keepDepth: st.kind === 'shift'
+              };
+            }
+          } else if (!pointerPartnerEnabled) {
+            followSteer = cursorFollow.computeFollowTarget({
+              petX: pet.x, cursorX: pointerX, windowWidth: W,
+              margin: Math.max(58, sz * 0.45), cursorSpeed
+            });
+          }
         }
-        const followTargetDepth = followSteer ? ground25.followDepthTarget(pointerY, getPlane()) : null;
+        const followTargetDepth = followSteer
+          ? (followSteer.keepDepth ? petDepth
+            : ground25.followDepthTarget(pointerY, getPlane())) : null;
         const followDepthGapPx = followSteer ? Math.abs(followTargetDepth - petDepth) * getPlane().spanY : 0;
         if (followSteer && (followSteer.shouldMove || followDepthGapPx > 26) && (pet.state === 'idle' || pet.state === 'walk')) {
           followWalkActive = true;
@@ -2345,10 +2701,13 @@ window.PetApp = window.PetApp || {};
           pet.idleTime += dt;
           pet.stateTimer -= dt;
           const poseBusy = Boolean(pet.pose && (pet.pose.reaction || pet.pose.idleVariant));
-          if (pet.idleTime > 26 && !inputVocab && !followCursorEnabled && !focusMode && !quietMode && !poseBusy) {
+          if (pet.idleTime > 26 && !inputVocab && !isFollowing() && !focusMode && !quietMode && !poseBusy) {
             startNap(45 + Math.random() * 45, getActiveLines().nap || '打个盹… Zzz');
           } else {
-            if (behaviorEngine && !quietMode && !isPointerPending && !poseBusy) {
+            // R82: partner idle channel off mutes autonomous idle
+            // variants/speech too, not just the vocab stages.
+            const partnerIdleOff = pointerPartnerEnabled && !partnerChannels.idle;
+            if (behaviorEngine && !quietMode && !partnerIdleOff && !isPointerPending && !poseBusy) {
               // R3: 2s decision tick (never per-frame). In focus only the
               // focus-companion behavior can pass the engine filters.
               behaviorTickAccumSec += dt;
@@ -2378,7 +2737,7 @@ window.PetApp = window.PetApp || {};
                   }
                 }
               }
-            } else if (!focusMode && !quietMode && !isPointerPending && !poseBusy && director && director.canTryIdleVariant(pet.idleTime)) {
+            } else if (!focusMode && !quietMode && !partnerIdleOff && !isPointerPending && !poseBusy && director && director.canTryIdleVariant(pet.idleTime)) {
               idleVariantOpts.idleSec = pet.idleTime;
               idleVariantOpts.hour = new Date().getHours();
               idleVariantOpts.weightMultipliers = null;
@@ -2394,11 +2753,11 @@ window.PetApp = window.PetApp || {};
             if (pet.stateTimer <= 0) {
               if (isPointerPending || (pet.pose && (pet.pose.reaction || pet.pose.idleVariant))) {
                 pet.stateTimer = 1.5;
-              } else if (!focusMode && !quietMode && typeof activeChar.onIdleCheck === 'function' && activeChar.onIdleCheck(api)) {
+              } else if (!focusMode && !quietMode && !partnerIdleOff && typeof activeChar.onIdleCheck === 'function' && activeChar.onIdleCheck(api)) {
                 // Handled by character autonomous idle behavior (e.g., late-night wine sip)
-              } else if (!followCursorEnabled && !focusMode && !quietMode && tryAutonomousSpatial()) {
+              } else if (!isFollowing() && !focusMode && !quietMode && tryAutonomousSpatial()) {
                 // R1 spatial trick started (climb / sit-edge / tumbleweed)
-              } else if (!followCursorEnabled && !focusMode && !quietMode && Math.random() < 0.65) {
+              } else if (!isFollowing() && !focusMode && !quietMode && Math.random() < 0.65) {
                 const wt = ground25.wanderTarget(Math.random, W, Math.max(48, sz * 0.45));
                 approachTargetX = wt.x;
                 approachTargetDepth = wt.depth;
@@ -2417,9 +2776,14 @@ window.PetApp = window.PetApp || {};
 
       maybeSpawnPawPrint(getGroundY());
 
-      // Spring equilibrium offset for lift / drag / airborne stretch (cleared immediately on ground settle).
-      // Skip spring integration on the exact impact contact frame so peak squish renders for one frame.
-      if (!contactSquashApplied) {
+      if (landDampT > 0) landDampT = Math.max(0, landDampT - dt);
+      // R77 driven envelope (anticipation/landing attack) owns the
+      // squash axis until its peak, including the contact frame.
+      if (stepDrivenSquash(dt)) {
+        // peak reached this frame -> spring releases next frame
+      } else if (!contactSquashApplied) {
+        // Spring equilibrium offset for lift / drag / airborne stretch.
+        // Skip spring integration on the exact impact contact frame.
         let targetSX = 1;
         let targetSY = 1;
         const poseLiftActive = Boolean(pet.isLifted || (pet.pose && pet.pose.lifted > 0));
@@ -2436,7 +2800,7 @@ window.PetApp = window.PetApp || {};
           targetSX = 1 + hx - hy * 0.7;
           targetSY = 1 + hy - hx * 0.7;
         } else if (pet.y < groundY || pet.vy < 0) {
-          const airNorm = Math.min(1, Math.abs(pet.vy) / 1100);
+          const airNorm = Math.min(1, Math.abs(pet.vy) / (1100 * (airGravity / 1550)));
           const airStretch = airNorm * (prefersReducedMotion ? 0.015 : 0.07);
           targetSY = 1 + airStretch;
           targetSX = 1 - airStretch * 0.85;
@@ -2501,10 +2865,22 @@ window.PetApp = window.PetApp || {};
       };
 
       // Pet body + aura + squash/float/hatLag + ground shadow
-      const petHalfW = sz * 1.4 + 90;
-      const petTopSpan = sz * 2.0 + 90;
-      const petBottomY = Math.max(groundY, pet.y) + 48;
+      // (R84: span constants live in perfBudget.DIRTY_SPAN so the
+      // dirty-area fraction is gated in perf-audit, values unchanged)
+      const span = perfBudget.DIRTY_SPAN;
+      const petHalfW = sz * span.halfWFactor + span.halfWPad;
+      const petTopSpan = sz * span.topFactor + span.topPad;
+      const petBottomY = Math.max(groundY, pet.y) + span.bottomPad;
       include(pet.x - petHalfW, pet.y - petTopSpan, pet.x + petHalfW, petBottomY);
+      if (!quietMode && pointerPartnerEnabled && pointerPartner && pointerPartner.marker) {
+        const mk = pointerPartner.marker;
+        include(Math.min(mk.x, mk.pawX) - 26, Math.min(mk.y, mk.pawY) - 26,
+          Math.max(mk.x, mk.pawX) + 26, Math.max(mk.y, mk.pawY) + 26);
+      }
+      if (pointerPartnerEnabled && partnerDragShow() && pet.isDragging) {
+        include(Math.min(pointerX, pet.x) - 40, Math.min(pointerY, pet.y) - 40,
+          Math.max(pointerX, pet.x) + 40, groundY + 24);
+      }
       // Float preset draws up to 4 lagging afterimages in spriteRenderer while moving
       const isFloat = Boolean(activeChar && activeChar.isStaticSingle && activeChar.motionPreset === 'float');
       if (isFloat) {
@@ -2538,7 +2914,7 @@ window.PetApp = window.PetApp || {};
         }
         for (let i = 0; i < floatTrailPts.length; i++) {
           const tp = floatTrailPts[i];
-          include(tp.x - petHalfW, tp.y - petTopSpan, tp.x + petHalfW, Math.max(groundY, tp.y) + 48);
+          include(tp.x - petHalfW, tp.y - petTopSpan, tp.x + petHalfW, Math.max(groundY, tp.y) + span.bottomPad);
         }
       } else if (floatTrailPts.length > 0) {
         floatTrailPts.length = 0;
@@ -2628,8 +3004,29 @@ window.PetApp = window.PetApp || {};
       window.PetApp.spriteRenderer.drawCharacter(ctx, activeChar, pet, drawCharOpts);
       for (const f of ground25.sortByGroundY(foods, foodGroundY)) if (foodGroundY(f) > groundY) drawFood(f);
       drawPawPrints(groundY, true);
+      // R71 partner click marker (ring + offset paw print), above pet.
+      // R82: quiet is a one-key stop — no marker drawn in quiet.
+      if (!quietMode && pointerPartnerEnabled && pointerPartner && pointerPartner.marker &&
+          window.PetApp.pointerPartner) {
+        window.PetApp.pointerPartner.drawMarker(ctx, pointerPartner.marker,
+          pointerPartner.alpha(), activeChar && activeChar.id);
+      }
+      // R82 partner drag: hollow drop ring at the true ballistic
+      // landing projection + tether to the grab point, above pet.
+      if (pointerPartnerEnabled && partnerDragShow() && pet.isDragging &&
+          window.PetApp.pointerPartner) {
+        const proj = window.PetApp.pointerPartner.dropProjection(
+          pet.x, pet.y, pet.vx, pet.vy, groundY, W, 55);
+        window.PetApp.pointerPartner.drawDropRing(ctx, proj.x, groundY,
+          pointerX, pointerY, pet.x, pet.y - sz * 0.82,
+          activeChar && activeChar.id);
+      }
       if (yarnBall && isBoneChar() && window.PetApp.boneCat) {
-        window.PetApp.boneCat.drawYarnBall(ctx, yarnBall, boneScale());
+        window.PetApp.boneCat.drawYarnBall(ctx, yarnBall, boneScale(), {
+          shadow: showShadow,
+          sticker: !window.PetApp.storybookFinish ||
+            window.PetApp.storybookFinish.currentMode() !== 'off'
+        });
       }
 
       for (const p of particles) {
@@ -3036,37 +3433,34 @@ window.PetApp = window.PetApp || {};
           hasSlowParticles = true;
         } else { hasActiveParticles = true; break; }
       }
-      if (
-        boneMotionOwns ||
-        pet.isDragging ||
-        dodgeMotion !== null ||
-        hasActiveParticles ||
-        foods.length > 0 ||
-        pet.y < getGroundY() - 0.5 ||
-        pet.bounceCount > 0 ||
-        Math.abs(pet.vy) > 1 ||
-        Math.abs(pet.vx) > 2 ||
-        Math.abs(pet.squashVX) >= 0.05 ||
-        Math.abs(pet.squashVY) >= 0.05 ||
-        (director && director.needsFullFrame()) ||
-        (spatial && spatial.isActive()) ||
-        (pet.state !== 'idle' && pet.state !== 'nap' && pet.state !== 'walk')
-      ) {
-        return 0; // full 60fps for active motion / physics / FX
-      }
-      // R56 H4 slow tier (33ms): blink, squash settle, slow particles
-      // and walk (66px/s) read fine at ~30fps; they used to pin 60.
-      if (
-        pet.blink01 > 0.02 ||
-        Math.abs(pet.squashX - 1) >= 0.001 ||
-        Math.abs(pet.squashY - 1) >= 0.001 ||
-        hasSlowParticles ||
-        pet.state === 'walk' ||
-        (isBoneChar() && pet.state !== 'nap')
-      ) {
-        return FRAME_MS.slow;
-      }
-      return pet.state === 'nap' ? FRAME_MS.nap : FRAME_MS.idle; // nap 5fps, idle 10fps
+      // R84: decision is the pure perfBudget.decideFrameIntervalMs
+      // (machine-verifiable idle contract; bone pure idle now calm
+      // 66ms instead of pinning slow 33ms, blink/ear/gaze bursts
+      // promote back to slow via boneMicro). This host only snapshots.
+      const bone = isBoneChar() && boneCat ? boneCat : null;
+      return perfBudget.decideFrameIntervalMs({
+        boneMotion: boneMotionOwns,
+        boneTurning: Boolean(bone && bone.turning),
+        boneMicro: Boolean(bone && bone.microMotionActive),
+        boneChar: Boolean(bone),
+        dragging: pet.isDragging,
+        dodge: dodgeMotion !== null,
+        fastParticles: hasActiveParticles,
+        slowParticles: hasSlowParticles,
+        food: foods.length > 0,
+        airborne: pet.y < getGroundY() - 0.5,
+        bounce: pet.bounceCount,
+        vy: pet.vy,
+        vx: pet.vx,
+        squashVX: pet.squashVX,
+        squashVY: pet.squashVY,
+        squashX: pet.squashX,
+        squashY: pet.squashY,
+        blink01: pet.blink01,
+        directorFull: Boolean(director && director.needsFullFrame()),
+        spatialActive: Boolean(spatial && spatial.isActive()),
+        state: pet.state
+      });
     }
 
     function cancelScheduledFrame() {
@@ -3096,6 +3490,9 @@ window.PetApp = window.PetApp || {};
       if (intervalMs <= 0) {
         rafId = requestAnimationFrame(loop);
       } else {
+        // R84 vsync slack: setTimeout(interval) + rAF wait overshoots
+        // the tier by up to one vsync (66ms tier ran ~74ms avg).
+        const delayMs = Math.max(0, intervalMs - perfBudget.FRAME_SCHEDULER_SLACK_MS);
         loopTimer = setTimeout(() => {
           loopTimer = null;
           if (started && rafId === null && !(typeof document !== 'undefined' && document.hidden)) {
@@ -3200,6 +3597,7 @@ window.PetApp = window.PetApp || {};
       pet.dragOffsetY = pet.y - e.clientY;
       pet.dragStartX = e.clientX;
       pet.dragStartY = e.clientY;
+      if (pointerPartner) pointerPartner.beginDrag(e.clientX, pet.x, W); // R82 hang side
       pet.lastDragTime = performance.now();
       pet.lastMouseX = e.clientX;
       pet.lastMouseY = e.clientY;
@@ -3378,7 +3776,7 @@ window.PetApp = window.PetApp || {};
           pet.isLifted = false;
           pet.dragMoved = true;
           pet.state = 'drag';
-          if (typeof activeChar.onDragStart === 'function' && now >= dragLineCooldownUntil) {
+          if (typeof activeChar.onDragStart === 'function' && now >= dragLineCooldownUntil && partnerDragShow()) {
             dragLineCooldownUntil = now + 6000;
             activeChar.onDragStart(api);
           }
@@ -3413,14 +3811,14 @@ window.PetApp = window.PetApp || {};
           const groundY = getNearGroundY();
           const minLiftY = Math.max(90, Math.min(liftHeadAnchorOffset, groundY - 12));
           const maxLiftY = Math.max(minLiftY, groundY - 10);
-          pet.x = Math.min(Math.max(e.clientX, 55), W - 55);
+          pet.x = Math.min(Math.max(e.clientX + partnerHangOffset(0), 55), W - 55);
           pet.y = Math.min(Math.max(e.clientY + liftHeadAnchorOffset, minLiftY), maxLiftY);
           setPetDepth(ground25.depthAtY(pet.y, getPlane()));
         } else {
           // Cumulative displacement from drag origin so slow drags are never misread as clicks
           if (!pet.dragMoved && Math.hypot(e.clientX - pet.dragStartX, e.clientY - pet.dragStartY) > 4) {
             pet.dragMoved = true;
-            if (typeof activeChar.onDragStart === 'function' && now >= dragLineCooldownUntil) {
+            if (typeof activeChar.onDragStart === 'function' && now >= dragLineCooldownUntil && partnerDragShow()) {
               dragLineCooldownUntil = now + 6000;
               activeChar.onDragStart(api);
             }
@@ -3548,6 +3946,8 @@ window.PetApp = window.PetApp || {};
         const decay = Math.exp(-pauseSec * 14);
         pet.vx = Math.max(-LIFT_THROW_MAX_VX, Math.min(LIFT_THROW_MAX_VX, pet.vx * decay));
         pet.vy = Math.max(LIFT_THROW_MIN_VY, Math.min(LIFT_THROW_MAX_VY, pet.vy * decay));
+        airGravity = 1550; // user throw: screen velocity, reference gravity
+        airborneFromDrag = true; // R82 bounce gate scope
         petVDepth = Math.max(-0.7, Math.min(0.7, pet.vy / getPlane().spanY));
         completeOnboardingStep('drag', 3000);
         wakeLoopNow();
@@ -3563,6 +3963,8 @@ window.PetApp = window.PetApp || {};
       const decay = Math.exp(-pauseSec * 14);
       pet.vx = Math.max(-750, Math.min(750, pet.vx * decay));
       pet.vy = Math.max(-850, Math.min(600, pet.vy * decay));
+      airGravity = 1550; // user throw: screen velocity, reference gravity
+        airborneFromDrag = true; // R82 bounce gate scope
       petVDepth = Math.max(-0.7, Math.min(0.7, pet.vy / getPlane().spanY));
       completeOnboardingStep('drag', 3000);
     });
@@ -3779,7 +4181,11 @@ window.PetApp = window.PetApp || {};
         if (quietMode) {
           abortSpatial('suppress');
           if (pawPrints) pawPrints.clear();
-          cancelActivePointer();
+          // R82 one-key stop: clear partner marker/click/shift at
+          // once; a pet held in the hand is NOT dropped — the drag
+          // continues plainly, performances off (partnerDragShow).
+          if (pointerPartner) pointerPartner.clear();
+          if (!pet.isDragging && !pet.isLifted) cancelActivePointer();
           if (director) director.emit('sys.quiet.on');
           if (pet.state === 'walk') pet.state = 'idle';
           say('已开启安静陪伴模式，我会乖乖待着不打扰你~', 2600, true);
@@ -3794,14 +4200,6 @@ window.PetApp = window.PetApp || {};
           }
         }
         syncCursorPollState();
-        emitPrefChange();
-        wakeLoopNow();
-      },
-      getBoneStickerEnabled() { return boneStickerEnabled; },
-      setBoneStickerEnabled(flag) {
-        boneStickerEnabled = Boolean(flag);
-        storage.set('boneStickerEnabled', boneStickerEnabled);
-        if (boneCat) boneCat.setSticker(boneStickerEnabled);
         emitPrefChange();
         wakeLoopNow();
       },
@@ -3822,6 +4220,55 @@ window.PetApp = window.PetApp || {};
         emitPrefChange();
         say(followCursorEnabled ? '跟随光标开啦，我会待在你光标附近~' : '跟随光标关啦，我自己巡逻~', 2400, true);
         wakeLoopNow();
+      },
+      getPointerPartnerEnabled() { return pointerPartnerEnabled; },
+      setPointerPartnerEnabled(flag) {
+        pointerPartnerEnabled = Boolean(flag);
+        storage.set('pointerPartnerEnabled', pointerPartnerEnabled);
+        if (!pointerPartnerEnabled && pointerPartner) {
+          pointerPartner.clear();
+          if (!followCursorEnabled) {
+            followWalkActive = false;
+            approachTargetX = null; approachTargetDepth = null;
+            if (pet.state === 'walk') { pet.state = 'idle'; pet.stateTimer = 3; }
+          }
+        }
+        if (pointerPartnerEnabled && pet.state === 'nap') wakeFromNap({ immediate: true });
+        syncCursorPollState();
+        emitPrefChange();
+        say(pointerPartnerEnabled
+          ? '指针伙伴开啦，我陪在光标旁边，点击有爪印~'
+          : '指针伙伴关啦，回到桌面陪伴~', 2400, true);
+        wakeLoopNow();
+      },
+      getPartnerChannels() { return Object.assign({}, partnerChannels); },
+      setPartnerChannel(channel, flag) {
+        const sys = window.PetApp && window.PetApp.actionSystem;
+        const def = sys && sys.CHANNELS.find((c) => c.id === channel);
+        if (!def) return false;
+        partnerChannels[channel] = Boolean(flag);
+        storage.set(def.prefKey, partnerChannels[channel]);
+        // R82 true gating: switching off ends the live performance.
+        if (!partnerChannels[channel] && pointerPartner) {
+          if (channel === 'click') pointerPartner.clearClick();
+          if (channel === 'idle') {
+            pointerPartner.clearIdle();
+            // Wake only the AUTO idle sleep; a manual nap is the
+            // user's explicit choice and stays.
+            if (inputAutoIdleSleep && pet.state === 'nap') {
+              inputAutoIdleSleep = false;
+              wakeFromNap({ immediate: true });
+            }
+            if (isBoneChar() && ensureBoneCat() && boneCat.state === 'idle-lie') {
+              boneCat.wake();
+            }
+          }
+          // drag off: hang offset eases to 0, ring vanishes (render
+          // gate); wheel off: head-tilt is instantaneous, gate only.
+        }
+        emitPrefChange();
+        wakeLoopNow();
+        return partnerChannels[channel];
       },
       getAutoUpdate() { return autoHotUpdate; },
       setAutoUpdate(flag) {
@@ -3870,8 +4317,16 @@ window.PetApp = window.PetApp || {};
       getGlobalInputEnabled() { return globalInputEnabled; },
       getGlobalInputError() { return globalInputError; },
       getGlobalInputAvailable() { return globalInputAvailable; },
+      getGlobalInputRunning() { return globalInputRunning; },
+      getGlobalInputSuspended() { return globalInputSuspended; },
       setGlobalInputEnabled(flag) {
         globalInputEnabled = Boolean(flag);
+        // R83: turning sensing off cancels a pending disclosure —
+        // no delayed bubble claiming it is active.
+        if (!globalInputEnabled && globalInputDisclosureTimer) {
+          clearTimeout(globalInputDisclosureTimer);
+          globalInputDisclosureTimer = null;
+        }
         storage.set('globalInputEnabled', globalInputEnabled);
         emitPrefChange();
         if (!IS_ELECTRON) return Promise.resolve({ ok: false, enabled: globalInputEnabled, available: false });
@@ -4028,6 +4483,8 @@ window.PetApp = window.PetApp || {};
               globalInputStateUnsub = window.desktopPet.onGlobalInputState((st) => {
                 if (!st) return;
                 if (typeof st.available === 'boolean') globalInputAvailable = st.available;
+                if (typeof st.running === 'boolean') globalInputRunning = st.running;
+                if ('suspended' in st) globalInputSuspended = st.suspended || null;
                 globalInputError = st.error ? String(st.error) : '';
                 emitPrefChange();
                 maybeHookFailureDisclosure(); // R61 degraded, said plainly

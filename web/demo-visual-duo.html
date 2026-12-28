@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>双角色视觉对照 · 团子 × 橘子 (R70)</title>
+<style>
+  body { margin:0; font-family: system-ui, sans-serif; background:#1d1626; color:#f3e9d7;
+         display:flex; flex-direction:column; align-items:center; gap:10px; padding:18px 12px; box-sizing:border-box; }
+  h1 { font-size:17px; margin:0; }
+  p { margin:0; font-size:13px; opacity:.8; max-width:860px; text-align:center; line-height:1.55; }
+  canvas { width:min(1080px,97vw); height:auto; border-radius:16px; box-shadow:0 18px 50px rgba(0,0,0,.45); }
+</style>
+</head>
+<body>
+<h1>同一桌面世界 · 团子（像素）× 橘子（贴纸骨骼）</h1>
+<p>R70 静态对照稿：桌面实际尺寸（团子与橘子同为 160px 盒）、同一地面线与阴影律；
+   团子无贴纸外沿，橘子保留白边。浅 / 深 / 繁杂壁纸 × 待机 / 行走 / 睡觉。</p>
+<canvas id="stage" width="1080" height="1013"></canvas>
+<script src="engine/visual-system.js"></script>
+<script src="engine/ground25.js"></script>
+<script src="engine/bone-cat.js"></script>
+<script src="characters/registry.js"></script>
+<script src="characters/cowboy-panda.js"></script>
+<script src="characters/orange-cat.js"></script>
+<script>
+(function () {
+  'use strict';
+  var canvas = document.getElementById('stage');
+  var ctx = canvas.getContext('2d');
+  var VS = window.PetApp.visualSystem;
+  var ground25 = window.PetApp.ground25;
+  var panda = window.PetApp.characters.get('cowboy-panda');
+  function busyBg(x, y, w, h) {
+    var cols = ['#7a4a8c', '#2e7d6b', '#c96f2e', '#34558b', '#a83a5e', '#5b8c3e'];
+    for (var i = 0; i < 90; i++) {
+      ctx.fillStyle = cols[i % cols.length];
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(x + ((i * 137) % w), y + ((i * 89) % h), 46, 30);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function shadow(cx, groundY, boxPx) {
+    var sh = ground25.shadowAt(0.82, 0, boxPx / ground25.scaleAt(0.82));
+    var g = ctx.createRadialGradient(cx, groundY, 2, cx, groundY, sh.rx);
+    g.addColorStop(0, VS.PALETTE.shadowCore);
+    g.addColorStop(0.55, VS.PALETTE.shadowMid);
+    g.addColorStop(1, 'rgba(20,15,12,0)');
+    ctx.save();
+    ctx.translate(cx, groundY);
+    ctx.scale(1, sh.ry / sh.rx);
+    ctx.translate(-cx, -groundY);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, groundY, sh.rx, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  function drawPanda(cx, groundY, state, t) {
+    shadow(cx, groundY, VS.SIZE.pandaBoxPx);
+    var grid = panda.gridSize || 40, box = VS.SIZE.pandaBoxPx;
+    var tmp = document.createElement('canvas');
+    tmp.width = box; tmp.height = box;
+    var c = tmp.getContext('2d');
+    c.imageSmoothingEnabled = false;
+    c.setTransform(box / grid, 0, 0, box / grid, 0, 0);
+    panda.draw(c, { animTime: t, state: state, dir: 1, isBlinking: false,
+                    hatLagY: 0, targetFood: null, squashX: 1, squashY: 1 },
+               { isFocus: false, pixelUnit: box / grid });
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, Math.round(cx - box / 2),
+                  Math.round(groundY - box + (panda.groundOffset || 8)));
+  }
+  function drawCat(cx, groundY, state) {
+    shadow(cx, groundY, VS.SIZE.catBoxPx);
+    var cat = window.PetApp.boneCat.createBoneCat({ x: 0, y: 0, floorY: 0 });
+    if (state === 'walk') cat.walk();
+    if (state === 'nap') cat.sleep();
+    for (var i = 0; i < 40; i++) cat.update(0.016);
+    ctx.imageSmoothingEnabled = true;
+    cat.draw(ctx, cx, groundY - 5, 0.80, { facing: 1, shadow: false, sticker: true });
+  }
+  var rows = [
+    { label: '浅色壁纸 · 待机', bg: '#f2e8d8', dark: false, p: 'idle', c: 'idle' },
+    { label: '深色壁纸 · 行走', bg: '#241b33', dark: true, p: 'walk', c: 'walk' },
+    { label: '繁杂壁纸 · 睡觉', bg: null, dark: true, p: 'nap', c: 'nap' },
+    { label: '2.5D 远景（depth 0.1）· 同一地面律', bg: '#e8dcc4', dark: false, p: 'idle', c: 'idle', scale: 0.55 }
+  ];
+  rows.forEach(function (row, i) {
+    var y0 = i * 253, groundY = y0 + 218;
+    if (row.bg) { ctx.fillStyle = row.bg; ctx.fillRect(0, y0, 1080, 253); }
+    else busyBg(0, y0, 1080, 253);
+    ctx.fillStyle = row.dark ? 'rgba(255,250,238,.9)' : 'rgba(74,44,26,.9)';
+    ctx.font = '600 15px system-ui, sans-serif';
+    ctx.fillText(row.label, 22, y0 + 30);
+    ctx.strokeStyle = row.dark ? 'rgba(255,250,238,.25)' : 'rgba(74,44,26,.25)';
+    ctx.beginPath(); ctx.moveTo(0, groundY); ctx.lineTo(1080, groundY); ctx.stroke();
+    if (row.scale) {
+      ctx.save(); ctx.translate(300, groundY); ctx.scale(row.scale, row.scale);
+      ctx.translate(-300, -groundY); drawPanda(300, groundY, row.p, 1.2); ctx.restore();
+      ctx.save(); ctx.translate(760, groundY); ctx.scale(row.scale, row.scale);
+      ctx.translate(-760, -groundY); drawCat(760, groundY, row.c); ctx.restore();
+    } else { drawPanda(300, groundY, row.p, 1.2); drawCat(760, groundY, row.c); }
+    ctx.fillStyle = row.dark ? 'rgba(255,250,238,.85)' : 'rgba(74,44,26,.85)';
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.fillText('团子 · 像素 · 无外沿', 228, y0 + 244);
+    ctx.fillText('橘子 · 贴纸骨骼 · 白边', 688, y0 + 244);
+  });
+  window.__duoReady = true;
+})();
+</script>
+</body>
+</html>

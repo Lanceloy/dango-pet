@@ -66,9 +66,21 @@
     autostartInviteDelayMs: 8000
   });
   var FIRST60_COPY = Object.freeze({
+    // R83 disclosure vs code reconciliation (Morty draft + audit):
+    // three senses named — cursor, typing/click/wheel rhythm, volume
+    // keys — in two variants. The after-reaction variant anchors to
+    // the movement the user just saw (disclosure fires ~1.2s after
+    // the first reaction); the fallback variant (90s, no input yet,
+    // also the Settings replay text) makes no such claim. Quiet-mode
+    // wording claims only what the shell now enforces: the native
+    // hook stops (cursor polling continues for click-through).
     hookDisclosure: Object.freeze({
-      zh: '我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。',
-      en: 'I tap along to your typing rhythm — I never read which key you pressed (volume keys excepted, only to perk up, never blocking system volume), all local. Turn it off in Settings.'
+      zh: '我会看你的光标、数你打字点击滚轮的节奏、留意音量键的动静，只为陪你反应——永不读你按了哪个键（音量键只观察不拦截，系统音量照常），不记录、不上传，本地处理。设置里可关；安静或藏起来时，打字和音量感知会停。',
+      en: 'I watch your cursor, count the rhythm of your typing, clicking and scrolling, and notice volume keys — only to react along with you. I never read which key you pressed (volume keys are observed, never blocked), record nothing, upload nothing, all local. Turn it off in Settings; in quiet mode or hidden, typing and volume sensing stops.'
+    }),
+    hookDisclosureReacted: Object.freeze({
+      zh: '你刚才看到它动，就是这个原因——我会看你的光标、数你打字点击滚轮的节奏、留意音量键的动静，只为陪你反应。永不读你按了哪个键（音量键只观察不拦截，系统音量照常），不记录、不上传，本地处理。设置里可关；安静或藏起来时，打字和音量感知会停。',
+      en: 'That movement you just saw is why — I watch your cursor, count the rhythm of your typing, clicking and scrolling, and notice volume keys, only to react along with you. I never read which key you pressed (volume keys are observed, never blocked), record nothing, upload nothing, all local. Turn it off in Settings; in quiet mode or hidden, typing and volume sensing stops.'
     }),
     hookFailure: Object.freeze({
       zh: '全局输入反应没能启动（可能被安全软件拦下了）——不碍事，我照常陪你，点我、右键都好使，状态在设置里能看。',

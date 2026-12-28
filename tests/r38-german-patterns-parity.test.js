@@ -29,8 +29,8 @@ function applyPatterns(patterns, dict, text) {
 const t = (s) => applyPatterns(deDict.PATTERNS, deDict.DICT, s);
 
 test('r38 parity: every English pattern has a German twin', () => {
-  assert.equal(enDict.PATTERNS.length, 77); // paid/import patterns cut 2026-12-28
-  assert.equal(deDict.PATTERNS.length, 77);
+  assert.equal(enDict.PATTERNS.length, 26); // paid/import patterns cut 2026-12-28
+  assert.equal(deDict.PATTERNS.length, 26);
   const deSrc = new Set(deDict.PATTERNS.map((p) => String(p.re)));
   for (const p of enDict.PATTERNS) {
     assert.ok(deSrc.has(String(p.re)), 'missing German pattern: ' + String(p.re));
@@ -39,7 +39,7 @@ test('r38 parity: every English pattern has a German twin', () => {
 
 test('r38 dynamic strings render German', () => {
   assert.equal(t('3 位伙伴'), '3 Partner');
-  assert.equal(t('1 位可选'), '1 verfügbar');
+  assert.equal(t('3 / 8 杯'), '3 / 8 Gläser'); // R81: live pattern fixture (dead templates purged)
   assert.equal(t('安静勿扰：开'), 'Ruhemodus: An');
   assert.equal(t('屏幕阅读器播报: 关'), 'Screenreader-Ansagen: Aus');
   assert.ok(noCjk(t('开关工具箱，当前 Alt+T，点击改绑')));
@@ -51,6 +51,6 @@ test('r38 docs/changelog mirror + pattern counts honest after cut', () => {
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
   const page = read('docs/changelog.html');
   for (const item of items) assert.ok(page.includes(item.zh), 'docs mirrors: ' + item.zh.slice(0, 20));
-  assert.match(read('README.md'), /759 条.*界面词典 \+ 77 条动态模式/);
-  assert.match(read('MODULES.md'), /77 条模式规则/);
+  assert.match(read('README.md'), /346 条.*界面词典 \+ 26 条动态模式/);
+  assert.match(read('MODULES.md'), /26 条模式规则/);
 });

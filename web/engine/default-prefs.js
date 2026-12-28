@@ -44,8 +44,6 @@
       label: '脚底阴影' },
     { key: 'dayNightEnabled', tier: 'on', def: true, coerce: 'not-false',
       label: '昼夜色温' },
-    { key: 'boneStickerEnabled', tier: 'on', def: true, coerce: 'not-false',
-      label: '橘子贴纸白边（骨骼橘猫描边，设置高级里可关）' },
     { key: 'autoHotUpdate', tier: 'on', def: true, coerce: 'not-false',
       label: '空闲自动热更' },
     // ---- tier: one-click (off, one obvious toggle) ----
@@ -53,6 +51,19 @@
       label: '安静勿扰（右键菜单 / Alt+Q）' },
     { key: 'followCursorEnabled', tier: 'one-click', def: false, coerce: 'truthy',
       label: '跟随光标（设置首屏开关）' },
+    // R71 pointer-partner mode: opt-in, desktop companionship stays
+    // the default. Channel switches default ON inside partner mode
+    // and mute only their own reactions (action-system gate).
+    { key: 'pointerPartnerEnabled', tier: 'one-click', def: false, coerce: 'truthy',
+      label: '指针伙伴模式（默认关，设置首屏开关）' },
+    { key: 'partnerClickEnabled', tier: 'on', def: true, coerce: 'not-false',
+      label: '伙伴·点击拍爪' },
+    { key: 'partnerWheelEnabled', tier: 'on', def: true, coerce: 'not-false',
+      label: '伙伴·滚轮歪头' },
+    { key: 'partnerDragEnabled', tier: 'on', def: true, coerce: 'not-false',
+      label: '伙伴·拖拽演出' },
+    { key: 'partnerIdleEnabled', tier: 'on', def: true, coerce: 'not-false',
+      label: '伙伴·闲置动作' },
     { key: 'hourlyChimeEnabled', tier: 'one-click', def: false, coerce: 'truthy',
       label: '整点报时（高级偏好开关）' },
     { key: 'showToolboxPill', tier: 'one-click', def: false, coerce: 'truthy',

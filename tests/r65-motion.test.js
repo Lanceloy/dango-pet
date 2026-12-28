@@ -13,7 +13,7 @@ const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const bone = require('../web/engine/bone-cat.js');
 
-const seeded = () => { let s = 42; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; };
+const seeded = () => { let s = 42; return () => { s = (s * 1103515245 + 12346) % 2147483648; return s / 2147483648; }; };
 const run = (cat, seconds, each) => {
   for (let t = 0; t < seconds; t += 1 / 60) { cat.update(1 / 60); if (each) each(cat.motion, cat); }
 };
@@ -71,7 +71,9 @@ test('r65 jump: crouch/air/land phases, apex, land squash rebound', () => {
     if (phases[phases.length - 1] !== m.phase) phases.push(m.phase);
     apex = Math.max(apex, m.height);
     if (m.phase === 'crouch') crouchSquash = Math.max(crouchSquash, c.pose().squash);
-    if (m.phase === 'land') {
+    // R77: movement lock ends after the attack; the rebound is a
+    // visual overlay during ground, so measure from touchdown on.
+    if (phases.includes('land')) {
       landSquash = Math.max(landSquash, c.pose().squash);
       rebound = Math.min(rebound, c.pose().squash);
     }

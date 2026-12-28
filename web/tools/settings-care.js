@@ -543,7 +543,7 @@ window.PetApp = window.PetApp || {};
   // ------------------------------------------------------- backup/restore
   const PARSE_ERRORS = {
     empty: '文件是空的，选一个之前导出的备份文件试试。',
-    'too-large': '文件太大了（超过 16MB），不像团子的存档备份。',
+    'too-large': '文件太大了（超过 64MB），不像团子的存档备份。',
     'not-json': '这个文件不是 JSON，存档备份应该是导出的 .json 文件。',
     'bad-format': '这不是团子桌宠的存档备份文件。',
     'bad-version': '备份格式版本对不上，可能是更新版本导出的，先升级桌宠再恢复。',
@@ -592,7 +592,7 @@ window.PetApp = window.PetApp || {};
         Math.max(1, Math.round(text.length / 1024)) + ' KB），校验码 ' +
         backup.checksum + '。收好这个文件，换机或重装后从这里恢复。' +
         (text.length > V.MAX_BACKUP_BYTES
-          ? '注意：存档超过 16MB（多半是自定义角色图太多），恢复时会被上限拒绝，先删几个大角色再导出。' : '');
+          ? '注意：这份备份超过 16MB，恢复时会被上限拒绝。重启桌宠完成旧记录清理后再导出一次；若仍超过上限，说明存档里还有异常的大记录。' : '');
       return backup;
     }
     exportBtn.addEventListener('click', exportBackup);
@@ -602,7 +602,7 @@ window.PetApp = window.PetApp || {};
       const file = fileInput.files && fileInput.files[0];
       fileInput.value = '';
       if (!file) return;
-      if (file.size > V.MAX_BACKUP_BYTES) {
+      if (file.size > (V.MAX_BACKUP_FILE_BYTES || V.MAX_BACKUP_BYTES)) {
         msg.textContent = PARSE_ERRORS['too-large'];
         return;
       }
@@ -643,7 +643,7 @@ window.PetApp = window.PetApp || {};
         lines.push('含 ' + preview.otherKeys.length + ' 项其他记录（原样恢复）。');
       }
       if (parsed.droppedKeys.length) {
-        lines.push('已忽略 ' + parsed.droppedKeys.length + ' 项不该进备份的记录（如授权凭证）。');
+        lines.push('已忽略 ' + parsed.droppedKeys.length + ' 项已删除功能或不该进备份的旧记录。');
       }
       lines.push('恢复将写入 ' + plan.setCount + ' 项' +
         (plan.removeCount ? '，并清掉当前多出的 ' + plan.removeCount + ' 项旧记录' : '') +

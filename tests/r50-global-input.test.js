@@ -91,7 +91,7 @@ test('r50 wiring: default ON, disclosure, suppression, settings row', () => {
   const engine = read('web/engine/pet-engine.js');
   assert.match(engine, /storage\.get\('globalInputEnabled', true\) !== false/);
   assert.match(engine, /globalInputDisclosed/);
-  assert.match(engine, /永不读你按了哪个键/);
+  assert.match(read('web/engine/first-run.js'), /永不读你按了哪个键/); // R83 copy lives in first-run table
   assert.match(engine, /napping: pet\.state === 'nap'/);
   assert.match(engine, /quiet: quietMode/);
   const main = read('main.js');

@@ -13,7 +13,7 @@ const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const bone = require('../web/engine/bone-cat.js');
 
-const seeded = () => { let s = 42; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; };
+const seeded = () => { let s = 42; return () => { s = (s * 1103515245 + 12346) % 2147483648; return s / 2147483648; }; };
 const FLOOR = 374;
 const makeCat = (extra) => bone.createBoneCat(Object.assign(
   { rng: seeded(), x: 180, y: FLOOR, floorY: FLOOR, bounds: { minX: 64, maxX: 704 } }, extra || {}));

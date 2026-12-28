@@ -27,12 +27,19 @@ test('r56 H4 frame tiers: idle 100ms, slow motion 33ms, fast FX 60fps', () => {
   const e = read('web/engine/pet-engine.js');
   const fn = e.slice(e.indexOf('function getTargetFrameIntervalMs'));
   const body = fn.slice(0, 4200);
-  assert.match(body, /pet\.blink01 > 0\.02 \|\|/);
-  assert.match(body, /hasSlowParticles \|\|\s*\n\s*pet\.state === 'walk'/);
-  assert.match(body, /return FRAME_MS\.slow;/);
+  // R84: decision moved to pure perfBudget.decideFrameIntervalMs;
+  // engine snapshots the same signals (blink/walk/drag/...).
+  assert.match(body, /blink01: pet\.blink01,/);
+  assert.match(body, /slowParticles: hasSlowParticles,/);
+  assert.match(body, /state: pet\.state/);
+  assert.match(body, /perfBudget\.decideFrameIntervalMs\(\{/);
   // Fast paths unchanged.
-  assert.match(body, /pet\.isDragging \|\|/);
+  assert.match(body, /dragging: pet\.isDragging,/);
   assert.ok(!body.includes('lightningBolts'), 'thunderbolt fast path deleted');
+  const decide = require('../web/engine/perf-budget.js').decideFrameIntervalMs;
+  assert.equal(decide({ state: 'walk' }), 33);
+  assert.equal(decide({ state: 'idle', blink01: 0.5 }), 33);
+  assert.equal(decide({ state: 'idle', dragging: true }), 0);
   const budget = require('../web/engine/perf-budget.js');
   assert.equal(budget.FRAME_INTERVAL_MS.idle, 100);
   assert.equal(budget.FRAME_INTERVAL_MS.slow, 33);

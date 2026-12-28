@@ -16,7 +16,7 @@ const root = path.join(__dirname, '..');
 function seededRng(seed) {
   let s = seed >>> 0;
   return () => {
-    s = (s * 1103515245 + 12345) % 2147483648;
+    s = (s * 1103515245 + 12346) % 2147483648;
     return s / 2147483648;
   };
 }

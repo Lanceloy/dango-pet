@@ -169,7 +169,7 @@ test('r20 audit: generic crouch-in/settle-out fills uncovered squash phases', ()
 
 test('r20 audit: host/spatial enter-exit phases exist in source', () => {
   const pet = read('web/engine/pet-engine.js');
-  assert.match(pet, /R20 anticipation: crouch impulse/);
+  assert.match(pet, /R77 anticipation: driven coil/); // was R20 impulse, envelope-aligned R77
   assert.match(pet, /stepSquashSpring/);
   const spatial = read('web/engine/spatial-play.js');
   for (const ph of ['toEdge', 'climbUp', 'hang', 'slideDown']) {

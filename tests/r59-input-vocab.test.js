@@ -18,6 +18,23 @@ const expression = require('../web/engine/expression.js');
 
 function accepted(list) { return list.filter((d) => d && d.accepted); }
 
+// R74 poll contract: production polls every ~250ms while visible and
+// never while hidden; a >5s poll gap means suspended/hidden and the
+// idle clock freezes. Timeline tests therefore poll densely (250ms
+// steps) like production and surface the first decision in the span.
+function poller(v, startAt = 0) {
+  let t = startAt;
+  return (until, ctx = {}) => {
+    let first = null;
+    while (t < until) {
+      t = Math.min(until, t + 250);
+      const r = v.poll(t, ctx);
+      if (!first && r) first = r;
+    }
+    return first;
+  };
+}
+
 test('r59 vocab: middle click has its own reaction everywhere', () => {
   assert.equal(input.reactionFor({ type: 'mouse-down', button: 'middle' }), 'paw-middle');
   const v = input.createVocabEngine({ startAt: 0 });
@@ -81,44 +98,51 @@ test('r59 typing-stop: look up once after a real session, not after 2 keys', () 
 });
 
 test('r59 idle timeline: play -> lie -> sleep, any input wakes with stretch', () => {
+  // Stage spacing exceeds the 30s per-stage budget cooldown, like
+  // production (45/150/300s); compressed 10/20/30s spacing would
+  // make later stages coalesce against earlier ones (R74 dense poll).
   const v = input.createVocabEngine({
-    startAt: 0, idle: { playAfterMs: 10000, lieAfterMs: 20000, sleepAfterMs: 30000 }
+    startAt: 0, idle: { playAfterMs: 10000, lieAfterMs: 45000, sleepAfterMs: 80000 }
   });
-  assert.equal(v.poll(5000, {}), null);
-  const play = v.poll(11000, {});
+  const poll = poller(v);
+  assert.equal(poll(5000), null);
+  const play = poll(11000);
   assert.equal(play.reaction, 'idle-play');
-  assert.equal(v.poll(12000, {}), null); // stage fires once
-  const lie = v.poll(21000, {});
+  assert.equal(play.accepted, true);
+  assert.equal(poll(12000), null); // stage fires once
+  const lie = poll(46000);
   assert.equal(lie.reaction, 'idle-lie');
+  assert.equal(lie.accepted, true);
   // Input during lie: wake-stretch instead of the click reaction.
-  const wake = v.decide({ type: 'mouse-down', button: 'left', at: 22000 }, {});
+  const wake = v.decide({ type: 'mouse-down', button: 'left', at: 47000 }, {});
   assert.equal(wake.reaction, 'wake-stretch');
   assert.equal(wake.fromIdleStage, 'lie');
   assert.equal(v.idleStage, 'active');
   // Full run to sleep, then a key wakes.
-  assert.equal(v.poll(33000, {}).reaction, 'idle-play');
-  assert.equal(v.poll(43000, {}).reaction, 'idle-lie');
-  assert.equal(v.poll(53000, {}).reaction, 'idle-sleep');
-  const wake2 = v.decide({ type: 'key', at: 54000 }, {});
+  assert.equal(poll(58000).reaction, 'idle-play');
+  assert.equal(poll(93000).reaction, 'idle-lie');
+  assert.equal(poll(128000).reaction, 'idle-sleep');
+  const wake2 = v.decide({ type: 'key', at: 129000 }, {});
   assert.equal(wake2.reaction, 'wake-stretch');
   assert.equal(wake2.fromIdleStage, 'sleep');
   // Cursor movement also wakes / resets the timeline.
-  assert.equal(v.poll(65000, {}).reaction, 'idle-play');
-  assert.equal(v.poll(76000, {}).reaction, 'idle-lie');
-  const wake3 = v.noteCursor(10, 10, 77000, {});
+  assert.equal(poll(140000).reaction, 'idle-play');
+  assert.equal(poll(175000).reaction, 'idle-lie');
+  const wake3 = v.noteCursor(10, 10, 176000, {});
   assert.equal(wake3.reaction, 'wake-stretch');
-  assert.equal(v.poll(80000, {}), null);
+  assert.equal(poll(179000), null);
 });
 
 test('r59 idle timeline: suppressed stage is not consumed (menu/quiet)', () => {
   const v = input.createVocabEngine({
     startAt: 0, idle: { playAfterMs: 10000, lieAfterMs: 20000, sleepAfterMs: 30000 }
   });
-  const held = v.poll(15000, { menuOpen: true });
+  const poll = poller(v);
+  const held = poll(15000, { menuOpen: true });
   assert.equal(held.suppressed, true);
   assert.equal(held.reason, 'menuOpen');
   assert.equal(v.idleStage, 'active');
-  const after = v.poll(16000, {});
+  const after = poll(16000);
   assert.equal(after.reaction, 'idle-play');
   assert.equal(after.accepted, true);
 });
@@ -306,8 +330,9 @@ test('r68: suppressed wake does not consume idle-sleep stage', () => {
   const v = input.createVocabEngine({
     startAt: 0, idle: { playAfterMs: 10000, lieAfterMs: 20000, sleepAfterMs: 30000 }
   });
-  v.poll(11000, {}); v.poll(21000, {});
-  assert.equal(v.poll(31000, {}).reaction, 'idle-sleep');
+  const poll = poller(v);
+  poll(11000); poll(21000);
+  assert.equal(poll(31000).reaction, 'idle-sleep');
   assert.equal(v.idleStage, 'sleep');
   // Typing behind an open menu: wake suppressed, stage kept.
   const held = v.decide({ type: 'key', at: 32000 }, { menuOpen: true });

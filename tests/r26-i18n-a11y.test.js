@@ -36,16 +36,16 @@ test('r26 i18n: exact dictionary covers chrome, tabs, menus, help', () => {
     assert.notEqual(out, s, 'untranslated: ' + s);
     assert.equal(i18n.hasCjk(out.replace('中文', '')), false, 'still CJK: ' + s + ' -> ' + out);
   }
-  assert.ok(Object.keys(DICT).length >= 700, 'dictionary size'); // 761 after paid/import cut
+  assert.equal(Object.keys(DICT).length, 346, 'dictionary size'); // R81 dead purge, R83 +2 paused labels
 });
 
 test('r26 i18n: pattern rules handle interpolated strings', () => {
   const cases = [
     ['音效音量: 70%', 'SFX volume: 70%'],
     ['3 / 8 杯', '3 / 8 cups'],
-    ['已删除「小咪」', 'Deleted "小咪"'],
+    ['2 位伙伴', '2 partners'],
     ['安静勿扰：开', 'Quiet mode: On'],
-    ['跟随光标：关', 'Follow cursor: Off'],
+    ['已忽略 3 项已删除功能或不该进备份的旧记录。', 'Ignored 3 legacy record(s) from removed features or that must not enter a backup.'],
     ['屏幕阅读器播报: 开', 'Screen-reader announcements: On'],
   ];
   for (const [zh, en] of cases) {
@@ -227,12 +227,12 @@ test('r26 wiring: index/app/wardrobe/save-vault/help/changelog', () => {
   const vault = require('../web/engine/save-vault.js');
   assert.ok(vault.SAVE_KEYS.includes('ui.locale.v1'));
   assert.ok(vault.SAVE_KEYS.includes('a11y.announce.v1'));
-  assert.equal(vault.SETTINGS.length, 19);
+  assert.equal(vault.SETTINGS.length, 19); // R71 pointer-partner entry
   assert.ok(vault.searchSettings('english').some((s) => s.id === 'language'));
   assert.ok(vault.searchSettings('屏幕阅读器').some((s) => s.id === 'announce'));
   const commerce = require('../web/engine/release-info.js');
   const items = commerce.CHANGELOG[0].items;
-  assert.equal(items.length, 30); // R69 toolbox audit entry added 2026-12-28
+  assert.equal(items.length, 35); // R86 3h polish entries (R72-R85 grouped x3) 2026-12-28
   const enItem = items.find((i) => /EN 一键切换英文界面/.test(i.zh));
   assert.ok(enItem && /English interface/.test(enItem.en));
   const docs = read('docs/changelog.html');

@@ -10,7 +10,7 @@ test('flagship animation tuning params in range', () => {
   assert.match(cow, /walkHz: 9\.5/);
   assert.match(cow, /walkBobPx: 2/);
   assert.match(cow, /headLagSec: 0\.09/);
-  assert.match(read('web/engine/sprite-renderer.js'), /turn anticipation/);
+  assert.match(read('web/engine/sprite-renderer.js'), /turn compression/); // R77 envelope wording
   // R65: pixel cat deleted; bone cat under same id, walk is a bone state.
   assert.match(read('web/characters/orange-cat.js'), /id: 'pixel-cat'/);
   assert.match(read('web/characters/orange-cat.js'), /type: 'bone'/);

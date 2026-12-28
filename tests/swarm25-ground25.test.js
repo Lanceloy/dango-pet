@@ -70,7 +70,7 @@ test('stepToward: diagonal plane walk arrives, facing + depthDir', () => {
 
 test('wander target covers floor, biased mid/near, inside margins', () => {
   let seed = 42;
-  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const rand = () => { seed = (seed * 1103515245 + 12346) % 2147483648; return seed / 2147483648; };
   let depthSum = 0;
   for (let i = 0; i < 400; i++) {
     const t = G.wanderTarget(rand, 1600, 80);

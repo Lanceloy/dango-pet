@@ -60,7 +60,7 @@ test('cut: paid / self-use / import modules and assets are deleted', () => {
   }
 });
 
-test('cut: legacy save with pro/license/custom/pack keys backs up safely', () => {
+test('cut: legacy save with pro/license/custom/pack keys backs up safely (R81 purge)', () => {
   const V = require('../web/engine/save-vault.js');
   const legacy = {
     characterId: 'lilith-succubus',
@@ -80,7 +80,8 @@ test('cut: legacy save with pro/license/custom/pack keys backs up safely', () =>
   const preview = V.previewBackup(parsed.backup);
   assert.equal(preview.characterId, 'lilith-succubus', 'preview keeps legacy id for display');
   for (const k of ['pro', 'customCharacters', 'petPacks.v1', 'showHiddenChars']) {
-    assert.ok(backup.otherKeys.includes(k), k + ' kept inert as other key');
+    assert.ok(!backup.otherKeys.includes(k) && !(k in backup.data),
+      k + ' purged as legacy dead key (R81)');
   }
   // Restore planning must not throw and must never touch license.
   const plan = V.planRestore(parsed.backup, { characterId: 'cowboy-panda', license: { token: 'keep' } });

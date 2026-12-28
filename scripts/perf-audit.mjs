@@ -10,7 +10,10 @@
 //      `node --expose-gc scripts/perf-audit.mjs` for a forced-GC reading,
 //      without it the number is an upper bound including uncollected junk;
 //   4. the bounded-structure inventory (caps that keep a weeks-long run
-//      from growing): particles, caches, health log, log file.
+//      from growing): particles, caches, health log, log file;
+//   5. R84 idle contract: payload ceilings, frame-tier matrix,
+//      cursor-poll floors + still-cursor dedup, dirty-rect fraction
+//      (all deterministic gates; heap gates only under --expose-gc).
 //
 // Usage: node scripts/perf-audit.mjs [--json]
 // Exit code is non-zero only when a perf-budget ceiling is breached.
@@ -38,6 +41,13 @@ function avgMs(n, fn) {
   return Number(process.hrtime.bigint() - t0) / 1e6 / n;
 }
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
+let breached = false;
+// Min-of-batches average: filters GC/OS spikes on shared CI (R84).
+function minBatchAvgMs(batches, n, fn) {
+  let best = Infinity;
+  for (let b = 0; b < batches; b++) best = Math.min(best, avgMs(n, fn));
+  return best;
+}
 
 // ---------------------------------------------------------- startup size
 const indexHtml = readFileSync(join(ROOT, 'web/index.html'), 'utf8');
@@ -65,6 +75,13 @@ for (let trial = 0; trial < 5; trial++) {
 compileRuns.sort((a, b) => a - b);
 const compileMedianMs = round(compileRuns[2], 1);
 
+// R84 payload gates: bytes deterministic (hard), compile cap ~6x.
+const payloadWithin =
+  totalBytes <= budget.PAYLOAD_BUDGET.rawBytes &&
+  gzipBytes <= budget.PAYLOAD_BUDGET.gzipBytes &&
+  compileMedianMs <= budget.PAYLOAD_BUDGET.compileMedianMs;
+if (!payloadWithin) breached = true;
+
 // ------------------------------------------------------------- tick costs
 const BE = require(join(ROOT, 'web/engine/behavior-engine.js'));
 const BEHAVIORS = require(join(ROOT, 'web/data/behaviors-base.js'));
@@ -89,13 +106,15 @@ const cond = { all: [
 ] };
 const director = AD.createActionDirector();
 
+const boneCat = require(join(ROOT, 'web/engine/bone-cat.js')).createBoneCat();
 const ticks = {
   behaviorDecide: avgMs(5000, (i) => eng.tick(snap, 1000000 + i * 1000)),
   dslEvaluate: avgMs(20000, () => DSL.evaluate(cond, snap)),
-  directorTick: avgMs(5000, () => director.tick(0.033, {}))
+  directorTick: avgMs(5000, () => director.tick(0.033, {})),
+  // R84: skeletal-cat idle update at the calm tier cadence.
+  boneIdleTick: minBatchAvgMs(5, 5000, () => boneCat.update(1 / 15))
 };
 const tickReport = {};
-let breached = false;
 for (const [name, avg] of Object.entries(ticks)) {
   const within = budget.withinTickBudget(name, avg);
   if (!within) breached = true;
@@ -104,7 +123,7 @@ for (const [name, avg] of Object.entries(ticks)) {
 
 // ------------------------------------------------- long-run retained heap
 for (let i = 0; i < 2000; i++) { nowMs += 33; director.tick(0.033, {}); }
-if (global.gc) global.gc();
+if (global.gc) { global.gc(); global.gc(); }
 const heapBefore = process.memoryUsage().heapUsed;
 const LONG_TICKS = 100000;
 for (let i = 0; i < LONG_TICKS; i++) {
@@ -112,12 +131,48 @@ for (let i = 0; i < LONG_TICKS; i++) {
   director.tick(0.033, {});
   if (i % 10 === 0) eng.tick(snap, nowMs);
 }
-if (global.gc) global.gc();
+if (global.gc) { global.gc(); global.gc(); }
 const heapGrowthBytes = process.memoryUsage().heapUsed - heapBefore;
 // Budget is stated per 10k ticks; scale linearly for the 100k run.
+// R84: without forced GC the reading is uncollected garbage (V8
+// nursery alone can hold several MB), so the gate only binds when
+// global.gc exists; otherwise it is reported as an upper bound.
 const heapBudgetBytes = budget.MEMORY_BUDGET.heapGrowthBytesPer10kTicks * (LONG_TICKS / 10000);
 const heapWithin = heapGrowthBytes <= heapBudgetBytes;
-if (!heapWithin) breached = true;
+if (!heapWithin && global.gc) breached = true;
+
+// ------------------------------------------------- R84 idle contract
+// Deterministic gates: frame-tier matrix, cursor-poll floors +
+// still-cursor dedup, dirty-rect area fraction. No timing involved.
+const decide = budget.decideFrameIntervalMs;
+const ceil = budget.IDLE_FRAME_CEILING_MS;
+const frameMatrix = {
+  boneIdle: decide({ boneChar: true, state: 'idle' }),
+  boneMicro: decide({ boneChar: true, state: 'idle', boneMicro: true }),
+  pandaIdle: decide({ state: 'idle' }),
+  nap: decide({ boneChar: true, state: 'nap' }),
+  walk: decide({ boneChar: true, state: 'walk' }),
+  active: decide({ boneChar: true, state: 'idle', dragging: true })
+};
+const frameWithin =
+  frameMatrix.boneIdle <= ceil.boneIdle &&
+  frameMatrix.boneMicro <= ceil.walk &&
+  frameMatrix.pandaIdle <= ceil.pandaIdle &&
+  frameMatrix.nap <= ceil.nap &&
+  frameMatrix.walk <= ceil.walk &&
+  frameMatrix.active === 0;
+if (!frameWithin) breached = true;
+
+const cursorFollow = require(join(ROOT, 'web/engine/cursor-follow.js'));
+const pollWithin = Object.entries(budget.CURSOR_POLL_FLOOR_MS)
+  .every(([k, floor]) => cursorFollow.CONFIG[k] >= floor);
+const stillDedup = cursorFollow.shouldSendCursor(
+  { x: 100, y: 100, inside: true }, { x: 100, y: 100, inside: true }) === false;
+if (!pollWithin || !stillDedup) breached = true;
+
+const dirtyFraction = budget.dirtyRectFraction(160, 1920, 1080);
+const dirtyWithin = dirtyFraction <= budget.DIRTY_RECT_FRACTION_CAP;
+if (!dirtyWithin) breached = true;
 
 // ------------------------------------------------------- bounded inventory
 const caps = {
@@ -134,6 +189,12 @@ const report = {
     gzipBytes,
     compileMedianMs,
     biggest: biggest.slice(0, 5)
+  },
+  payloadWithin,
+  idleContract: {
+    frameMatrix, frameWithin,
+    pollWithin, stillDedup,
+    dirtyFraction: round(dirtyFraction, 4), dirtyWithin
   },
   ticks: tickReport,
   longRun: {
@@ -163,6 +224,11 @@ if (jsonOut) {
     `${report.longRun.heapGrowthMB}MB / budget ${report.longRun.heapBudgetMB}MB ` +
     `(${report.longRun.forcedGc ? 'forced GC' : 'no --expose-gc, upper bound'}) ` +
     `${heapWithin ? 'OK' : 'BREACH'}`);
+  console.log(`idle contract: bone idle ${frameMatrix.boneIdle}ms, panda idle ${frameMatrix.pandaIdle}ms, ` +
+    `nap ${frameMatrix.nap}ms, walk ${frameMatrix.walk}ms ${frameWithin ? 'OK' : 'BREACH'}; ` +
+    `cursor poll floors ${pollWithin && stillDedup ? 'OK' : 'BREACH'}; ` +
+    `dirty rect ${(dirtyFraction * 100).toFixed(1)}% of 1080p ${dirtyWithin ? 'OK' : 'BREACH'}; ` +
+    `payload ${payloadWithin ? 'OK' : 'BREACH'}`);
   console.log(`caps: fx particles ${caps.particleCaps.fx}, health entries ${caps.healthLog.entries}, ` +
     `auto-reload ${caps.recovery.maxReloads}/${caps.recovery.windowMs / 60000}min`);
   console.log(report.ok ? 'perf-audit: OK' : 'perf-audit: BUDGET BREACH');

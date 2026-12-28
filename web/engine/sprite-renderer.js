@@ -10,17 +10,39 @@ window.PetApp = window.PetApp || {};
   const offCanvas = document.createElement('canvas');
   const offCtx = offCanvas.getContext('2d');
   let lastTintKey = '';
-  // ANIM 2026-12-26: turn anticipation (compress+settle 140ms, easeOutBack)
-  const turnState = { dir: 1, start: -1 };
+  // R77 turn compression (VISUAL-SYSTEM §6.2, both characters):
+  // 140ms total, compression peak x0.78 at 45ms reached by easeInQuad
+  // (was: snapped to 0.78 in the flip frame), easeOutBack release,
+  // visual facing swaps at the narrowest frame, retrigger on折返
+  // continues from the current compression. Mirrors
+  // visual-system.turnEnvelope / bone-cat turnEnvelopeAt.
+  const turnState = { dir: 1, visualDir: 1, start: -1, from: 0 };
+  function turnEnvelope(t) {
+    if (!(t > 0) || t >= 0.14) return 0;
+    if (t < 0.045) { const u = t / 0.045; return u * u; }
+    const p = (t - 0.045) / 0.095, q = p - 1;
+    return 1 - (1 + 2.2 * q * q * q + 1.2 * q * q);
+  }
   function turnScale(pet, reducedMotion) {
-    if (reducedMotion || !pet) return { x: 1, y: 1 };
+    if (!pet) return { x: 1, y: 1, dir: 1 };
     const dir = pet.dir === -1 ? -1 : 1;
     const now = pet.animTime || 0;
-    if (dir !== turnState.dir) { turnState.dir = dir; turnState.start = now; }
-    const p = turnState.start < 0 ? 1 : Math.min(1, (now - turnState.start) / 0.14);
-    if (p >= 1) return { x: 1, y: 1 };
-    const e = 1 + 2.2 * Math.pow(p - 1, 3) + 1.2 * Math.pow(p - 1, 2); // easeOutBack-ish
-    return { x: 0.78 + 0.22 * Math.min(1, e), y: 0.94 + 0.06 * Math.min(1, e) }; // y never >1: stretch cap safe
+    if (reducedMotion) {
+      turnState.dir = dir; turnState.visualDir = dir; turnState.start = -1;
+      return { x: 1, y: 1, dir };
+    }
+    if (dir !== turnState.dir) {
+      const cur = turnState.start < 0 ? 0
+        : turnState.from + (1 - turnState.from) * turnEnvelope(now - turnState.start);
+      turnState.from = Math.max(0, Math.min(1, cur));
+      turnState.dir = dir;
+      turnState.start = now;
+    }
+    const t = turnState.start < 0 ? 1 : now - turnState.start;
+    if (t >= 0.045) turnState.visualDir = turnState.dir;
+    if (t >= 0.14) return { x: 1, y: 1, dir: turnState.visualDir };
+    const e = turnState.from + (1 - turnState.from) * turnEnvelope(t);
+    return { x: 1 - 0.22 * e, y: 1 - 0.06 * Math.max(0, e), dir: turnState.visualDir };
   }
 
 
@@ -28,6 +50,19 @@ window.PetApp = window.PetApp || {};
   // (update/chase/yarn); the renderer only draws. A cached fallback
   // instance covers thumbnails / callers without an engine cat.
   let boneThumbCat = null;
+  // R70 unified finish: one mode switch drives both companions.
+  // Cat edge comes from visual-system mapping (storybook=ink edge,
+  // sticker=white die-cut, off=none); panda handled by storybook-finish.
+  // totalScale = userScale x depthScale at draw time; the border
+  // law (R78) needs it to hold the screen-px floor/cap. Omitted =
+  // nominal scale 1 (visual-system guards invalid values).
+  function catEdgeOpts(totalScale) {
+    const vs = window.PetApp.visualSystem;
+    const fin = window.PetApp.storybookFinish;
+    if (!vs || !fin) return {};
+    const edge = vs.catEdgeFor(fin.currentMode(), totalScale);
+    return { sticker: edge.enabled, stickerWidth: edge.width, stickerColor: edge.color };
+  }
   function fallbackBoneCat() {
     if (!boneThumbCat && window.PetApp.boneCat) {
       boneThumbCat = window.PetApp.boneCat.createBoneCat();
@@ -73,7 +108,7 @@ window.PetApp = window.PetApp || {};
         if (!cat) return false;
         const scale = Math.min(W, H) / 210;
         ctx.imageSmoothingEnabled = true;
-        cat.draw(ctx, W / 2, H - 3, scale, { shadow: false });
+        cat.draw(ctx, W / 2, H - 3, scale, Object.assign({ shadow: false }, catEdgeOpts(scale / 0.8)));
         return true;
       }
       if (typeof charDef.draw === 'function') {
@@ -95,7 +130,12 @@ window.PetApp = window.PetApp || {};
         const dh = Math.round(grid * scale);
         const tdx = Math.round((W - dw) / 2);
         const tdy = Math.round((H - dh) / 2);
-        ctx.drawImage(tmp, tdx, tdy, dw, dh);
+        // R70: thumbnail follows the same unified finish as the stage.
+        if (window.PetApp.storybookFinish) {
+          window.PetApp.storybookFinish.drawFinishedCanvas(ctx, tmp, tdx, tdy, dw, dh);
+        } else {
+          ctx.drawImage(tmp, tdx, tdy, dw, dh);
+        }
         return true;
       }
       return false;
@@ -116,10 +156,21 @@ window.PetApp = window.PetApp || {};
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         if (options.boneMotion) {
-          cat.drawMotion(ctx, scale, { shadow: false });
+          cat.drawMotion(ctx, scale, Object.assign({ shadow: false }, catEdgeOpts(userScale)));
         } else {
           const groundY = pet.y + Math.round((charDef.groundOffset || 4) * userScale);
-          cat.draw(ctx, pet.x, groundY, scale, { facing: pet.dir, shadow: false });
+          // R79: non-chase turns play the same 140ms compression as
+          // chase — draw the cat visualFacing/turn scales (engine
+          // feeds pet.dir via setFacing), never pet.dir directly.
+          // The fallback thumbnail cat has no engine feed, so it
+          // keeps the plain pet.dir facing.
+          const m = options.boneCat ? cat.motion : null;
+          cat.draw(ctx, pet.x, groundY, scale, Object.assign({
+            facing: m ? m.visualFacing : pet.dir,
+            turnScaleX: m ? m.turnScaleX : 1,
+            turnScaleY: m ? m.turnScaleY : 1,
+            shadow: false
+          }, catEdgeOpts(userScale)));
         }
         ctx.restore();
         return;
@@ -141,7 +192,7 @@ window.PetApp = window.PetApp || {};
         const ts = turnScale(pet, options.reducedMotion);
         // R51 squash deadzone: near-1 residue snaps to 1 (idle blits 1:1).
         const qSq = (v) => (Math.abs(v - 1) < 0.012 ? 1 : v);
-        ctx.scale(pet.dir * qSq(pet.squashX) * qSq(ts.x), qSq(pet.squashY) * qSq(ts.y));
+        ctx.scale(ts.dir * qSq(pet.squashX) * qSq(ts.x), qSq(pet.squashY) * qSq(ts.y));
         ctx.imageSmoothingEnabled = false;
 
         const grid = charDef.gridSize || 40;

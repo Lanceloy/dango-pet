@@ -8,8 +8,9 @@
  *     translucent watercolor wash (warm light top-left, cool shade
  *     bottom-right) + deterministic paper grain, all clipped to the
  *     sprite alpha so recognition shapes never move.
- *   - sticker:   the same, plus a wider cream-white die-cut border
- *     outside the ink line (optional, wardrobe preference).
+ *   - sticker:   for the panda identical to storybook (no outer edge,
+ *     Lance R70); the white die-cut border is the cat's signature and
+ *     is applied by bone-cat via visual-system finish mapping.
  *   - off:       plain sprite, byte-for-byte the old draw.
  *
  * Hosts stay line-neutral (god-file ceilings): sprite-renderer swaps
@@ -48,6 +49,17 @@
     grainAlpha: 0.03,
     dilationSteps: 12
   });
+
+  // Ink radius in sprite px. The 1px floor is the panda half of
+  // the R78 far-detail law: at far depth the sprite is ~42-83px
+  // and a purely proportional radius (0.7-1.3px) would grey out
+  // and break the silhouette; the floor keeps one solid stamp
+  // ring. (The 1.6% ratio itself is §3.1's separate item.)
+  function inkRadiusAt(longSide) {
+    var side = Number(longSide);
+    if (!Number.isFinite(side) || side <= 0) return 1;
+    return Math.max(1, side * SPEC.inkRadiusRatio);
+  }
 
   function normalizeMode(value) {
     return MODES.indexOf(value) >= 0 ? value : 'storybook';
@@ -196,8 +208,11 @@
   function applyFinish(src, w, h, mode) {
     var m = normalizeMode(mode);
     var longSide = Math.max(w, h);
-    var inkR = Math.max(1, longSide * SPEC.inkRadiusRatio);
-    var stickerR = m === 'sticker' ? Math.max(inkR + 1, longSide * SPEC.stickerRadiusRatio) : 0;
+    var inkR = inkRadiusAt(longSide);
+    // R70: sticker mode's white die-cut edge belongs to the cat only;
+    // the panda never receives an outer edge (Lance decision), so for
+    // this procedural sprite sticker == storybook ink+wash.
+    var stickerR = 0;
     var pad = Math.ceil(Math.max(inkR, stickerR)) + 1;
     var ow = w + pad * 2;
     var oh = h + pad * 2;
@@ -285,6 +300,7 @@
     nextMode: nextMode,
     dilationOffsets: dilationOffsets,
     grainPoints: grainPoints,
+    inkRadiusAt: inkRadiusAt,
     currentMode: currentMode,
     setMode: setMode,
     applyFinish: applyFinish,

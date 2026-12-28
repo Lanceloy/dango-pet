@@ -73,7 +73,7 @@
     }
     var heightAbove = 0;
     if (jumpT >= 0) {
-      heightAbove = G.jumpHeightAt(jumpT, 150 * G.scaleAt(pet.depth));
+      heightAbove = G.jumpHeightAt(jumpT, G.jumpPhysicsAt(pet.depth, 1).apexPx);
       if (!params.get('jump')) { jumpT += dt / 0.72; if (jumpT > 1) jumpT = -1; }
     }
     ctx.clearRect(0, 0, cv.width, cv.height);

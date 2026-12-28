@@ -52,9 +52,16 @@ test('r60 migration: stored settings always win, nothing rewritten', () => {
     globalInputEnabled: false, volumeReactEnabled: false,
     quietMode: true, followCursorEnabled: true, hourlyChimeEnabled: true,
     showShadow: false, dayNightEnabled: false, autoHotUpdate: false,
-    showToolboxPill: true, boneStickerEnabled: false
+    showToolboxPill: true
   };
-  assert.deepEqual(defaults.resolvePrefs(freshGet(old)), old);
+  // R71: partner prefs are new keys — absent in the old save they
+  // resolve to tier defaults (partner off, channels on), stored
+  // values above still win untouched.
+  assert.deepEqual(defaults.resolvePrefs(freshGet(old)), Object.assign({}, old, {
+    pointerPartnerEnabled: false, partnerClickEnabled: true,
+    partnerWheelEnabled: true, partnerDragEnabled: true,
+    partnerIdleEnabled: true
+  }));
   // Old save that never touched the flipped default: absent key
   // takes the new tier default (that is the point of the flip),
   // while its other explicit settings survive untouched.

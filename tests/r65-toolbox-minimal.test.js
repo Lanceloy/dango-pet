@@ -80,7 +80,7 @@ test('r65 deleted modules: files gone, no references in index/app', () => {
   }
 });
 
-test('r65 old save: deleted keys kept as unknown, preview/restore safe', () => {
+test('r65 old save: deleted keys purged (R81), preview/restore safe', () => {
   const V = require('../web/engine/save-vault.js');
   const snap = {
     quietMode: true, characterId: 'cowboy-panda',
@@ -92,10 +92,12 @@ test('r65 old save: deleted keys kept as unknown, preview/restore safe', () => {
   const preview = V.previewBackup(backup);
   assert.equal(preview.stars, null);
   for (const k of ['town.wallet', 'duo.state.v1', 'statusHook.config']) {
-    assert.ok(preview.otherKeys.includes(k), k + ' reported as other');
+    assert.ok(!preview.otherKeys.includes(k), k + ' purged, not other (R81)');
+    assert.ok(!(k in backup.data), k + ' excluded from backup');
   }
-  const plan = V.planRestore(backup, { quietMode: false, scale: 1.5 });
-  assert.equal(plan.set['town.wallet'].stars, 432, 'unknown keys restored as-is');
+  const plan = V.planRestore(backup, { quietMode: false, scale: 1.5, 'town.wallet': { stars: 1 } });
+  assert.ok(!('town.wallet' in plan.set), 'dead keys never restored');
+  assert.deepEqual(plan.purgeLegacy, ['town.wallet'], 'current dead keys purge on restore');
   assert.equal(plan.set.quietMode, true);
   // Usage bookkeeping drops deleted tool ids instead of crashing.
   const fr = require('../web/engine/first-run.js');

@@ -127,6 +127,56 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem R83 staged signing: sign when a key is provided via environment
+rem (DANGO_SIGNING_KEY_PEM secret or DANGO_SIGNING_KEY_FILE outside the
+rem repo). If shell-config already requires signed manifests, an
+rem unsigned publish would pin every enforcing EXE to its local
+rem bundle, so abort instead. Otherwise unsigned publish needs an
+rem explicit acknowledgement (or DANGO_ALLOW_UNSIGNED=1).
+set "SIGN_DONE="
+if defined DANGO_SIGNING_KEY_FILE (
+  node scripts\sign-manifest.mjs --root web --key-file "!DANGO_SIGNING_KEY_FILE!"
+  if errorlevel 1 goto :sign_fail
+  set "SIGN_DONE=1"
+) else if defined DANGO_SIGNING_KEY_PEM (
+  node scripts\sign-manifest.mjs --root web
+  if errorlevel 1 goto :sign_fail
+  set "SIGN_DONE=1"
+)
+if defined SIGN_DONE (
+  if defined DANGO_SIGNING_PUBLIC_KEY_FILE (
+    node scripts\sign-manifest.mjs --root web --verify --public-key-file "!DANGO_SIGNING_PUBLIC_KEY_FILE!"
+    if errorlevel 1 goto :sign_fail
+  )
+  echo [Signing] Manifest signed.
+) else (
+  findstr /C:"\"requireSignedManifest\": true" shell-config.json >nul 2>&1
+  if not errorlevel 1 (
+    echo [Error] shell-config requires signed manifests but no signing key is set.
+    echo         Set DANGO_SIGNING_KEY_PEM or DANGO_SIGNING_KEY_FILE, then re-run.
+    if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
+    pause
+    exit /b 1
+  )
+  echo [Warning] Publishing UNSIGNED manifest ^(signing not yet enforced^).
+  if not "!DANGO_ALLOW_UNSIGNED!"=="1" (
+    set /p unsigned_ok=Type Y to publish unsigned, anything else cancels:
+    if /i not "!unsigned_ok!"=="Y" (
+      echo Publish cancelled.
+      if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
+      pause
+      exit /b 0
+    )
+  )
+)
+goto :sign_ok
+:sign_fail
+echo [Error] Manifest signing/verification failed. Publish aborted.
+if exist "!COMMIT_MSG_FILE!" del /q "!COMMIT_MSG_FILE!" >nul 2>&1
+pause
+exit /b 1
+:sign_ok
+
 echo.
 echo [5/6] Staging everything (git add -A) and previewing changes...
 git add -A

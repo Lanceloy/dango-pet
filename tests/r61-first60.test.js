@@ -34,7 +34,7 @@ test('r61 hook failure copy: plain, pet keeps company', () => {
 test('r61 copy: disclosure verbatim, autostart one-liner', () => {
   const bubble = FR.FIRST60_COPY.hookDisclosure.zh;
   assert.match(bubble, /永不读你按了哪个键/);
-  assert.match(bubble, /本地处理。设置里可关。/);
+  assert.match(bubble, /本地处理。设置里可关；/);
   assert.match(read('web/engine/pet-engine.js'), /first60Copy\(key, locale\)/,
     'engine reads the same copy table');
   assert.match(FR.FIRST60_COPY.autostartInvite.zh, /开机自启/);

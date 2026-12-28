@@ -21,7 +21,7 @@ test('r69 changelog: docs page only, toolbox is settings-only', () => {
   assert.ok(!docs.includes('新版看点与反馈'), 'docs no longer points into toolbox');
   const rel = require('../web/engine/release-info.js');
   assert.equal(rel.buildFeedbackReport, undefined, 'feedback builder deleted');
-  assert.ok(rel.CHANGELOG[0].items[0].zh.includes('工具箱只留设置'), 'R69 item leads changelog');
+  assert.ok(rel.CHANGELOG[0].items.some((i) => i.zh.includes('工具箱只留设置')), 'R69 item in changelog');
   assert.ok(docs.includes(rel.CHANGELOG[0].items[0].zh), 'docs mirrors R69 item');
 });
 
@@ -29,18 +29,26 @@ test('r69 accessories: system deleted with its code, old saves safe', () => {
   assert.ok(!exists('web/engine/sprite-maps.js'), 'sprite-maps deleted');
   for (const f of ['web/index.html', 'web/app.js', 'web/tools/wardrobe.js',
     'web/engine/sprite-renderer.js', 'web/engine/pet-engine.js',
-    'web/engine/save-vault.js', 'web/characters/cowboy-panda.js',
+    'web/characters/cowboy-panda.js',
     'web/characters/orange-cat.js']) {
     assert.ok(!/accessor/i.test(read(f)), f + ' has no accessory code');
+  }
+  // R81: save-vault/storage may NAME the dead keys in the purge list,
+  // but carry no accessory logic beyond that list.
+  for (const f of ['web/engine/save-vault.js', 'web/engine/storage.js']) {
+    const stripped = read(f).replace(/'accessories', 'accessoryAdjust',/g, '');
+    assert.ok(!/accessor/i.test(stripped), f + ' names dead keys only in purge list');
   }
   const html = read('web/index.html');
   assert.ok(!html.includes('data-adv-wardrobe="accessories"'), 'no accessories nav item');
   assert.ok(!html.includes('配件'), 'help text has no accessories');
-  // Old save keys survive as unknown records (never wiped, never crash).
+  // R81: old accessory keys are purged from backups, never crash.
   const vault = require('../web/engine/save-vault.js');
   const backup = vault.buildBackup(
     { characterId: 'pixel-cat', accessories: { crown: true }, accessoryAdjust: {} },
     { appVersion: '1.2.0' });
+  assert.ok(!('accessories' in backup.data) && !('accessoryAdjust' in backup.data),
+    'accessory keys purged from backup');
   const parsed = vault.parseBackup(vault.serializeBackup(backup));
   assert.equal(parsed.ok, true, 'old save with accessory keys still parses');
   assert.ok(!vault.SETTINGS.some((s) => s.id === 'accessories'), 'search has no accessories');

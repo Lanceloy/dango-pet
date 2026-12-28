@@ -25,6 +25,39 @@
   function createHotUpdate(host) {
     // === Cloud Hot-Update Silent Auto-Poller & Banner ===
     const IS_REMOTE_HTTP = host.window.location && /^https?:$/i.test(host.window.location.protocol);
+    // R85: in the desktop shell the remote bundle is served from
+    // hash-verified in-memory bytes (dango-bundle://), not the HTTPS
+    // origin, so location.protocol is no longer https and a relative
+    // version.json fetch would hit the bundle store. The shell
+    // probes the manifest instead (getRemoteVersionInfo IPC). Older
+    // shells lack the bridge and keep the https relative-fetch path;
+    // the plain web build is unchanged.
+    let shellSupportPromise = null;
+    let shellManifestProbe = false;
+    function resolveShellSupport() {
+      if (IS_REMOTE_HTTP) return Promise.resolve(true);
+      if (!host.isElectron || !host.window.desktopPet
+          || typeof host.window.desktopPet.getShellInfo !== 'function'
+          || typeof host.window.desktopPet.getRemoteVersionInfo !== 'function') {
+        return Promise.resolve(false);
+      }
+      if (!shellSupportPromise) {
+        shellSupportPromise = host.window.desktopPet.getShellInfo()
+          .then((info) => {
+            if (info && info.hasRemote) {
+              shellManifestProbe = true;
+              if (!updateState.supported) {
+                updateState.supported = true;
+                emitUpdateChange();
+              }
+              return true;
+            }
+            return false;
+          })
+          .catch(() => false);
+      }
+      return shellSupportPromise;
+    }
     const UPDATE_POLL_INTERVAL_MS = 30 * 60 * 1000; // 每 30 分钟后台静默检测一次
     const UPDATE_IDLE_CHECK_MS = 8000;
     const UPDATE_FETCH_TIMEOUT_MS = 8000;
@@ -125,7 +158,22 @@
     }
 
     async function fetchRemoteVersion() {
-      if (!IS_REMOTE_HTTP) return null;
+      if (!IS_REMOTE_HTTP) {
+        // R85 shell probe (see resolveShellSupport). Returns the same
+        // shape as the relative fetch below; null when unsupported or
+        // the shell could not reach/parse the manifest.
+        if (!(await resolveShellSupport()) || !shellManifestProbe) return null;
+        const info = await host.window.desktopPet.getRemoteVersionInfo();
+        if (!info || !info.version) return null;
+        return {
+          version: String(info.version).trim(),
+          note: String(info.note || '').trim(),
+          updatedAt: '',
+          minShellVersion: (typeof info.minShellVersion === 'string' && info.minShellVersion.trim())
+            ? info.minShellVersion.trim()
+            : null
+        };
+      }
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), UPDATE_FETCH_TIMEOUT_MS) : null;
       try {
@@ -154,7 +202,7 @@
     }
 
     async function checkForUpdate(manual = false) {
-      if (!IS_REMOTE_HTTP) {
+      if (!IS_REMOTE_HTTP && !(await resolveShellSupport())) {
         if (manual && host.isElectron && host.window.desktopPet && typeof host.window.desktopPet.reloadApp === 'function') {
           host.window.desktopPet.reloadApp();
         }
@@ -251,8 +299,23 @@
     };
 
     function startAutoUpdatePoller() {
-      if (!IS_REMOTE_HTTP || pollerStarted) return;
+      if (pollerStarted) return;
+      if (!IS_REMOTE_HTTP) {
+        // R85: desktop shell serving verified bytes off-origin —
+        // start polling once the shell confirms a remote channel.
+        pollerStarted = true;
+        resolveShellSupport().then((ok) => {
+          if (!pollerStarted) return; // stopped while resolving
+          if (!ok) { pollerStarted = false; return; }
+          beginPolling();
+        });
+        return;
+      }
       pollerStarted = true;
+      beginPolling();
+    }
+
+    function beginPolling() {
       pollerInitTimer = setTimeout(() => { checkForUpdate(false); }, 4000);
       pollerMainInterval = setInterval(() => { checkForUpdate(false); }, UPDATE_POLL_INTERVAL_MS);
       pollerIdleInterval = setInterval(() => {

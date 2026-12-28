@@ -137,6 +137,11 @@
     var windowMs = (opts && opts.windowMs) || 3000;
     var stamps = [];
     function prune(now) {
+      // R74 clock-skew guard: stamps from a pre-skew clock sit in the
+      // future and would inflate the rate until the clock catches up.
+      if (stamps.length && stamps[stamps.length - 1] > now) {
+        stamps = stamps.filter(function (s) { return s <= now; });
+      }
       while (stamps.length && now - stamps[0] > windowMs) stamps.shift();
     }
     return {
@@ -204,6 +209,7 @@
         var dt = at - last.at;
         var dx = x - last.x, dy = y - last.y;
         var len = Math.hypot(dx, dy);
+        if (dt < 0) { reset(); last = { x: x, y: y, at: at }; return null; } // R74 clock skew
         if (dt < 4) return null;                 // coalesce sub-frame noise
         if (dt > 250) { reset(); last = { x: x, y: y, at: at }; return null; }
         last = { x: x, y: y, at: at };
@@ -263,8 +269,16 @@
         at = nowOf(at);
         var lane = cooldownLane(reaction);
         var cd = cooldowns[reaction] || 200;
+        // R74 clock-skew guard: a future last-accepted would otherwise
+        // read as a negative elapsed and block the lane for the skew.
+        if (lastAccepted[lane] !== undefined && at < lastAccepted[lane]) {
+          delete lastAccepted[lane];
+        }
         if (lastAccepted[lane] !== undefined && at - lastAccepted[lane] < cd) {
           return { accepted: false, reason: 'cooldown' };
+        }
+        if (acceptedStamps.length && acceptedStamps[acceptedStamps.length - 1] > at) {
+          acceptedStamps = acceptedStamps.filter(function (s) { return s <= at; });
         }
         while (acceptedStamps.length && at - acceptedStamps[0] > windowMs) acceptedStamps.shift();
         if (acceptedStamps.length >= maxPerWindow) {
@@ -328,25 +342,57 @@
     lieAfterMs: 150000,    // medium idle: lies down （趴卧）
     sleepAfterMs: 300000   // long idle: sleeps + Zz
   };
+  // R74 hidden/suspend freeze: poll() is called every ~250ms while the
+  // window is visible and never while hidden (loop cancelled, input
+  // discarded), so a poll gap far beyond the nominal cadence means the
+  // pet was not on screen (tray hide / lock / OS sleep / background
+  // tab / long jank). That span must not count as idle: every other
+  // idle consumer accumulates frame dt and already freezes while
+  // hidden; the wall-clock timeline was the outlier that jumped
+  // straight to idle-sleep on return. 5s is 20x the poll cadence and
+  // 25x the 5fps nap frame, so visible jank never trips it, and a
+  // sub-5s hide counting as idle is negligible. No visibilitychange
+  // wiring needed: hidden stops both poll and decide together, and
+  // poll-gap also covers OS sleep where no visibility event fires.
+  // Deliberately NOT recording activity while hidden (privacy: a
+  // hidden pet must not process global input; the click/keypress that
+  // hid it already reset the timeline, so the marginal gain is nil).
+  var SUSPEND_GAP_MS = 5000;
+  var RESUME_GRACE_MS = 1200; // no idle stage fires in the first
+  // moments after reappearing, even if one was due (suppressed) pre-hide.
   function createVocabEngine(opts) {
     var o = opts || {};
     var idleCfg = Object.assign({}, IDLE_DEFAULTS, o.idle || {});
     var typingStopMs = o.typingStopMs || 1400;   // silence after a session
+    // R74 freshness ceiling: typing-stop is a look-up gesture tied to
+    // the session that just ended. Silence beyond this (short hide
+    // under the suspend threshold, long menu suppression) expires the
+    // session instead of firing a stale look-up on return. Normal
+    // visible polls fire at 1400-1650ms, well inside the ceiling.
+    var typingStopMaxSilenceMs = o.typingStopMaxSilenceMs || (typingStopMs + 1600);
+    var suspendGapMs = o.suspendGapMs || SUSPEND_GAP_MS;
+    var resumeGraceMs = o.resumeGraceMs !== undefined ? o.resumeGraceMs : RESUME_GRACE_MS;
     var typingSessionMinKeys = o.typingSessionMinKeys || 6;
     var rhythm = createRhythm({ windowMs: 3000 });
     var shake = createShakeDetector(o.shake);
     var budget = createBudget(o.budget);
 
     var lastInputAt = nowOf(o.startAt);
+    var lastPollAt = lastInputAt; // R74 suspend-gap detection
+    var resumeGraceUntil = -Infinity; // -Infinity sentinel: 0 breaks after clock skew to negative time
     var idleStage = 'active'; // active|play|lie|sleep
     var typing = { sessionKeys: 0, lastKeyAt: -Infinity, stopFired: true, franticSince: 0 };
     var clickStamps = [], wheelStamps = [];
-    var overloadUntil = 0;
+    var overloadUntil = -Infinity; // ditto: at < overloadUntil must be false pre-overload at any clock
     // Continuous params, smoothed toward targets on every event/poll.
     var params = { intensity: 0, pawSpeedHz: 2, compress: 0, earPress: 0 };
     var paramsAt = lastInputAt;
 
     function pruneStamps(arr, at, windowMs) {
+      // R74 clock-skew guard: drop future stamps (pre-skew clock).
+      for (var i = arr.length - 1; i >= 0; i--) {
+        if (arr[i] > at) arr.splice(i, 1);
+      }
       while (arr.length && at - arr[0] > windowMs) arr.shift();
       return arr.length;
     }
@@ -490,27 +536,62 @@
       return gate(fired, at, ctx);
     }
 
+    function expireTypingSession() {
+      typing.stopFired = true;
+      typing.sessionKeys = 0;
+      typing.franticSince = 0;
+    }
+
     function poll(now, ctx) {
       var at = nowOf(now);
       ctx = ctx || {};
+      // R74 suspend/skew handling (see SUSPEND_GAP_MS). Contract:
+      // poll is called regularly while visible; a long gap means the
+      // pet was off screen, so freeze the idle clock at its pre-gap
+      // elapsed instead of counting the absence. Rate stamps, budget
+      // cooldowns and the overload hold are NOT shifted: they expire
+      // naturally, and returning to a still-overloaded pet is wrong.
+      if (at < lastPollAt) {
+        // Clock jumped backwards (NTP/DST/manual): rebase every
+        // wall-clock deadline by the skew, preserving elapsed time,
+        // or idle would read negative until the clock catches up.
+        var skew = lastPollAt - at;
+        lastInputAt -= skew;
+        if (Number.isFinite(typing.lastKeyAt)) typing.lastKeyAt -= skew;
+        if (typing.franticSince) typing.franticSince -= skew;
+        if (Number.isFinite(overloadUntil)) overloadUntil -= skew;
+        if (Number.isFinite(resumeGraceUntil)) resumeGraceUntil -= skew;
+        paramsAt -= skew;
+      } else if (at - lastPollAt > suspendGapMs) {
+        var gap = at - lastPollAt;
+        // Preserve pre-suspend idle elapsed; cap so lastInputAt never
+        // lands in the future if activity was recorded mid-gap.
+        lastInputAt += Math.min(gap, Math.max(0, at - lastInputAt));
+        expireTypingSession(); // no stale look-up on return
+        resumeGraceUntil = at + resumeGraceMs;
+      }
+      lastPollAt = at;
       // Typing-stop: a real session (>=6 keys) followed by silence ->
-      // look up at the user, once per session.
+      // look up at the user, once per session, only while fresh.
       if (!typing.stopFired && typing.sessionKeys >= typingSessionMinKeys &&
           Number.isFinite(typing.lastKeyAt) && at - typing.lastKeyAt >= typingStopMs) {
-        var stopRes = gate('typing-stop', at, ctx);
-        if (!stopRes.suppressed && !stopRes.coalesced) {
-          typing.stopFired = true;
-          typing.sessionKeys = 0;
-          typing.franticSince = 0;
+        if (at - typing.lastKeyAt > typingStopMaxSilenceMs) {
+          expireTypingSession(); // stale: fall through to idle timeline
+        } else {
+          var stopRes = gate('typing-stop', at, ctx);
+          if (!stopRes.suppressed && !stopRes.coalesced) expireTypingSession();
+          return stopRes;
         }
-        return stopRes;
       }
+      // R74 resume grace: a stage that was due-but-suppressed before
+      // the hide must not fire the instant the pet reappears.
+      if (at < resumeGraceUntil) return null;
       // Idle timeline from the unified last-input timestamp. Stages
       // fire once per idle episode; suppression pauses progression
       // (stage is not consumed while suppressed, except quiet/menu
       // where we simply wait — the pet must not fall asleep behind a
       // menu and then "wake" theatrically).
-      var idleMs = at - lastInputAt;
+      var idleMs = Math.max(0, at - lastInputAt);
       var next = idleMs >= idleCfg.sleepAfterMs ? 'sleep'
         : idleMs >= idleCfg.lieAfterMs ? 'lie'
         : idleMs >= idleCfg.playAfterMs ? 'play' : 'active';
@@ -537,9 +618,11 @@
       get idleStage() { return idleStage; },
       reset: function (at) {
         lastInputAt = nowOf(at);
+        lastPollAt = lastInputAt;
+        resumeGraceUntil = -Infinity;
         idleStage = 'active';
         typing = { sessionKeys: 0, lastKeyAt: -Infinity, stopFired: true, franticSince: 0 };
-        clickStamps = []; wheelStamps = []; overloadUntil = 0;
+        clickStamps = []; wheelStamps = []; overloadUntil = -Infinity;
         rhythm.reset(); shake.reset(); budget.reset();
       }
     };
@@ -570,6 +653,7 @@
     TYPES: TYPES, REACTIONS: REACTIONS, CATEGORY: CATEGORY,
     SUPPRESSION: SUPPRESSION, SCENES: SCENES,
     COOLDOWN_MS: COOLDOWN_MS, IDLE_DEFAULTS: IDLE_DEFAULTS, SHAKE: SHAKE,
+    SUSPEND_GAP_MS: SUSPEND_GAP_MS, RESUME_GRACE_MS: RESUME_GRACE_MS,
     sanitize: sanitize, createRhythm: createRhythm,
     createShakeDetector: createShakeDetector, createBudget: createBudget,
     createVocabEngine: createVocabEngine,

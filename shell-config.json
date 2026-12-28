@@ -6,5 +6,6 @@
   "integritySha256": "",
   "updatePublicKeyPem": "",
   "requireSignedManifest": false,
-  "_comment": "唯一热更新通道 = remoteUrl 指向的 Cloudflare Workers（P0-3）。GitHub Pages workflow 仅为手动备用镜像，壳不会拉它。Workers 部署来源需人工在 Cloudflare 控制台核实（见 README），仓库内无法证实。改 remoteUrl 必须重打包 EXE。updatePublicKeyPem/requireSignedManifest 为 P0-7 签名清单骨架，未配置时不强制验签。"
+  "_comment": "唯一热更新通道 = remoteUrl 指向的 Cloudflare Workers（P0-3）。GitHub Pages workflow 仅为手动备用镜像，壳不会拉它。Workers 部署来源需人工在 Cloudflare 控制台核实（见 README），仓库内无法证实。改 remoteUrl 必须重打包 EXE。R83 签名分阶段强制：清单已强制（缺失/无哈希表/版本回滚一律回退本地包）；updatePublicKeyPems（轮换可多把）+旧单键 updatePublicKeyPem 尚未钉扎、requireSignedManifest 保持 false——生产密钥对是发布者保管决定，云端清单带签名并核实后才翻 true 并重打包，顺序见 README「热更新签名」。",
+  "updatePublicKeyPems": []
 }

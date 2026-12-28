@@ -12,7 +12,10 @@
  *     thing users mail to themselves or drop in a cloud drive —
  *     credentials never ride along. Unknown future keys (valid name,
  *     not excluded) are carried as "other" so a newer save restored into
- *     this build does not silently lose them.
+ *     this build does not silently lose them. R81: keys of features
+ *     deleted with their code (LEGACY_DEAD_KEYS) are purged instead of
+ *     carried — imported-character/pack blobs otherwise bloat every
+ *     save flush and loop through backup/restore forever.
  *
  *  2. Settings search catalog. Every preference a user might hunt for,
  *     with the tab it lives on and (for wardrobe prefs) the element id
@@ -133,7 +136,8 @@
       'todos', 'todos.archiveVersion', 'water', 'pomodoro'
     ]) }),
     Object.freeze({ id: 'prefs', label: '偏好与陪伴记录', keys: Object.freeze([
-      'quietMode', 'followCursorEnabled', 'boneStickerEnabled', 'dayNightEnabled', 'hourlyChimeEnabled', 'volumeReactEnabled',
+      'quietMode', 'followCursorEnabled', 'pointerPartnerEnabled',
+      'partnerClickEnabled', 'partnerWheelEnabled', 'partnerDragEnabled', 'partnerIdleEnabled', 'boneStickerEnabled', 'dayNightEnabled', 'hourlyChimeEnabled', 'volumeReactEnabled',
       'globalInputEnabled', 'globalInputDisclosed',
       'globalInputFailureDisclosed',       'first60AutostartInviteShown',
       'autoHotUpdate', 'sfx.v1', 'muted', 'shortcuts.v1', 'shortcutsEnabled.v1',
@@ -155,16 +159,54 @@
   // Never exported, never restored — even if a crafted backup contains
   // them. Legacy `license` may carry an old paid-tier token (see header).
   var EXCLUDED_KEYS = Object.freeze(['license']);
+
+  // R81 legacy purge: exact keys of features deleted with their code
+  // (town/duo/mischief/season/status-hook game layer, paid tier,
+  // custom-character import, pet packs, wearable items, tab pins/more).
+  // Exact match only — no prefix rules, so a future build reusing a
+  // namespace is never wiped by this list; genuinely unknown keys are
+  // still carried as "other" (downgrade safety). Evidence for each key:
+  // FIX-LOG R4/R6/R7/R8/R12/R57/R65/R67/R69 + r21/r65/swarm-cut tests.
+  // storage.js carries an identical copy (it loads first and must purge
+  // at init without a load-order race); r81 test locks the two lists
+  // equal. NOT listed: boneStickerEnabled — the engine still reads it
+  // once at boot to migrate the finish mode, then deletes it.
+  var LEGACY_DEAD_KEYS = Object.freeze([
+    'accessories', 'accessoryAdjust',
+    'town.state', 'town.wallet', 'town.inventory', 'town.mail',
+    'town.archive', 'town.journal',
+    'duo.state.v1', 'mischief.state', 'mischief.state.v1',
+    'seasonEnv.v1', 'statusHook.config',
+    'customCharacters', 'petPacks.v1', 'showHiddenChars',
+    'pro', 'license',
+    'toolbox.pins.v1', 'toolbox.moreOpen.v1'
+  ]);
+  var LEGACY_DEAD_SET = {};
+  LEGACY_DEAD_KEYS.forEach(function (k) { LEGACY_DEAD_SET[k] = true; });
+  function isLegacyDeadKey(key) {
+    return typeof key === 'string' && LEGACY_DEAD_SET[key] === true;
+  }
+
   var KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
   function isBackupKey(key) {
     return typeof key === 'string' && KEY_RE.test(key) &&
-      EXCLUDED_KEYS.indexOf(key) < 0;
+      EXCLUDED_KEYS.indexOf(key) < 0 && !isLegacyDeadKey(key);
   }
 
   var BACKUP_FORMAT = 'dango-pet-save';
   var BACKUP_VERSION = 1;
   var MAX_BACKUP_BYTES = 16 * 1024 * 1024; // matches the shell store cap
+  // R81: a legacy backup file may exceed the store cap almost entirely
+  // with dead blobs; parse up to 64MB, strip dead keys, and let the
+  // store cap judge what actually lands. MAX_BACKUP_BYTES stays the
+  // export-warning / store threshold.
+  var MAX_BACKUP_FILE_BYTES = 64 * 1024 * 1024;
   var MAX_BACKUP_KEYS = 200;
+  // R81: unknown ("other") keys survive for downgrade safety, but their
+  // total on import is capped — one uncatalogued media blob must not
+  // re-brick the ~5MB web quota with no UI left to delete it. Largest
+  // unknown keys drop first and are reported in droppedKeys.
+  var MAX_OTHER_BYTES = 512 * 1024;
 
   function pickBackupData(snapshot) {
     var data = {};
@@ -211,7 +253,7 @@
   // bad-version / checksum / no-data.
   function parseBackup(text) {
     if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'empty' };
-    if (text.length > MAX_BACKUP_BYTES) return { ok: false, error: 'too-large' };
+    if (text.length > MAX_BACKUP_FILE_BYTES) return { ok: false, error: 'too-large' };
     var raw;
     try { raw = JSON.parse(text); } catch (_) { return { ok: false, error: 'not-json' }; }
     if (!isPlainObject(raw) || raw.format !== BACKUP_FORMAT) {
@@ -234,6 +276,20 @@
     keys.forEach(function (key) {
       if (!isBackupKey(key)) { droppedKeys.push(key); return; }
       data[key] = cleanValue(raw.data[key], 0, stats);
+    });
+    // Cap unknown-key bulk (see MAX_OTHER_BYTES): drop largest first.
+    var otherSized = Object.keys(data)
+      .filter(function (k) { return !SAVE_KEY_SET[k]; })
+      .map(function (k) {
+        return { key: k, bytes: canonicalStringify(data[k]).length };
+      })
+      .sort(function (a, b) { return b.bytes - a.bytes; });
+    var otherTotal = otherSized.reduce(function (a, x) { return a + x.bytes; }, 0);
+    otherSized.forEach(function (x) {
+      if (otherTotal <= MAX_OTHER_BYTES) return;
+      delete data[x.key];
+      droppedKeys.push(x.key);
+      otherTotal -= x.bytes;
     });
     if (Object.keys(data).length === 0) return { ok: false, error: 'no-data' };
     return {
@@ -258,7 +314,9 @@
       var present = g.keys.filter(function (k) { return hasOwn(data, k); });
       return { id: g.id, label: g.label, present: present.length, total: g.keys.length };
     });
-    var other = Object.keys(data).filter(function (k) { return !SAVE_KEY_SET[k]; });
+    var other = Object.keys(data).filter(function (k) {
+      return !SAVE_KEY_SET[k] && !isLegacyDeadKey(k);
+    });
     var todos = Array.isArray(data.todos) ? data.todos : [];
     return {
       createdAt: cleanText(backup && backup.createdAt, 40),
@@ -279,7 +337,10 @@
   // present in backup -> set, absent -> remove (so restoring an older
   // save really rolls back). Unknown current keys are preserved (a
   // newer build's data must not be wiped by an older backup), unknown
-  // backup keys are restored. Excluded keys are never touched.
+  // backup keys are restored. R81: legacy dead keys are never set, and
+  // dead keys still sitting in the current store are listed separately
+  // as purgeLegacy (cleanup, not a settings rollback — the preview
+  // must not count them as removed settings).
   function planRestore(backup, currentSnapshot) {
     var data = isPlainObject(backup) && isPlainObject(backup.data) ? backup.data : {};
     var current = isPlainObject(currentSnapshot) ? currentSnapshot : {};
@@ -291,9 +352,13 @@
     SAVE_KEYS.forEach(function (key) {
       if (!hasOwn(data, key) && hasOwn(current, key)) remove.push(key);
     });
+    var purgeLegacy = LEGACY_DEAD_KEYS.filter(function (key) {
+      return hasOwn(current, key);
+    });
     return {
       set: set,
       remove: remove.sort(),
+      purgeLegacy: purgeLegacy,
       setCount: Object.keys(set).length,
       removeCount: remove.length
     };
@@ -309,6 +374,7 @@
     { id: 'quiet', label: '安静勿扰', tabId: 'wardrobe', focusId: 'btn-pref-quiet', blurb: '原地安静陪伴，不乱走不弹窗', keywords: '安静 勿扰 静音 打扰 quiet' },
     { id: 'chime', label: '整点报时', tabId: 'wardrobe', focusId: 'btn-pref-chime', blurb: '每个整点敲小钟（默认关）', keywords: '报时 整点 钟 chime clock' },
     { id: 'follow', label: '跟随光标', tabId: 'wardrobe', focusId: 'btn-pref-follow', blurb: '走到光标附近待着（默认关）', keywords: '跟随 光标 鼠标 follow cursor' },
+    { id: 'partner', label: '指针伙伴', tabId: 'wardrobe', focusId: 'btn-pref-partner', blurb: '陪在光标旁，点击爪印不盖点击位（默认关）', keywords: '指针 伙伴 光标 点击 爪印 pointer partner cursor click paw' },
     { id: 'volkeys', label: '音量键反应', tabId: 'wardrobe', focusId: 'btn-pref-volkeys', blurb: '系统音量键让它竖耳，并同步音效音量（默认关）', keywords: '音量键 系统音量 volume keys' },
     { id: 'daynight', label: '昼夜色温', tabId: 'wardrobe', focusId: 'btn-pref-daynight', blurb: '工具箱随时间切昼色 / 夜巡色', keywords: '昼夜 深色 夜间 主题 颜色 theme dark' },
     { id: 'finish', label: '绘本描边', tabId: 'wardrobe', focusId: 'btn-pref-finish', blurb: '绘本描边 / 贴纸白边 / 原像素三档', keywords: '描边 绘本 贴纸 像素 画风 finish' },
@@ -320,7 +386,6 @@
     { id: 'language', label: '界面语言', tabId: 'wardrobe', focusId: 'btn-pref-lang', blurb: '中文 / English / Deutsch', keywords: '语言 英文 english 德语 deutsch german language i18n 中文' },
     { id: 'globalinput', label: '全局输入反应', tabId: 'wardrobe', focusId: 'btn-pref-globalinput', blurb: '数打字/点击/滚轮节奏拍爪，不读键位（默认开）', keywords: '全局 输入 钩子 打字 节奏 隐私 hook input' },
     { id: 'autostart', label: '开机自启', tabId: 'wardrobe', focusId: 'btn-pref-autostart', blurb: '开机自动在桌面等你（默认关）', keywords: '开机 自启 启动 登录 autostart login' },
-    { id: 'sticker', label: '橘子贴纸白边', tabId: 'wardrobe', focusId: 'btn-pref-sticker', blurb: '骨骼橘猫的贴纸描边开关', keywords: '贴纸 白边 橘子 描边 sticker outline' },
     { id: 'announce', label: '屏幕阅读器播报', tabId: 'wardrobe', focusId: 'btn-pref-announce', blurb: 'aria-live 播报宠物状态（默认关）', keywords: '无障碍 屏幕阅读器 播报 aria accessibility screen reader' }
   ].map(function (s) { return Object.freeze(s); }));
 
@@ -570,10 +635,14 @@
     SAVE_GROUPS: SAVE_GROUPS,
     SAVE_KEYS: SAVE_KEYS,
     EXCLUDED_KEYS: EXCLUDED_KEYS,
+    LEGACY_DEAD_KEYS: LEGACY_DEAD_KEYS,
+    isLegacyDeadKey: isLegacyDeadKey,
     isBackupKey: isBackupKey,
     BACKUP_FORMAT: BACKUP_FORMAT,
     BACKUP_VERSION: BACKUP_VERSION,
     MAX_BACKUP_BYTES: MAX_BACKUP_BYTES,
+    MAX_BACKUP_FILE_BYTES: MAX_BACKUP_FILE_BYTES,
+    MAX_OTHER_BYTES: MAX_OTHER_BYTES,
     buildBackup: buildBackup,
     serializeBackup: serializeBackup,
     backupFileName: backupFileName,

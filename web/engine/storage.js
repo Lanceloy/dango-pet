@@ -5,6 +5,23 @@ window.PetApp = window.PetApp || {};
   const LS_CORRUPT_KEY = 'dango_pet_unified_store_v1_corrupt_backup';
   const isElectron = Boolean(window.desktopPet && window.desktopPet.isElectron);
 
+  // R81 legacy purge: exact keys of features deleted with their code.
+  // Identical copy of save-vault's LEGACY_DEAD_KEYS (storage loads
+  // first and must purge at init without a load-order race; the r81
+  // test locks the two lists equal). Unknown keys are never touched.
+  const LEGACY_DEAD_KEYS = Object.freeze([
+    'accessories', 'accessoryAdjust',
+    'town.state', 'town.wallet', 'town.inventory', 'town.mail',
+    'town.archive', 'town.journal',
+    'duo.state.v1', 'mischief.state', 'mischief.state.v1',
+    'seasonEnv.v1', 'statusHook.config',
+    'customCharacters', 'petPacks.v1', 'showHiddenChars',
+    'pro', 'license',
+    'toolbox.pins.v1', 'toolbox.moreOpen.v1'
+  ]);
+  const LEGACY_DEAD_SET = new Set(LEGACY_DEAD_KEYS);
+  function isLegacyDeadKey(key) { return LEGACY_DEAD_SET.has(key); }
+
   let cache = {};
   let saveTimer = null;
   let initialized = false;
@@ -36,7 +53,7 @@ window.PetApp = window.PetApp || {};
       return Promise.resolve(window.desktopPet.saveStorage(cache))
         .then((ok) => {
           if (ok === false) {
-            emitError('存档写入失败（可能超出 16MB 限制或磁盘不可写），请清理多余自定义角色');
+            emitError('存档写入失败（可能超出 16MB 限制或磁盘不可写）。请先在设置里导出存档备份，再重置应用存档。');
             return false;
           }
           if (writeGen === gen) dirty = false;
@@ -48,15 +65,33 @@ window.PetApp = window.PetApp || {};
           return false;
         });
     }
+    const serialized = JSON.stringify(cache);
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify(cache));
+      localStorage.setItem(LS_KEY, serialized);
       if (writeGen === gen) dirty = false;
       lastError = null;
       return Promise.resolve(true);
     } catch (err) {
       const isQuota = err && (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014);
+      // R81: some engines check quota against used+new before freeing
+      // the old value, so even a shrinking purge write can throw.
+      // When the new store is smaller than what is on disk, remove
+      // then rewrite once; the in-memory cache stays authoritative
+      // and the next flush retries either way.
+      if (isQuota) {
+        try {
+          const existing = localStorage.getItem(LS_KEY);
+          if (existing && serialized.length < existing.length) {
+            localStorage.removeItem(LS_KEY);
+            localStorage.setItem(LS_KEY, serialized);
+            if (writeGen === gen) dirty = false;
+            lastError = null;
+            return Promise.resolve(true);
+          }
+        } catch (_) {}
+      }
       emitError(isQuota
-        ? '浏览器本地存储空间已满（约 5MB），本次更改未能保存，请删除部分自定义角色'
+        ? '浏览器本地存储空间已满（约 5MB），本次更改未能保存。请先导出存档备份，再清理本站点的浏览器存储。'
         : '本地存储写入失败，本次更改未能保存');
       return Promise.resolve(false);
     }
@@ -163,10 +198,22 @@ window.PetApp = window.PetApp || {};
         for (const k of ['__proto__', 'constructor', 'prototype']) {
           if (Object.prototype.hasOwnProperty.call(loadedData, k)) delete loadedData[k];
         }
+        // R81: purge deleted-feature keys once at load so their blobs
+        // stop bloating every flush; unknown keys stay untouched.
+        let purgedLegacy = false;
+        for (const k of LEGACY_DEAD_KEYS) {
+          if (Object.prototype.hasOwnProperty.call(loadedData, k)) {
+            delete loadedData[k];
+            purgedLegacy = true;
+          }
+          if (Object.prototype.hasOwnProperty.call(pendingWrites, k)) {
+            delete pendingWrites[k];
+          }
+        }
         cache = Object.assign({}, loadedData, pendingWrites);
         pendingWrites = Object.create(null);
         initialized = true;
-        if (hasPendingWrites) {
+        if (hasPendingWrites || purgedLegacy) {
           hasPendingWrites = false;
           dirty = true;
           scheduleSave();
@@ -189,11 +236,30 @@ window.PetApp = window.PetApp || {};
       if (typeof key !== 'string' || !key || key === '__proto__' || key === 'constructor' || key === 'prototype') {
         return;
       }
+      // R81: deleted-feature keys never re-enter the store.
+      if (isLegacyDeadKey(key)) return;
       cache[key] = value;
       dirty = true;
       writeGen += 1;
       if (!initialized) {
         pendingWrites[key] = value;
+        hasPendingWrites = true;
+        return;
+      }
+      scheduleSave();
+    },
+
+    // R81: delete one key (migration cleanup). No-op when absent.
+    remove(key) {
+      if (typeof key !== 'string' || !key) return;
+      const inCache = Object.prototype.hasOwnProperty.call(cache, key);
+      const inPending = Object.prototype.hasOwnProperty.call(pendingWrites, key);
+      if (!inCache && !inPending) return;
+      delete cache[key];
+      delete pendingWrites[key];
+      dirty = true;
+      writeGen += 1;
+      if (!initialized) {
         hasPendingWrites = true;
         return;
       }
@@ -223,11 +289,13 @@ window.PetApp = window.PetApp || {};
       }
       const setMap = plan.set && typeof plan.set === 'object' && !Array.isArray(plan.set)
         ? plan.set : {};
-      const removeKeys = Array.isArray(plan.remove) ? plan.remove : [];
+      const removeKeys = (Array.isArray(plan.remove) ? plan.remove : [])
+        .concat(Array.isArray(plan.purgeLegacy) ? plan.purgeLegacy : []);
       const forbidden = (k) => typeof k !== 'string' || !k ||
         k === '__proto__' || k === 'constructor' || k === 'prototype';
       for (const key of Object.keys(setMap)) {
-        if (forbidden(key)) continue;
+        // R81: a crafted plan cannot resurrect deleted-feature keys.
+        if (forbidden(key) || isLegacyDeadKey(key)) continue;
         cache[key] = setMap[key];
       }
       for (const key of removeKeys) {
@@ -259,6 +327,8 @@ window.PetApp = window.PetApp || {};
         if (idx >= 0) beforeFlushHooks.splice(idx, 1);
       };
     },
+
+    LEGACY_DEAD_KEYS,
 
     getLastError() {
       return lastError;

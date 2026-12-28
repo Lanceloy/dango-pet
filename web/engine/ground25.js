@@ -30,7 +30,9 @@
     followDepthStandoff: 0.05, // stop a touch far of the cursor's depth
     arriveDeadbandPx: 10,      // screen-space arrival radius
     shadowRxRatio: 0.27,       // shadow half-width / sprite size
-    shadowLiftPx: 430          // heightAbove that shrinks shadow to floor
+    shadowLiftPx: 430,         // heightAbove at k=1 that shrinks shadow to floor
+    jumpGravity: 1550,         // reference gravity at effective scale k=1
+    jumpTakeoffVy: 640         // reference take-off vy at k=1 (apex ~132px)
   });
 
   function finite(v, fallback) {
@@ -137,10 +139,62 @@
     return 4 * Math.max(0, finite(peakPx, 0)) * t * (1 - t);
   }
 
+  // R75 jump-height depth law, shared by both companions. The bone
+  // cat simulates in design units and renders scaled by
+  // k = scaleAt(depth) * userScale, so its screen apex is proportional
+  // to k and its air time is constant. The pixel panda simulates in
+  // screen px; to obey the same law BOTH its take-off velocity and
+  // gravity scale by k (apex = vy^2/2g then scales by k, air time
+  // 2vy/g stays at the reference 0.826s at every depth/size). Scaling
+  // vy alone (the old code) made apex scale by k^2: apex/body was
+  // 0.48 far vs 0.96 near. headroomPx optionally caps the apex so a
+  // huge near pet in a short window does not jump through the top
+  // edge; gravity is untouched, so the capped hop just lands softer.
+  // NOTE: this law is for autonomous jumps only. A user throw carries
+  // screen-space velocity and must keep reference gravity, or a far
+  // pet floats in slow motion (Gemini neon-high review, R75).
+  function jumpPhysicsAt(depth, userScale, headroomPx) {
+    const us = clamp(finite(userScale, 1), 0.5, 2);
+    const k = scaleAt(depth) * us;
+    const gravity = CONFIG.jumpGravity * k;
+    let apexPx = (CONFIG.jumpTakeoffVy * CONFIG.jumpTakeoffVy) /
+      (2 * CONFIG.jumpGravity) * k;
+    if (typeof headroomPx === 'number' && Number.isFinite(headroomPx)) {
+      apexPx = Math.min(apexPx, Math.max(0, headroomPx));
+    }
+    return {
+      effectiveScale: k,
+      gravity,
+      takeoffVy: Math.sqrt(2 * gravity * apexPx),
+      apexPx,
+      airTimeSec: 2 * Math.sqrt(2 * apexPx / gravity)
+    };
+  }
+  // Landing impact in reference (k=1) units: thresholds/squash/dust
+  // were tuned at k=1, and an autonomous jump lands at 640*k, so
+  // dividing by velScale = airGravity/reference makes every depth
+  // land with the same squash. Throws keep reference gravity, so
+  // velScale is 1 and their screen-space impact is judged as-is —
+  // normalizing a throw by k would turn a gentle far drop into a
+  // full-power slam.
+  function normalizeImpact(impactVy, airGravity) {
+    const velScale = Math.max(0.1,
+      finite(airGravity, CONFIG.jumpGravity) / CONFIG.jumpGravity);
+    return Math.max(0, finite(impactVy, 0)) / velScale;
+  }
+
   // Ground shadow: glued to the depth ground line, sized by depth
-  // scale, shrinking and fading as the body leaves the floor.
+  // scale, shrinking and fading as the body leaves the floor. Lift is
+  // judged in reference units (heightAbove / k): baseSpriteSize
+  // already carries userScale (160 * userScale), so
+  // k = baseSpriteSize/160 * scaleAt(depth) needs no extra parameter.
+  // A jump apex is 132*k at any depth, so the shadow now shrinks to
+  // the same lift (~0.69) far and near instead of 0.91 vs 0.59.
   function shadowAt(depth, heightAbove, baseSpriteSize) {
-    const lift = clamp(1 - Math.max(0, finite(heightAbove, 0)) / CONFIG.shadowLiftPx, 0.26, 1);
+    const base = Math.max(20, finite(baseSpriteSize, 160));
+    const k = Math.max(0.1, (base / 160) * scaleAt(depth));
+    const lift = clamp(1 - Math.max(0, finite(heightAbove, 0)) /
+      (CONFIG.shadowLiftPx * k), 0.26, 1);
     const rx = Math.max(10, finite(baseSpriteSize, 160) * scaleAt(depth) *
       CONFIG.shadowRxRatio * lift);
     return { rx, ry: Math.max(2.5, rx * 0.2), alpha: lift, lift };
@@ -180,7 +234,8 @@
   return {
     CONFIG, clampDepth, planeFor, groundYAt, depthAtY, scaleAt,
     speedAt, stepToward, distancePx, wanderTarget, followDepthTarget,
-    parkedCursor, jumpHeightAt, shadowAt, hitBox, sortByGroundY,
+    parkedCursor, jumpHeightAt, jumpPhysicsAt, normalizeImpact,
+    shadowAt, hitBox, sortByGroundY,
     depthMotionSuppressed
   };
 });

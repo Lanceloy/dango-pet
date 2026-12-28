@@ -20,7 +20,8 @@ test('r48 click-through: every fixed surface is interactive or display-only', ()
     'storage-error-toast', 'startup-error-banner', 'loop-fatal-banner']) {
     assert.ok(engine.includes("'" + id + "'"), id + ' in INTERACTIVE_UI_IDS');
   }
-  assert.match(engine, /const uiNodes = \[pillBtn, panel, ctxMenu,/);
+  // R84: node list moved into the rect cache's resolveNodes.
+  assert.match(engine, /resolveNodes: \(\) => \[pillBtn, panel, ctxMenu,/);
   assert.ok(!engine.includes('thunderboltHud'), 'thunderbolt HUD deleted');
   // Display-only fixed surfaces must never eat clicks.
   for (const sel of ['#speech-bubble']) {

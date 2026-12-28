@@ -28,6 +28,7 @@
       "shortcut-registry.js",
       "global-input-hook.js",
       "hot-update-fetch.js",
+      "hot-update-bundle.js",
       "package.json",
       "node_modules/uiohook-napi/**",
       "web/**/*"

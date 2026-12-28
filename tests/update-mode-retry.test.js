@@ -11,7 +11,8 @@ const app = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
 
 test('mode is set to remote before loadURL (no label race)', () => {
   const setIdx = main.indexOf("currentMode = 'remote';");
-  const loadIdx = main.indexOf('mainWindow.loadURL(targetUrl)');
+  // R85: entryUrl is the verified-bundle URL (dev hatch: origin URL).
+  const loadIdx = main.indexOf('mainWindow.loadURL(entryUrl)');
   assert.ok(setIdx > -1 && loadIdx > -1 && setIdx < loadIdx);
 });
 

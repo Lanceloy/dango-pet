@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, net, globalShortcut, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, net, globalShortcut, powerMonitor, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -9,6 +9,27 @@ const healthLog = require('./web/engine/health-log.js'); // R25 scrub + recovery
 const shortcutRegistry = require('./shortcut-registry.js');
 const { createGlobalInputHook } = require('./global-input-hook.js');
 const { fetchFollowingSameOriginRedirects } = require('./hot-update-fetch.js');
+const {
+  BUNDLE_SCHEME, BUNDLE_MAX_TOTAL_BYTES,
+  createVerifiedBundleStore, createBundleProtocolHandler,
+  assertManifestIndexBinding
+} = require('./hot-update-bundle.js');
+
+// R85: verified hot-update bytes are served from main-process memory
+// over a privileged standard scheme (see hot-update-bundle.js), so
+// the renderer executes exactly the bytes whose SHA-256 was checked
+// — no loadURL second fetch (TOCTOU), no HTTP-cache staleness, no
+// on-disk cache to race or tamper with. Scheme privileges must be
+// registered before app ready.
+const verifiedBundles = createVerifiedBundleStore();
+try {
+  protocol.registerSchemesAsPrivileged([{
+    scheme: BUNDLE_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
+  }]);
+} catch (err) {
+  console.warn('[HotUpdate] bundle scheme registration failed:', err && err.message);
+}
 
 let mainWindow = null;
 let tray = null;
@@ -99,31 +120,59 @@ function resumePetShortcuts() {
 // key = timestamp only (never keycode), mouse = button only, wheel =
 // direction only. Native load failure degrades to hookless running
 // with the reason reported to the renderer settings row. The renderer
-// owns the on/off preference and syncs it via set-global-input-enabled;
-// until it syncs, the shell default is ON.
-let globalInputDesired = true;
+// owns the on/off preference and syncs it via set-global-input-enabled.
+//
+// R83 trust boundary: the native hook itself (not just reaction
+// suppression) runs only while desired && visible && !quiet &&
+// renderer alive && not power-suspended. One reconciler owns every
+// start/stop transition; IPC/window/power handlers only update inputs
+// and call it. Desired + quiet are mirrored into shell-prefs.json so
+// an opted-out (or quiet) user does not get a hook-running window on
+// every launch before the renderer syncs (Gemini neon-high review).
+let globalInputDesired = true; // shell-prefs mirror applied after load
+let globalInputQuiet = false;
+let globalInputRendererSuspended = false;
+let globalInputPowerSuspended = false;
+let lastNotifiedGlobalInputState = '';
 const globalInputHook = createGlobalInputHook({
   warn: (what, err) => console.warn('[GlobalInput]', what, err),
   onEvent: (ev) => {
-    if (!globalInputDesired) return;
+    if (!globalInputDesired || globalInputQuiet) return;
     if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
     try { mainWindow.webContents.send('global-input', ev); } catch (_) {}
   }
 });
+function globalInputSuspendedReason() {
+  if (!globalInputDesired) return null;
+  if (globalInputPowerSuspended) return 'power';
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return 'hidden';
+  if (globalInputQuiet) return 'quiet';
+  if (globalInputRendererSuspended) return 'renderer';
+  return null;
+}
 function globalInputState() {
   const st = globalInputHook.status();
-  return { ok: st.available, enabled: globalInputDesired && st.running, available: st.available, running: st.running, error: st.error };
+  return {
+    ok: st.available, enabled: globalInputDesired, available: st.available,
+    running: st.running, suspended: globalInputSuspendedReason(), error: st.error
+  };
 }
-function notifyGlobalInputState() {
+function notifyGlobalInputState(force) {
+  const state = globalInputState();
+  const key = JSON.stringify(state);
+  if (!force && key === lastNotifiedGlobalInputState) return state;
+  lastNotifiedGlobalInputState = key;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    try { mainWindow.webContents.send('global-input-state', globalInputState()); } catch (_) {}
+    try { mainWindow.webContents.send('global-input-state', state); } catch (_) {}
   }
+  return state;
 }
 function applyGlobalInputDesired() {
-  if (globalInputDesired) globalInputHook.start();
+  // Serialized by construction: uiohook start/stop are synchronous and
+  // idempotent in global-input-hook.js; every caller funnels here.
+  if (globalInputDesired && !globalInputSuspendedReason()) globalInputHook.start();
   else globalInputHook.stop();
-  notifyGlobalInputState();
-  return globalInputState();
+  return notifyGlobalInputState(false);
 }
 
 function isPlainObject(v) {
@@ -181,7 +230,10 @@ function writeHealthLog(level, source, message) {
 // R24: prefs also carry followCursorDisplay (default OFF; old files
 // without the flag keep the manual display choice exactly as before).
 function loadShellPrefs() {
-  const fallback = { displayId: null, followCursorDisplay: false };
+  const fallback = {
+    displayId: null, followCursorDisplay: false,
+    globalInputEnabled: true, quietMode: false, lastVerifiedVersion: null
+  };
   try {
     if (!fs.existsSync(SHELL_PREFS_FILE)) return fallback;
     const parsed = JSON.parse(fs.readFileSync(SHELL_PREFS_FILE, 'utf-8'));
@@ -192,7 +244,14 @@ function loadShellPrefs() {
     return {
       displayId: (typeof parsed.displayId === 'number' && Number.isFinite(parsed.displayId))
         ? parsed.displayId : null,
-      followCursorDisplay: parsed.followCursorDisplay === true
+      followCursorDisplay: parsed.followCursorDisplay === true,
+      // R83 mirrors: default ON only when never recorded; an explicit
+      // opt-out / quiet must hold from process start, before renderer sync.
+      globalInputEnabled: parsed.globalInputEnabled !== false,
+      quietMode: parsed.quietMode === true,
+      lastVerifiedVersion: (typeof parsed.lastVerifiedVersion === 'string'
+        && /^\d{8}-\d{6}$/.test(parsed.lastVerifiedVersion))
+        ? parsed.lastVerifiedVersion : null
     };
   } catch (err) {
     console.warn('[Display] Failed to read shell-prefs.json:', err.message);
@@ -205,8 +264,11 @@ function saveShellPrefs() {
     const dir = path.dirname(SHELL_PREFS_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const tmp = `${SHELL_PREFS_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(
-      { displayId: preferredDisplayId, followCursorDisplay }, null, 2), 'utf-8');
+    fs.writeFileSync(tmp, JSON.stringify({
+      displayId: preferredDisplayId, followCursorDisplay,
+      globalInputEnabled: globalInputDesired, quietMode: globalInputQuiet,
+      lastVerifiedVersion
+    }, null, 2), 'utf-8');
     fs.renameSync(tmp, SHELL_PREFS_FILE);
     return true;
   } catch (err) {
@@ -218,6 +280,9 @@ function saveShellPrefs() {
 const shellPrefs = loadShellPrefs();
 let preferredDisplayId = shellPrefs.displayId;
 let followCursorDisplay = shellPrefs.followCursorDisplay;
+globalInputDesired = shellPrefs.globalInputEnabled;
+globalInputQuiet = shellPrefs.quietMode;
+let lastVerifiedVersion = shellPrefs.lastVerifiedVersion;
 // Display the follow mode currently parks on; never overwrites the
 // manual preference, so turning follow off returns to the chosen screen.
 let followDisplayId = null;
@@ -454,6 +519,12 @@ function isAllowedAppUrl(rawUrl) {
   if (parsed.protocol === 'https:' && ALLOWED_REMOTE_ORIGIN) {
     return parsed.origin === ALLOWED_REMOTE_ORIGIN;
   }
+  // R85: the verified-bundle entry page (exact retained version).
+  // Subresource URLs under the scheme are not app pages and never
+  // trusted IPC senders.
+  if (parsed.protocol === `${BUNDLE_SCHEME}:`) {
+    return verifiedBundles.isTrustedEntryUrl(rawUrl);
+  }
   return false;
 }
 
@@ -487,6 +558,13 @@ function setWindowIgnoreMouse(win, ignore) {
   if (changed && win.webContents && !win.webContents.isDestroyed()) {
     try { win.webContents.send('ignore-mouse-state', next); } catch (_) {}
   }
+  // R84: the renderer heartbeat resends the same value every 1.5s
+  // (R42 desync defence). If the shell state already matches, skip
+  // the OS setIgnoreMouseEvents call — it can invalidate the
+  // transparent window's composition on Windows. A shell-forced
+  // flip makes `changed` true, so resync still lands. The mouse-
+  // block watchdog is still re-armed below on the unchanged path.
+  if (!changed && next) return;
   if (next) {
     if (mouseBlockTimer) {
       clearTimeout(mouseBlockTimer);
@@ -496,7 +574,7 @@ function setWindowIgnoreMouse(win, ignore) {
     return;
   }
 
-  win.setIgnoreMouseEvents(false);
+  if (changed) win.setIgnoreMouseEvents(false);
   if (mouseBlockTimer) clearTimeout(mouseBlockTimer);
   try {
     lastCursorPoint = screen.getCursorScreenPoint();
@@ -785,15 +863,31 @@ function compareShellVersions(a, b) {
   return 0;
 }
 
-// P0-7 signed-manifest skeleton (NOT yet enforced — no key pinned yet):
+// P0-7 signed manifest (R83 staged enforcement — see README):
 // release manifest = web/version.json carrying
 //   { version, minShellVersion, indexSha256, files: {relPath: sha256hex},
 //     signature: base64 Ed25519 over canonicalManifestPayload() }
-// Once shell-config.json pins updatePublicKeyPem and requireSignedManifest
-// is true, an unsigned/tampered manifest falls back to the local bundle.
-// Until then per-file hashes (when present) still catch partial/corrupt
-// deploys, but they are same-origin self-attestation, NOT a trust root.
-// Server/release接入步骤见 README「热更新签名接入（发布侧待办）」。
+// Enforced NOW (cloud manifest already satisfies all of it, so the
+// existing hot-update path keeps working): a manifest must be present,
+// carry a timestamp version + indexSha256 + a non-empty per-file hash
+// table, every hash must verify, and the version must not roll back
+// below the bundled bundle (or below the last signature-verified
+// version, once signing is on). Signature enforcement itself stays
+// staged: no production keypair exists yet (owner custody decision),
+// the deployed cloud manifest is unsigned, and flipping
+// requireSignedManifest before the cloud serves signed manifests
+// would pin every new EXE to its local bundle. Until then hashes are
+// same-origin integrity-against-accidents, NOT a trust root, and the
+// preflight/loadURL TOCTOU was closed in R85 (verified bytes are
+// retained and served from memory over dango-bundle://; see
+// hot-update-bundle.js). 接入步骤见 README「热更新签名」。
+// Decision matrix (Gemini neon-high review, R83): no pinned key +
+// signed manifest -> allow with warning (rejecting adds no security,
+// an attacker strips the field, and it would self-DoS intermediate
+// EXEs the day the cloud starts signing); pinned key + bad signature
+// -> reject even in transition; pinned key + unsigned -> allow with
+// warning until requireSignedManifest flips; required + no key ->
+// reject (misconfigured build, fail closed).
 function canonicalManifestPayload(manifest) {
   // R39: payload also covers minShellVersion + indexSha256 (previously
   // unsigned update-behaviour fields), and the sorted table is rebuilt on a
@@ -810,38 +904,93 @@ function canonicalManifestPayload(manifest) {
   });
 }
 
-function verifyManifestSignature(manifest) {
-  const pem = typeof SHELL_CONFIG.updatePublicKeyPem === 'string'
-    ? SHELL_CONFIG.updatePublicKeyPem.trim()
-    : '';
-  const required = SHELL_CONFIG.requireSignedManifest === true;
-  if (!pem) {
-    if (required) throw new Error('Signed manifest required but no update public key pinned in shell-config');
-    return { checked: false, reason: 'not-configured' };
+function pinnedUpdatePublicKeys(config) {
+  const cfg = config || SHELL_CONFIG;
+  const keys = [];
+  if (Array.isArray(cfg.updatePublicKeyPems)) {
+    cfg.updatePublicKeyPems.forEach((pem) => {
+      if (typeof pem === 'string' && pem.trim()) keys.push(pem.trim());
+    });
   }
+  // Legacy single-key field stays honoured (rotation overlap: pin the
+  // next key in the array while the current one still signs).
+  if (typeof cfg.updatePublicKeyPem === 'string' && cfg.updatePublicKeyPem.trim()) {
+    keys.push(cfg.updatePublicKeyPem.trim());
+  }
+  return keys;
+}
+
+function verifyManifestSignature(manifest, config) {
+  const cfg = config || SHELL_CONFIG;
+  const pems = pinnedUpdatePublicKeys(cfg);
+  const required = cfg.requireSignedManifest === true;
   const sig = (manifest && typeof manifest.signature === 'string') ? manifest.signature.trim() : '';
+  if (pems.length === 0) {
+    if (required) throw new Error('Signed manifest required but no update public key pinned in shell-config');
+    return { checked: false, reason: sig ? 'unverifiable-no-pinned-key' : 'not-configured' };
+  }
   if (!sig) {
     if (required) throw new Error('Remote manifest is unsigned');
-    return { checked: false, reason: 'unsigned' };
+    return { checked: false, reason: 'unsigned-transition' };
   }
   // R39: strict base64 of exactly 64 bytes (Node's decoder silently
   // ignores junk characters and bad padding otherwise).
   if (!/^[A-Za-z0-9+/]{86}==$/.test(sig)) {
     throw new Error('Remote manifest signature is not strict base64 of 64 bytes');
   }
-  let ok = false;
-  try {
-    ok = crypto.verify(
-      null,
-      Buffer.from(canonicalManifestPayload(manifest), 'utf-8'),
-      crypto.createPublicKey(pem),
-      Buffer.from(sig, 'base64')
-    );
-  } catch (err) {
-    throw new Error(`Manifest signature verification error: ${err.message}`);
+  const payload = Buffer.from(canonicalManifestPayload(manifest), 'utf-8');
+  const sigBytes = Buffer.from(sig, 'base64');
+  let lastError = null;
+  for (const pem of pems) {
+    try {
+      if (crypto.verify(null, payload, crypto.createPublicKey(pem), sigBytes)) {
+        return { checked: true, valid: true };
+      }
+    } catch (err) { lastError = err; }
   }
-  if (!ok) throw new Error('Remote manifest signature mismatch');
-  return { checked: true, valid: true };
+  if (lastError) throw new Error(`Manifest signature verification error: ${lastError.message}`);
+  throw new Error('Remote manifest signature mismatch');
+}
+
+const MANIFEST_VERSION_RE = /^\d{8}-\d{6}$/;
+
+// R83: shape + anti-rollback gate for the remote manifest. Pure (the
+// floor is passed in) so tests can drive it without Electron. The
+// floor is max(bundled version, last signature-verified version);
+// equal is allowed (same-version reload), older is a rollback and
+// falls back to the local bundle. Intentional rollback of a bad
+// release re-publishes the old content under a NEWER timestamp.
+function validateRemoteManifest(manifest, floorVersion) {
+  if (!isPlainObject(manifest)) throw new Error('Remote manifest is not an object');
+  const version = typeof manifest.version === 'string' ? manifest.version.trim() : '';
+  if (!MANIFEST_VERSION_RE.test(version)) {
+    throw new Error(`Remote manifest version is not a publish timestamp: ${version || '(missing)'}`);
+  }
+  if (typeof manifest.indexSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/.test(manifest.indexSha256.trim().toLowerCase())) {
+    throw new Error('Remote manifest indexSha256 missing or invalid');
+  }
+  if (!isPlainObject(manifest.files) || Object.keys(manifest.files).length === 0) {
+    throw new Error('Remote manifest files table missing or empty');
+  }
+  if (typeof floorVersion === 'string' && MANIFEST_VERSION_RE.test(floorVersion)
+      && version < floorVersion) {
+    throw new Error(`Remote manifest version ${version} rolls back below ${floorVersion}; using local bundle`);
+  }
+  return version;
+}
+
+let localBundleVersionCache; // undefined = unread, null = unreadable
+function readLocalBundleVersion() {
+  if (localBundleVersionCache !== undefined) return localBundleVersionCache;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(
+      path.join(__dirname, 'web', 'version.json'), 'utf-8'));
+    localBundleVersionCache = (parsed && typeof parsed.version === 'string'
+      && MANIFEST_VERSION_RE.test(parsed.version.trim()))
+      ? parsed.version.trim() : null;
+  } catch (_) { localBundleVersionCache = null; }
+  return localBundleVersionCache;
 }
 
 // R39: was 64 while the bundle grew to 73 files — every remote manifest
@@ -853,11 +1002,17 @@ const MANIFEST_PATH_RE = /^[A-Za-z0-9._\/-]+$/;
 // Verify every file listed in the manifest against its SHA-256 by fetching
 // it from the same origin. Caps count, rejects path traversal / absolute /
 // cross-origin entries. Throws on any mismatch (caller falls back local).
+// R85: the verified bytes are RETAINED and returned — they are what the
+// renderer will execute, served from memory (hot-update-bundle.js).
+// A total-size cap bounds the retained map (per-file/count caps alone
+// allowed 256 x 4MiB); it is checked on decompressed bytes as read.
 async function verifyManifestFiles(manifest, timeoutMs) {
   const files = (manifest && isPlainObject(manifest.files)) ? manifest.files : null;
-  if (!files) return { checked: false, count: 0 };
+  // R83: a manifest without a hash table verifies nothing; that is a
+  // failed check (local fallback), not a skipped one.
+  if (!files) throw new Error('Remote manifest files table missing');
   const entries = Object.entries(files);
-  if (entries.length === 0) return { checked: false, count: 0 };
+  if (entries.length === 0) throw new Error('Remote manifest files table empty');
   if (entries.length > MANIFEST_MAX_FILES) {
     throw new Error(`Remote manifest lists too many files (${entries.length})`);
   }
@@ -866,6 +1021,8 @@ async function verifyManifestFiles(manifest, timeoutMs) {
   // One overall deadline bounds the whole verification; expiry throws and
   // the caller falls back to the intact local bundle.
   const deadlineMs = Date.now() + Math.min(20000, Math.max(timeoutMs * 2, 10000));
+  const verifiedFiles = new Map();
+  let totalBytes = 0;
   const verifyOne = async ([relPath, expectedRaw]) => {
     const expected = typeof expectedRaw === 'string' ? expectedRaw.trim().toLowerCase() : '';
     if (!/^[a-f0-9]{64}$/.test(expected)) {
@@ -894,23 +1051,41 @@ async function verifyManifestFiles(manifest, timeoutMs) {
     if (actual !== expected) {
       throw new Error(`Remote file SHA-256 mismatch: ${relPath}`);
     }
+    totalBytes += bytes.length;
+    if (totalBytes > BUNDLE_MAX_TOTAL_BYTES) {
+      throw new Error(`Remote bundle too large (> ${BUNDLE_MAX_TOTAL_BYTES} bytes total)`);
+    }
+    verifiedFiles.set(relPath, bytes);
   };
   // Bounded parallelism: sequential fetches could stall startup on a slow
   // CDN; unbounded would hammer it. Batches of 6 keep both in check.
   for (let i = 0; i < entries.length; i += 6) {
     await Promise.all(entries.slice(i, i + 6).map(verifyOne));
   }
-  return { checked: true, count: entries.length };
+  return { checked: true, count: entries.length, files: verifiedFiles, totalBytes };
 }
 
-// Remote-first loader (HTTPS-only + integrity basics) with automatic local offline fallback.
-// Integrity state (P0-7, partial): manifest signature verification skeleton
-// above + per-file hash checks when the manifest carries them + CSP narrowed
-// in web/index.html. Residual: preflight fetch and loadURL are separate
-// requests (TOCTOU) until signed manifests are enforced; local fallback is
-// always intact so a failed check never bricks startup.
+// Remote-first loader (HTTPS-only + integrity) with automatic local
+// offline fallback. Integrity state (P0-7/R83 + R85): mandatory
+// manifest + shape/anti-rollback gate + per-file hash checks + CSP
+// narrowed in web/index.html; signature verification staged until
+// the owner pins a key and the cloud serves signed manifests.
+// R85 closed the preflight/loadURL TOCTOU: the hash-verified bytes
+// are retained in memory and served to the renderer over
+// dango-bundle:// (hot-update-bundle.js), so executed bytes are the
+// verified bytes — no second network fetch, no HTTP-cache staleness,
+// no disk cache. Any failure falls back to the intact bundled local
+// web (never a brick, never an unverified second load; next launch
+// retries remote). Offline stale-bundle loading is deliberately not
+// enabled: the in-memory bundle dies with the process.
 let lastLoadStartedAt = 0;
 const LOAD_MIN_INTERVAL_MS = 3000;
+
+// Dev-only escape hatch: absent from shipped shell-config AND inert
+// in packaged builds, so a user-writable config can never enable it.
+function allowUnverifiedRemoteDev() {
+  return SHELL_CONFIG.allowUnverifiedRemote === true && !app.isPackaged;
+}
 
 async function loadPetUI(force) {
   if (!mainWindow || mainWindow.isDestroyed() || isLoadingUI) return;
@@ -932,28 +1107,13 @@ async function loadPetUI(force) {
     if (REMOTE_URL_INFO) {
       const sep = REMOTE_URL_INFO.href.includes('?') ? '&' : '?';
       const targetUrl = `${REMOTE_URL_INFO.href}${sep}t=${Date.now()}`;
+      let pendingBundleVersion = null;
       try {
-        // Preflight HTTPS entry: reject non-2xx, cross-origin redirects, non-HTML, and malformed pages
-        const { contentType, text: html } = await fetchHttpsText(targetUrl, timeoutMs);
-        if (!/text\/html/i.test(contentType)) {
-          throw new Error(`Unexpected content-type: ${contentType}`);
-        }
-        if (!html.includes('id="stage"') || !html.includes('engine/pet-engine.js')) {
-          throw new Error('Remote HTML failed integrity marker check');
-        }
-
-        const htmlSha256 = crypto.createHash('sha256').update(html, 'utf-8').digest('hex');
-        const pinnedSha = typeof SHELL_CONFIG.integritySha256 === 'string'
-          ? SHELL_CONFIG.integritySha256.trim().toLowerCase()
-          : '';
-        if (pinnedSha && (!/^[a-f0-9]{64}$/.test(pinnedSha) || htmlSha256 !== pinnedSha)) {
-          throw new Error('Remote HTML SHA-256 mismatch against shell-config');
-        }
-
-        // Release manifest (version.json): minShellVersion gate, signature
-        // skeleton, index + per-file hash checks. A manifest that is merely
-        // unreachable keeps old behaviour (load remote); a manifest that
-        // answers but fails a check aborts to the local bundle.
+        // Release manifest (version.json): R83 mandatory, R85 fetched
+        // FIRST — the manifest drives verification, and the verified
+        // index bytes (not a separate preflight fetch) are what runs.
+        // allowUnverifiedRemote is a dev-only escape hatch (see
+        // allowUnverifiedRemoteDev), never active in shipped builds.
         let manifest = null;
         try {
           const verUrl = new URL('version.json', REMOTE_URL_INFO.href);
@@ -964,26 +1124,66 @@ async function loadPetUI(force) {
             if (isPlainObject(parsed)) manifest = parsed;
           }
         } catch (manifestErr) {
-          if (SHELL_CONFIG.requireSignedManifest === true) throw manifestErr;
-          console.warn('[HotUpdate] Manifest fetch failed, continuing without it:', manifestErr.message);
+          if (!allowUnverifiedRemoteDev()) throw manifestErr;
+          console.warn('[HotUpdate] Manifest fetch failed, allowUnverifiedRemote dev override:', manifestErr.message);
         }
+
+        let entryUrl;
         if (manifest) {
+          const floorVersion = [readLocalBundleVersion(), lastVerifiedVersion]
+            .filter((v) => typeof v === 'string' && MANIFEST_VERSION_RE.test(v))
+            .sort().pop() || null;
+          const remoteVersion = validateRemoteManifest(manifest, floorVersion);
           if (typeof manifest.minShellVersion === 'string' && manifest.minShellVersion.trim()) {
             const shellVer = String(SHELL_CONFIG.shellVersion || '0');
             if (compareShellVersions(shellVer, manifest.minShellVersion.trim()) < 0) {
               throw new Error(`Remote bundle requires shell >= ${manifest.minShellVersion} (running ${shellVer}); using local bundle, download the new EXE`);
             }
           }
-          verifyManifestSignature(manifest);
-          if (typeof manifest.indexSha256 === 'string' && manifest.indexSha256.trim()) {
-            const expected = manifest.indexSha256.trim().toLowerCase();
-            if (!/^[a-f0-9]{64}$/.test(expected) || htmlSha256 !== expected) {
-              throw new Error('Remote HTML SHA-256 mismatch against version.json');
-            }
+          const sigState = verifyManifestSignature(manifest);
+          if (!sigState.checked) {
+            console.warn('[HotUpdate] Manifest signature not verified:', sigState.reason);
           }
-          await verifyManifestFiles(manifest, timeoutMs);
-        } else if (SHELL_CONFIG.requireSignedManifest === true) {
-          throw new Error('Signed manifest required but version.json unavailable');
+          // The executed index must be the checked index.
+          assertManifestIndexBinding(manifest);
+          const pinnedSha = typeof SHELL_CONFIG.integritySha256 === 'string'
+            ? SHELL_CONFIG.integritySha256.trim().toLowerCase()
+            : '';
+          if (pinnedSha && (!/^[a-f0-9]{64}$/.test(pinnedSha)
+              || manifest.indexSha256.trim().toLowerCase() !== pinnedSha)) {
+            throw new Error('Remote HTML SHA-256 mismatch against shell-config');
+          }
+          const verified = await verifyManifestFiles(manifest, timeoutMs);
+          // Marker check on the verified index bytes themselves.
+          const indexHtml = verified.files.get('index.html').toString('utf-8');
+          if (!indexHtml.includes('id="stage"') || !indexHtml.includes('engine/pet-engine.js')) {
+            throw new Error('Remote HTML failed integrity marker check');
+          }
+          // High-water mark advances ONLY on a signature-verified
+          // manifest: an unsigned-era attacker must not poison it with
+          // a far-future version and DoS hot updates after they leave.
+          if (sigState.checked && (!lastVerifiedVersion || remoteVersion > lastVerifiedVersion)) {
+            lastVerifiedVersion = remoteVersion;
+            saveShellPrefs();
+          }
+          // Publish the verified bytes as the active bundle BEFORE
+          // loadURL: the renderer mounts during load and queries
+          // get-shell-info / subresources immediately.
+          pendingBundleVersion = remoteVersion;
+          entryUrl = verifiedBundles.setActive(remoteVersion, verified.files);
+        } else if (allowUnverifiedRemoteDev()) {
+          // Dev-only: no manifest, load the origin directly as before
+          // R83. Unreachable in packaged builds.
+          const { contentType, text: html } = await fetchHttpsText(targetUrl, timeoutMs);
+          if (!/text\/html/i.test(contentType)) {
+            throw new Error(`Unexpected content-type: ${contentType}`);
+          }
+          if (!html.includes('id="stage"') || !html.includes('engine/pet-engine.js')) {
+            throw new Error('Remote HTML failed integrity marker check');
+          }
+          entryUrl = targetUrl;
+        } else {
+          throw new Error('Remote manifest unavailable; using local bundle');
         }
 
         // Set mode BEFORE loadURL: renderer mounts during load and queries
@@ -993,7 +1193,7 @@ async function loadPetUI(force) {
         let loadTimer = null;
         try {
           await Promise.race([
-            mainWindow.loadURL(targetUrl),
+            mainWindow.loadURL(entryUrl),
             new Promise((_, reject) => {
               loadTimer = setTimeout(() => {
                 if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1010,13 +1210,19 @@ async function loadPetUI(force) {
         return;
       } catch (err) {
         console.warn('[HotUpdate] Remote load failed:', err.message);
+        // A bundle that failed to load must not stay trusted/served.
+        // (A previously running bundle of another version is kept
+        // until the local fallback below replaces its page.)
+        if (pendingBundleVersion
+            && verifiedBundles.activeVersion() === pendingBundleVersion) {
+          verifiedBundles.remove(pendingBundleVersion);
+        }
         if (mainWindow && !mainWindow.isDestroyed()) {
           try { mainWindow.webContents.stop(); } catch (_) {}
         }
         if (!fallbackToLocal) return;
       }
     }
-
     currentMode = 'local';
     if (mainWindow && !mainWindow.isDestroyed()) {
       await mainWindow.loadFile(LOCAL_ENTRY);
@@ -1225,17 +1431,25 @@ function createWindow() {
     // desired state (an old web build that never syncs stays clean).
     shortcutCaptureSuspended = false;
     suspendPetShortcuts('navigation');
+    // R83: no renderer = no sensing; the new renderer re-syncs its
+    // preference (set-global-input-enabled clears this) after boot.
+    globalInputRendererSuspended = true;
+    applyGlobalInputDesired();
   });
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     setWindowIgnoreMouse(mainWindow, true);
     shortcutCaptureSuspended = false;
     suspendPetShortcuts('renderer-gone');
+    globalInputRendererSuspended = true;
+    applyGlobalInputDesired();
     const reason = (details && details.reason) || 'unknown';
     if (reason !== 'clean-exit') scheduleRecovery('render-process-gone:' + reason);
   });
   mainWindow.on('unresponsive', () => {
     setWindowIgnoreMouse(mainWindow, true);
     suspendPetShortcuts('unresponsive');
+    globalInputRendererSuspended = true;
+    applyGlobalInputDesired();
     writeHealthLog('warn', 'recovery', 'renderer unresponsive; watching 15s');
     // A GC pause or a heavy GIF encode can trip 'unresponsive' briefly;
     // only a sustained hang earns a reload.
@@ -1248,14 +1462,24 @@ function createWindow() {
   mainWindow.on('responsive', () => {
     if (unresponsiveTimer) { clearTimeout(unresponsiveTimer); unresponsiveTimer = null; }
     resumePetShortcuts();
+    globalInputRendererSuspended = false;
+    applyGlobalInputDesired();
   });
   mainWindow.on('hide', () => {
     setWindowIgnoreMouse(mainWindow, true);
     // Hidden pet = no global keys held hostage; tray/second-instance
     // brings it back and 'show' re-registers the desired set.
     suspendPetShortcuts('hidden');
+    // R83: hidden pet does not sense input at all (native hook stops,
+    // cursor poll already gates on visibility).
+    applyGlobalInputDesired();
   });
-  mainWindow.on('show', () => { resumePetShortcuts(); cursorLastMoveAt = Date.now(); scheduleCursorPoll(cursorFollow.CONFIG.pollActiveMs); });
+  mainWindow.on('show', () => {
+    resumePetShortcuts();
+    cursorLastMoveAt = Date.now();
+    scheduleCursorPoll(cursorFollow.CONFIG.pollActiveMs);
+    applyGlobalInputDesired();
+  });
   mainWindow.on('closed', () => {
     if (mouseBlockTimer) {
       clearTimeout(mouseBlockTimer);
@@ -1424,6 +1648,9 @@ function shellInfoFor(event) {
     const url = event && event.senderFrame && event.senderFrame.url;
     if (typeof url === 'string') {
       if (/^https:/i.test(url)) mode = 'remote';
+      // R85: verified-bundle pages are remote mode even though the
+      // bytes are served from main-process memory, not the network.
+      else if (verifiedBundles.isTrustedEntryUrl(url)) mode = 'remote';
       else if (/^file:/i.test(url)) mode = 'local';
     }
   } catch (_) {}
@@ -1459,6 +1686,57 @@ ipcMain.handle('check-hot-update', async (event) => {
     mode: currentMode,
     hasRemote: Boolean(ALLOWED_REMOTE_ORIGIN)
   };
+});
+
+// R85: renderer update poller version probe. The remote page no
+// longer lives on the HTTPS origin (verified bytes are served over
+// dango-bundle://), so its relative version.json fetch would hit the
+// bundle store, and a cross-origin fetch would face CORS. The shell
+// fetches the manifest instead (same capped, same-origin-redirect-
+// validated path as loadPetUI) and returns only display fields.
+// Read-only: this never advances the anti-rollback high-water mark
+// and never loads anything; applying an update still goes through
+// loadPetUI's full verification. 60s result cache + in-flight dedupe
+// bound IPC-driven fetch rate.
+let remoteVersionCache = { at: 0, value: null };
+let remoteVersionInFlight = null;
+const REMOTE_VERSION_CACHE_MS = 60000;
+ipcMain.handle('get-remote-version-info', async (event) => {
+  if (!isTrustedIpcSender(event)) return null;
+  if (!REMOTE_URL_INFO) return null;
+  const nowMs = Date.now();
+  if (nowMs - remoteVersionCache.at < REMOTE_VERSION_CACHE_MS) {
+    return remoteVersionCache.value;
+  }
+  if (remoteVersionInFlight) return remoteVersionInFlight;
+  remoteVersionInFlight = (async () => {
+    try {
+      const verUrl = new URL('version.json', REMOTE_URL_INFO.href);
+      verUrl.searchParams.set('t', String(Date.now()));
+      if (verUrl.origin !== ALLOWED_REMOTE_ORIGIN) return null;
+      const timeoutMs = Math.max(1500, Math.min(30000, Number(SHELL_CONFIG.remoteTimeoutMs) || 6000));
+      const verRes = await fetchHttpsText(verUrl.href, Math.min(timeoutMs, 8000), FETCH_CAP_MANIFEST_BYTES);
+      const parsed = JSON.parse(verRes.text);
+      if (!isPlainObject(parsed) || typeof parsed.version !== 'string' || !parsed.version.trim()) {
+        return null;
+      }
+      return {
+        version: parsed.version.trim().slice(0, 64),
+        note: typeof parsed.note === 'string' ? parsed.note.slice(0, 200) : '',
+        minShellVersion: (typeof parsed.minShellVersion === 'string' && parsed.minShellVersion.trim())
+          ? parsed.minShellVersion.trim().slice(0, 32) : null
+      };
+    } catch (_) {
+      return null;
+    }
+  })();
+  try {
+    const value = await remoteVersionInFlight;
+    remoteVersionCache = { at: Date.now(), value };
+    return value;
+  } finally {
+    remoteVersionInFlight = null;
+  }
 });
 
 ipcMain.on('notify', (event, payload) => {
@@ -1514,6 +1792,8 @@ ipcMain.handle('set-global-input-enabled', (event, enabled) => {
   if (!isTrustedIpcSender(event)) return { ok: false, enabled: false, available: false, running: false, error: 'untrusted-sender' };
   if (typeof enabled !== 'boolean') return Object.assign(globalInputState(), { ok: false, error: 'invalid' });
   globalInputDesired = enabled;
+  globalInputRendererSuspended = false; // a syncing renderer is alive
+  saveShellPrefs(); // R83 mirror: opt-out holds from next process start
   return applyGlobalInputDesired();
 });
 
@@ -1535,6 +1815,13 @@ ipcMain.on('cursor-poll-state', (event, payload) => {
   const clean = cursorFollow.sanitizePollState(payload);
   if (!clean) return;
   cursorPollState = clean;
+  // R83: quiet stops the native hook, not just reactions. Mirror +
+  // reconcile only on change (this IPC also fires on follow toggles).
+  if (globalInputQuiet !== clean.quiet) {
+    globalInputQuiet = clean.quiet;
+    saveShellPrefs();
+    applyGlobalInputDesired();
+  }
   // Wake promptly when follow turns on / quiet turns off.
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
     scheduleCursorPoll(cursorFollow.CONFIG.pollActiveMs);
@@ -1582,6 +1869,8 @@ ipcMain.on('load-local-fallback', (event) => {
   localFallbackUsedAt = nowMs;
   writeHealthLog('warn', 'hot-update', 'remote bootstrap failed; loading local bundle');
   currentMode = 'local';
+  // R85: the remote bundle is deemed broken; stop serving/trusting it.
+  verifiedBundles.clear();
   if (mainWindow && !mainWindow.isDestroyed()) {
     setWindowIgnoreMouse(mainWindow, true);
     mainWindow.loadFile(LOCAL_ENTRY).catch((err) => {
@@ -1601,14 +1890,36 @@ app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 app.whenReady().then(() => {
+  // R85: serve hash-verified bundle bytes from memory. Registered
+  // before createWindow/loadPetUI so the first remote load resolves.
+  try {
+    protocol.handle(BUNDLE_SCHEME, createBundleProtocolHandler(verifiedBundles));
+  } catch (err) {
+    // Without the handler every remote load fails closed to the
+    // bundled local web in loadPetUI; never brick startup.
+    console.warn('[HotUpdate] bundle protocol handler failed:', err && err.message);
+    writeHealthLog('warn', 'hot-update', 'bundle protocol handler failed; remote loads will fall back local');
+  }
   writeHealthLog('info', 'main',
     'start shell=' + String(SHELL_CONFIG.shellVersion || '?') +
     ' platform=' + process.platform + ' arch=' + process.arch +
     ' electron=' + process.versions.electron);
   try {
-    powerMonitor.on('suspend', () => { cursorSuspended = true; });
-    powerMonitor.on('lock-screen', () => { cursorSuspended = true; });
-    const onWake = () => { cursorSuspended = false; cursorLastMoveAt = Date.now(); };
+    // R83: sleep/lock stops the native hook; wake reconciles with a
+    // fresh start (also recovers from silent OS unhook on resume).
+    const onPowerSuspend = () => {
+      cursorSuspended = true;
+      globalInputPowerSuspended = true;
+      applyGlobalInputDesired();
+    };
+    powerMonitor.on('suspend', onPowerSuspend);
+    powerMonitor.on('lock-screen', onPowerSuspend);
+    const onWake = () => {
+      cursorSuspended = false;
+      cursorLastMoveAt = Date.now();
+      globalInputPowerSuspended = false;
+      applyGlobalInputDesired();
+    };
     powerMonitor.on('resume', onWake);
     powerMonitor.on('unlock-screen', onWake);
   } catch (_) {}

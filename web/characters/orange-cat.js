@@ -10,13 +10,15 @@ window.PetApp.characters.register({
   shortTitle: '橘子随身工具箱',
   badge: '骨骼',
   type: 'bone',
-  // Design space 200x200 (ground-centre origin); 200 * 0.72 = 144px,
-  // same on-desktop size the pixel cat had.
+  // Design space 200x200 (ground-centre origin); 200 * 0.80 = 160px,
+  // same on-desktop footprint as the panda (R70 unified size law).
+  // groundOffset -6: measured feet sit +4.4px below origin at 0.72,
+  // so origin lifts by ~4.8px and feet land exactly on groundY.
   gridSize: 200,
   frameWidth: 200,
   frameHeight: 200,
-  baseScale: 0.72,
-  groundOffset: 4,
+  baseScale: 0.80,
+  groundOffset: -6,
   motion: { chase: true, pounce: true, roll: true, yarnBall: true, sticker: true },
   animations: {
     idle: { state: 'idle' },

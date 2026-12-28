@@ -182,7 +182,10 @@ test('r32 wiring: load order, registry, aliases, new ceiling 7120', () => {
   }
   assert.ok(engine.split('\n').length - 1 <= 7120, 'pet-engine ceiling 7120 after R60/R61 parallel wiring');
   const mod = read('web/engine/hot-update.js');
-  assert.ok(mod.split('\n').length - 1 <= 340, 'hot-update stays focused');
+  // R85: +shell-probe support resolution (verified-bundle serving
+  // moved the page off-origin); ceiling raised 340 -> 380 for that
+  // block only, module stays single-purpose.
+  assert.ok(mod.split('\n').length - 1 <= 380, 'hot-update stays focused');
   assert.match(mod, /256 \* 1024/, 'manifest cap moved with code');
   assert.match(mod, /30 \* 60 \* 1000/, 'poll interval moved with code');
   assert.doesNotMatch(engine, /UPDATE_POLL_INTERVAL_MS/, 'no duplicate poller in engine');

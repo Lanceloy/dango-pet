@@ -66,6 +66,9 @@
     storage: 'engine/storage.js',
     releaseInfo: 'engine/release-info.js',
     iconSet: 'engine/icon-set.js',
+    visualSystem: 'engine/visual-system.js',
+    actionSystem: 'engine/action-system.js',
+    pointerPartner: 'engine/pointer-partner.js',
     storybookFinish: 'engine/storybook-finish.js',
     audio: 'engine/audio.js',
     perfBudget: 'engine/perf-budget.js',
@@ -124,6 +127,7 @@
     storage: () => window.PetApp && window.PetApp.storage,
     releaseInfo: () => window.PetApp && window.PetApp.releaseInfo,
     iconSet: () => window.PetApp && window.PetApp.iconSet,
+    visualSystem: () => window.PetApp && window.PetApp.visualSystem,
     storybookFinish: () => window.PetApp && window.PetApp.storybookFinish,
     audio: () => window.PetApp && window.PetApp.audio,
     perfBudget: () => window.PetApp && window.PetApp.perfBudget,
@@ -533,9 +537,22 @@
     // bundle (partial deploy) falls back to the bundled local UI via
     // the shell instead of stranding the user on an error banner.
     // Old shells lack the channel; local mode shows the banner as-is.
+    // R85: the remote bundle is served from verified in-memory bytes
+    // (dango-bundle://), so protocol no longer identifies remote
+    // mode — ask the shell. The https check stays as the fallback
+    // for shells too old to report a mode.
+    let shellMode = null;
+    if (IS_ELECTRON && window.desktopPet &&
+        typeof window.desktopPet.getShellInfo === 'function') {
+      try {
+        const info = await window.desktopPet.getShellInfo();
+        if (info && typeof info.mode === 'string') shellMode = info.mode;
+      } catch (_) {}
+    }
     if (IS_ELECTRON && window.desktopPet &&
         typeof window.desktopPet.loadLocalFallback === 'function' &&
-        /^https?:$/i.test(window.location.protocol)) {
+        (shellMode === 'remote'
+          || (shellMode === null && /^https?:$/i.test(window.location.protocol)))) {
       window.desktopPet.loadLocalFallback();
       return;
     }

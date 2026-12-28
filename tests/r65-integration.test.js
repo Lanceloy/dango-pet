@@ -45,22 +45,22 @@ test('r65 engine: chase reuses follow pref (default off), suppression, yarn, sti
   assert.match(e, /function stepBoneCat\(dt, groundY\)/);
   assert.match(e, /cat\.setTarget\(steer\.targetX \/ s/);
   assert.match(e, /cat\.setChaseEnabled\(owns\)/);
-  assert.match(e, /followCursorEnabled && cursorKnown/);
+  assert.match(e, /isFollowing\(\) && cursorKnown/); // R82 unified follow predicate
   assert.match(e, /function boneSuppressed\(\)/);
   for (const gate of ['quietMode', "pet.state === 'nap'", 'pet.isDragging']) {
     assert.ok(e.includes(gate), gate);
   }
   assert.match(e, /function toggleYarnBall\(\)/);
   assert.match(e, /createYarnBall\(/);
-  assert.match(e, /drawYarnBall\(ctx, yarnBall, boneScale\(\)\)/);
-  assert.match(e, /boneCat\.setSticker\(boneStickerEnabled\)/);
+  assert.match(e, /drawYarnBall\(ctx, yarnBall, boneScale\(\), \{/); // R70 yarn follows finish+shadow
+  assert.match(e, /boneStickerEnabled.*=== false/, 'R70 legacy sticker-off migrates to finish off');
   assert.match(e, /onMotionEvent/);
   assert.match(e, /boneCat\.react\(dec\.reaction, dec\.params\)/);
   // Panda untouched: follow steer still exists for non-bone characters.
   assert.match(e, /computeFollowTarget/);
   const defaults = require('../web/engine/default-prefs.js');
   assert.equal(defaults.BY_KEY.followCursorEnabled.def, false, 'follow stays default off');
-  assert.equal(defaults.BY_KEY.boneStickerEnabled.def, true, 'sticker default on');
+  assert.equal(defaults.BY_KEY.boneStickerEnabled, undefined, 'R70 sticker pref merged into unified finish');
 });
 
 test('r65 menu: yarn item only for bone cat, panda menu stays four', () => {

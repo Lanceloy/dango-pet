@@ -13,6 +13,18 @@ contextBridge.exposeInMainWorld('desktopPet', {
   saveStorageSync: (data) => ipcRenderer.sendSync('storage-save-sync', data),
   getShellInfo: () => ipcRenderer.invoke('get-shell-info'),
   checkHotUpdate: () => ipcRenderer.invoke('check-hot-update'),
+  // R85: shell-side manifest probe for the update poller (the remote
+  // page is served from verified in-memory bytes, not the HTTPS
+  // origin, so it cannot fetch version.json relatively). Shape the
+  // reply here; main already caps/sanitizes every field.
+  getRemoteVersionInfo: () => ipcRenderer.invoke('get-remote-version-info').then((info) => {
+    if (!info || typeof info.version !== 'string' || !info.version) return null;
+    return {
+      version: info.version.slice(0, 64),
+      note: typeof info.note === 'string' ? info.note.slice(0, 200) : '',
+      minShellVersion: typeof info.minShellVersion === 'string' ? info.minShellVersion.slice(0, 32) : null
+    };
+  }),
   notify: (title, body) => ipcRenderer.send('notify', { title, body }),
   reloadApp: () => ipcRenderer.send('reload-app'),
   loadLocalFallback: () => ipcRenderer.send('load-local-fallback'),

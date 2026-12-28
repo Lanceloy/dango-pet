@@ -76,7 +76,7 @@ test('r65 bone-cat: pixel sheet deleted, display size unchanged', () => {
   const def = loadCharacter('web/characters/orange-cat.js');
   assert.equal(def.id, 'pixel-cat'); // legacy id, zero save migration
   assert.equal(def.type, 'bone');
-  assert.equal(def.frameWidth * def.baseScale, 144); // same as pixel era
+  assert.equal(def.frameWidth * def.baseScale, 160); // R70 same footprint as panda
   assert.ok(!fs.existsSync(path.join(root, 'web/characters/pixel-cat')),
     'pixel-cat sheet directory deleted');
 });

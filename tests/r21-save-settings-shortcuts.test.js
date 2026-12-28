@@ -36,14 +36,17 @@ test('r21 backup: build excludes license, keeps unknown future keys, checksum ve
   assert.equal(backup.version, 1);
   assert.ok(!Object.prototype.hasOwnProperty.call(backup.data,'license'), 'credentials never enter the backup file');
   assert.deepEqual(backup.data['future.feature.v9'], { hello: 'world' });
-  assert.deepEqual(backup.otherKeys, ['customCharacters', 'future.feature.v9', 'petPacks.v1', 'town.state', 'town.wallet'], 'legacy paid/import keys kept inert');
+  assert.deepEqual(backup.otherKeys, ['future.feature.v9'], 'R81: legacy dead keys purged, unknown future kept');
+  for (const k of ['customCharacters', 'petPacks.v1', 'town.state', 'town.wallet']) {
+    assert.ok(!(k in backup.data), k + ' excluded from backup (R81)');
+  }
   assert.match(backup.checksum, /^[0-9a-f]{8}$/);
   const text = V.serializeBackup(backup);
   assert.ok(!text.includes('SECRET-TOKEN'));
   const parsed = V.parseBackup(text);
   assert.equal(parsed.ok, true);
   assert.equal(parsed.backup.data.petDisplayName, '小镇长');
-  assert.equal(parsed.backup.data['town.wallet'].stars, 432);
+  assert.ok(!('town.wallet' in parsed.backup.data), 'dead keys stay out after round-trip');
 });
 
 test('r21 backup: checksum is order-independent and tamper-evident', () => {
@@ -51,7 +54,7 @@ test('r21 backup: checksum is order-independent and tamper-evident', () => {
   const b = V.crc32(V.canonicalStringify({ a: { c: 3, d: 2 }, b: 1 }));
   assert.equal(a, b);
   const backup = V.buildBackup(sampleSnapshot(), {});
-  const text = V.serializeBackup(backup).replace('"stars": 432', '"stars": 99999');
+  const text = V.serializeBackup(backup).replace('"scale": 1.25', '"scale": 9.99');
   assert.deepEqual(V.parseBackup(text), { ok: false, error: 'checksum' });
   // Truncated file and wrong shapes get plain error codes, never a throw.
   assert.equal(V.parseBackup(text.slice(0, 40)).error, 'not-json');
@@ -60,7 +63,7 @@ test('r21 backup: checksum is order-independent and tamper-evident', () => {
   const v2 = JSON.parse(V.serializeBackup(backup));
   v2.version = 2;
   assert.equal(V.parseBackup(JSON.stringify(v2)).error, 'bad-version');
-  assert.equal(V.parseBackup('x'.repeat(V.MAX_BACKUP_BYTES + 1)).error, 'too-large');
+  assert.equal(V.parseBackup('x'.repeat(V.MAX_BACKUP_FILE_BYTES + 1)).error, 'too-large'); // R81: file cap 64MB, store cap stays 16MB
 });
 
 test('r21 backup: crafted file cannot smuggle license or prototype keys', () => {
@@ -75,10 +78,9 @@ test('r21 backup: crafted file cannot smuggle license or prototype keys', () => 
   assert.equal(parsed.ok, true);
   assert.ok(!Object.prototype.hasOwnProperty.call(parsed.backup.data,'license'));
   assert.ok(!Object.prototype.hasOwnProperty.call(parsed.backup.data,'__proto__'));
-  assert.deepEqual(parsed.droppedKeys.sort(), ['__proto__', 'license']);
+  assert.deepEqual(parsed.droppedKeys.sort(), ['__proto__', 'license', 'town.state']);
   assert.equal({}.polluted, undefined);
-  assert.ok(parsed.strippedNested >= 1);
-  assert.equal(parsed.backup.data['town.state'].bond, 1);
+  assert.ok(!('town.state' in parsed.backup.data), 'R81: dead key dropped on import');
 });
 
 test('r21 backup: preview counts only, peeks defensively', () => {
@@ -90,7 +92,7 @@ test('r21 backup: preview counts only, peeks defensively', () => {
   assert.equal(preview.customCharacters, undefined, 'import preview counts deleted');
   assert.equal(preview.todos, 2);
   assert.equal(preview.petPacks, undefined, 'pack preview counts deleted');
-  assert.deepEqual(preview.otherKeys, ['customCharacters', 'future.feature.v9', 'petPacks.v1', 'town.state', 'town.wallet']);
+  assert.deepEqual(preview.otherKeys, ['future.feature.v9'], 'R81: preview other = unknown only');
   assert.ok(!preview.groups.some((g) => g.id === 'town'), 'town group deleted');
   // Hostile shapes do not throw and do not leak raw contents.
   const junk = V.previewBackup({ data: { 'town.wallet': 'nope', todos: 42, petDisplayName: 7 } });
@@ -110,6 +112,7 @@ test('r21 restore plan: catalog exact, unknown current preserved, license untouc
   assert.equal(plan.set['future.x'], 1);
   assert.deepEqual(plan.remove, ['scale'], 'catalog key absent from backup is rolled back');
   assert.ok(!('license' in plan.set) && !plan.remove.includes('license'));
+  assert.deepEqual(plan.purgeLegacy, ['license'], 'R81: dead current keys purge separately, not counted as removed settings');
   assert.ok(!plan.remove.includes('newer.feature'), 'unknown current keys survive an older backup');
 });
 

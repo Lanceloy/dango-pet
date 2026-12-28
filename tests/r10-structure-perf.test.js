@@ -18,7 +18,7 @@ const budget = require('../web/engine/perf-budget.js');
 
 function seededRng(seed) {
   let s = seed >>> 0;
-  return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+  return () => { s = (s * 1103515245 + 12346) % 2147483648; return s / 2147483648; };
 }
 function avgMs(n, fn) {
   for (let i = 0; i < Math.min(200, n); i++) fn(i);
@@ -104,7 +104,9 @@ test('r10 wiring: index.html load order and app.js module registry', () => {
 test('r10 wiring: hosts read caps/tiers from perf-budget, values unchanged', () => {
   const pet = read('web/engine/pet-engine.js');
   assert.ok(pet.includes('const MAX_PARTICLES = perfBudget.PARTICLE_CAPS.fx;'));
-  assert.ok(pet.includes('return FRAME_MS.nap') || pet.includes('FRAME_MS.nap : FRAME_MS.idle'));
+  // R84: tier decision lives in perf-budget; engine delegates.
+  assert.ok(pet.includes('perfBudget.decideFrameIntervalMs({'));
+  assert.ok(read('web/engine/perf-budget.js').includes('FRAME_INTERVAL_MS.nap : FRAME_INTERVAL_MS.idle'));
   assert.ok(!/return pet\.state === 'nap' \? 200 : 100/.test(pet), 'no stale frame literals');
   assert.equal(budget.PARTICLE_CAPS.fx, 120);
   assert.equal(budget.CACHE_CAPS, undefined, 'sheet caches deleted with import pipeline');

@@ -56,8 +56,8 @@ test('r55 E5 todo: archive version bump + dedupe + save reload guard', () => {
 test('r55 D2 disclosure: marked only after showing, quiet defers', () => {
   const e = read('web/engine/pet-engine.js');
   const fn = e.slice(e.indexOf('function maybeGlobalInputDisclosure'));
-  const body = fn.slice(0, 900);
-  assert.ok(body.indexOf("say('我会数你打字") < body.indexOf("storage.set('globalInputDisclosed', true)"),
+  const body = fn.slice(0, 1600); // R83 two-variant copy + availability gate
+  assert.ok(body.indexOf("say(first60Text(") < body.indexOf("storage.set('globalInputDisclosed', true)"),
     'disclosed flag written after say, not before');
   assert.match(body, /quietMode \|\| document\.hidden/);
 });

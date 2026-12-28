@@ -50,20 +50,20 @@ test('r58 privacy hook section: facts present in all three languages', () => {
   const de = attrs(page, 'data-de').join('\n');
   // counts only / never key identity / local / default on / disclosed / off
   for (const a of ['只计数', '不记键位', '默认开启', '首次启动', '气泡明示', '一键可关',
-    '零监听', '不记录、不保存、不联网', '3 秒', 'global-input-hook.js',
+    '零感知', '不记录、不保存、不联网', '3 秒', 'global-input-hook.js',
     'tests/r50-global-input.test.js']) assert.ok(zh.includes(a), `zh anchor ${a}`);
   for (const a of ['counts only', 'never which key', 'on by default', 'first-run bubble',
-    'nothing is listened to', '3-second', 'cannot become a keylogger']) {
+    'nothing is sensed', '3-second', 'cannot become a keylogger']) {
     assert.ok(en.toLowerCase().includes(a.toLowerCase()), `en anchor ${a}`);
   }
   for (const a of ['nur die Anzahl', 'nie welche Taste', 'standardmäßig an',
     'Sprechblase', 'kein Keylogger', '3-Sekunden']) {
     assert.ok(de.includes(a), `de anchor ${a}`);
   }
-  // disclosure bubble quoted verbatim from the engine
-  const engine = read('web/engine/pet-engine.js');
-  const bubble = '我会数你打字的节奏跟着拍爪——永不读你按了哪个键（音量键除外，只为竖耳回应，不拦系统音量），本地处理。设置里可关。';
-  assert.ok(engine.includes(bubble), 'engine disclosure string exists');
+  // disclosure bubble quoted verbatim from the first-run copy table
+  const firstRun = read('web/engine/first-run.js');
+  const bubble = '我会看你的光标、数你打字点击滚轮的节奏、留意音量键的动静，只为陪你反应——永不读你按了哪个键（音量键只观察不拦截，系统音量照常），不记录、不上传，本地处理。设置里可关；安静或藏起来时，打字和音量感知会停。';
+  assert.ok(firstRun.includes(bubble), 'first-run disclosure string exists');
   assert.ok(page.includes(bubble), 'privacy quotes the real bubble');
 });
 
