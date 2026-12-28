@@ -1,44 +1,44 @@
 'use strict';
 
-// Hot-update fetch with same-origin redirect following.
+// Hot-update fetch with same-origin redirect validation.
 //
 // Cloudflare Workers static assets canonicalizes HTML paths by default
 // (html_handling): GET /index.html -> 307 Location: /, and
-// /demo-bone-cat.html -> /demo-bone-cat/. The shell previously fetched
-// with redirect:'error', so manifest verification of index.html always
-// threw "Attempted to redirect, but redirect policy was 'error'" and
-// hot update silently fell back to the local bundle (Lance, 2026-12-28).
+// /demo-bone-cat.html -> /demo-bone-cat/.
 //
-// Security intent is unchanged: redirects are followed manually, at
-// most MAX_REDIRECTS hops, and every hop must stay HTTPS on the exact
-// same origin as the original URL. Cross-origin or downgrade redirects
-// throw, and the caller falls back to the intact local bundle.
-const MAX_REDIRECTS = 3;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-
+// History: redirect:'error' rejected those hops outright (Lance,
+// 2026-12-28 10:05), and redirect:'manual' does not work in Electron's
+// net.fetch (Chromium network stack): it throws "Redirect was
+// cancelled" instead of returning the redirect response (Lance,
+// 2026-12-28 10:26, after R63). So redirects are followed by the
+// platform (redirect:'follow', supported by both net.fetch and
+// undici) and the FINAL url is validated afterwards: it must stay
+// HTTPS on the exact same origin as the request, otherwise we throw
+// and the caller falls back to the intact local bundle. Requests are
+// plain GETs with no credentials or custom headers, and every
+// hot-update payload is additionally SHA-256 verified against the
+// manifest before use, so a cross-origin hop cannot inject content.
 async function fetchFollowingSameOriginRedirects(fetchFn, url, options = {}) {
   const origin = new URL(url).origin;
-  let current = url;
-  for (let hop = 0; ; hop++) {
-    const res = await fetchFn(current, {
-      redirect: 'manual',
-      cache: 'no-store',
-      signal: options.signal
-    });
-    if (!REDIRECT_STATUSES.has(res.status)) return res;
-    const location = res.headers && typeof res.headers.get === 'function'
-      ? res.headers.get('location')
-      : null;
-    if (!location) throw new Error(`Redirect ${res.status} without Location header`);
-    if (hop >= MAX_REDIRECTS) throw new Error(`Too many redirects (> ${MAX_REDIRECTS})`);
-    const next = new URL(location, current);
-    if (next.protocol !== 'https:' || next.origin !== origin) {
-      throw new Error(`Blocked cross-origin redirect: ${current} -> ${next.href}`);
+  const res = await fetchFn(url, {
+    redirect: 'follow',
+    cache: 'no-store',
+    signal: options.signal
+  });
+  // res.url is the final URL after redirects (net.fetch and undici
+  // both populate it). If an implementation leaves it empty, there is
+  // nothing to validate against; the manifest hash check still gates
+  // every payload.
+  if (res && typeof res.url === 'string' && res.url) {
+    let finalUrl;
+    try { finalUrl = new URL(res.url); } catch (_) {
+      throw new Error(`Blocked unparseable final URL: ${res.url}`);
     }
-    // Drain/cancel the redirect body so the connection is not held open.
-    try { if (res.body && typeof res.body.cancel === 'function') await res.body.cancel(); } catch (_) {}
-    current = next.href;
+    if (finalUrl.protocol !== 'https:' || finalUrl.origin !== origin) {
+      throw new Error(`Blocked cross-origin redirect: ${url} -> ${finalUrl.href}`);
+    }
   }
+  return res;
 }
 
-module.exports = { fetchFollowingSameOriginRedirects, MAX_REDIRECTS };
+module.exports = { fetchFollowingSameOriginRedirects };

@@ -759,7 +759,7 @@ async function fetchHttpsText(url, timeoutMs, maxBytes = FETCH_CAP_HTML_BYTES) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Same-origin redirects followed manually (CF assets 307s /index.html -> /);
+    // Platform follows redirects, final URL same-origin validated (CF 307s /index.html -> /);
     // cross-origin/downgrade hops throw. See hot-update-fetch.js.
     const res = await fetchFollowingSameOriginRedirects(fetchFn, url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -779,7 +779,7 @@ async function fetchHttpsBytes(url, timeoutMs, maxBytes = FETCH_CAP_FILE_BYTES) 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Same-origin redirects followed manually (CF assets 307s /index.html -> /);
+    // Platform follows redirects, final URL same-origin validated (CF 307s /index.html -> /);
     // cross-origin/downgrade hops throw. See hot-update-fetch.js.
     const res = await fetchFollowingSameOriginRedirects(fetchFn, url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

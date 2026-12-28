@@ -7,53 +7,48 @@ const ROOT = path.join(__dirname, '..');
 const { fetchFollowingSameOriginRedirects } = require('../hot-update-fetch.js');
 const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const helper = fs.readFileSync(path.join(ROOT, 'hot-update-fetch.js'), 'utf8');
 
-function fakeRes(status, location) {
-  return {
-    status,
-    headers: { get: (n) => (n.toLowerCase() === 'location' ? location : null) },
-    body: { cancel: async () => {} }
-  };
+function fakeRes(status, finalUrl) {
+  return { status, url: finalUrl, headers: { get: () => null } };
 }
 
-test('same-origin 307 (CF /index.html -> /) is followed', async () => {
+test('platform follows same-origin 307 (CF /index.html -> /), final URL validated', async () => {
   const seen = [];
   const fetchFn = async (url, opts) => {
     seen.push([url, opts.redirect]);
-    return url.includes('/index.html') ? fakeRes(307, '/') : fakeRes(200, null);
+    return fakeRes(200, 'https://pet.example/');
   };
   const res = await fetchFollowingSameOriginRedirects(fetchFn, 'https://pet.example/index.html?t=1');
   assert.equal(res.status, 200);
-  assert.deepEqual(seen, [
-    ['https://pet.example/index.html?t=1', 'manual'],
-    ['https://pet.example/', 'manual']
-  ]);
+  assert.deepEqual(seen, [['https://pet.example/index.html?t=1', 'follow']]);
 });
 
-test('cross-origin and downgrade redirects are blocked', async () => {
+test('cross-origin and downgrade final URLs are blocked', async () => {
   await assert.rejects(
-    fetchFollowingSameOriginRedirects(async () => fakeRes(302, 'https://evil.example/'), 'https://pet.example/app.js'),
+    fetchFollowingSameOriginRedirects(async () => fakeRes(200, 'https://evil.example/'), 'https://pet.example/app.js'),
     /cross-origin redirect/
   );
   await assert.rejects(
-    fetchFollowingSameOriginRedirects(async () => fakeRes(302, 'http://pet.example/'), 'https://pet.example/app.js'),
+    fetchFollowingSameOriginRedirects(async () => fakeRes(200, 'http://pet.example/app.js'), 'https://pet.example/app.js'),
     /cross-origin redirect/
   );
 });
 
-test('redirect loop hits hop cap; missing Location throws', async () => {
+test('empty final URL passes (hash gate still applies); unparseable final URL blocked', async () => {
+  const res = await fetchFollowingSameOriginRedirects(async () => fakeRes(200, ''), 'https://pet.example/app.js');
+  assert.equal(res.status, 200);
   await assert.rejects(
-    fetchFollowingSameOriginRedirects(async () => fakeRes(307, '/loop'), 'https://pet.example/loop'),
-    /Too many redirects/
-  );
-  await assert.rejects(
-    fetchFollowingSameOriginRedirects(async () => fakeRes(307, null), 'https://pet.example/x'),
-    /without Location/
+    fetchFollowingSameOriginRedirects(async () => fakeRes(200, '::not a url::'), 'https://pet.example/app.js'),
+    /unparseable final URL/
   );
 });
 
-test('main.js uses same-origin redirect fetch, no redirect:error left', () => {
+test('no manual/error redirect modes left (Electron net.fetch cancels manual)', () => {
   assert.doesNotMatch(main, /redirect: 'error'/);
+  assert.doesNotMatch(helper, /redirect: 'manual'/);
+  assert.doesNotMatch(helper, /redirect: 'error'/);
+  assert.match(helper, /redirect: 'follow'/);
   assert.match(main, /require\('\.\/hot-update-fetch\.js'\)/);
   assert.equal((main.match(/fetchFollowingSameOriginRedirects\(fetchFn, url/g) || []).length, 2);
 });
