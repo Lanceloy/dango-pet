@@ -34,8 +34,10 @@
   });
 
   function finite(v, fallback) {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : fallback;
+    // R68: only real numbers count — Number(null/false/'') === 0 used
+    // to restore a corrupted save onto the horizon at far scale.
+    if (typeof v !== 'number') return fallback;
+    return Number.isFinite(v) ? v : fallback;
   }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function clampDepth(d) { return clamp(finite(d, CONFIG.homeDepth), 0, 1); }

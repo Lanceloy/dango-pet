@@ -17,7 +17,6 @@ window.PetApp = window.PetApp || {};
     gold: '#f6c945',
     glass: '#374c63',
     glassLens: '#c6f0ff',
-    santaRed: '#d9383a',
     water: '#53b7ff',
     waterHi: '#a6e1ff',
     pink: '#e88a7d',
@@ -31,7 +30,6 @@ window.PetApp = window.PetApp || {};
   // size (owner feedback 2026-12-28), so the palette carries no
   // scarf highlight/dark entries at all — cleanliness over detail density.
   const PAL_RED_SCARF = Object.assign({ scarf: '#d9383a' }, BASE_COLORS);
-  const PAL_BLUE_SCARF = Object.assign({ scarf: '#3973b5' }, BASE_COLORS);
 
   window.PetApp.characters.register({
     id: 'cowboy-panda',
@@ -42,23 +40,6 @@ window.PetApp = window.PetApp || {};
     gridSize: 40,
     baseScale: 4,
     groundOffset: 8,
-
-    // R47: universal pixel accessories (halo/sprout/crown/shades) were
-    // only defined on the self-use character, so shipped characters
-    // could never equip them despite renderer + wardrobe support.
-    accessoryAnchors: {
-      headTop: { x: 0.5375, y: 0.125 },
-      eyes: { x: 0.5375, y: 0.425, width: 0.325 }
-    },
-    accessories: [
-      { id: 'sunglasses', label: '西部墨镜', default: false },
-      { id: 'blueScarf', label: '丹宁蓝围巾', default: false },
-      { id: 'santaHat', label: '节日红白帽', default: false },
-      { id: 'crown', label: '小皇冠', default: false },
-      { id: 'halo', label: '天使环', default: false },
-      { id: 'shades', label: '像素墨镜', default: false },
-      { id: 'sprout', label: '小嫩芽', default: false }
-    ],
 
     customActions: [
       {
@@ -88,7 +69,7 @@ window.PetApp = window.PetApp || {};
         '摸摸头就会充满干劲！(≧▽≦)',
         '右键可以给我投喂红苹果或小竹笋哦！',
         '遇到难题别慌，团子戴好帽子陪你搞定！',
-        '右上角「换装」里可以给我戴墨镜或换新伙伴~'
+        '右上角「设置」里可以换伙伴、调大小哦~'
       ],
       focus: [
         '戴上小眼镜，进入西部专注模式！',
@@ -108,7 +89,7 @@ window.PetApp = window.PetApp || {};
         'Pat my head and I am full of energy!',
         'Right-click to feed me a red apple or bamboo shoot!',
         'Tough problem? Hat on, we will handle it together!',
-        'Wardrobe, top-right: shades for me, or a new partner~'
+        'Settings, top-right: switch partner or resize me~'
       ],
       focus: [
         'Glasses on. Western focus mode engaged!',
@@ -128,7 +109,7 @@ window.PetApp = window.PetApp || {};
         'Streichle meinen Kopf, dann habe ich Kraft für alles!',
         'Rechtsklick: Füttere mich mit Apfel oder Bambussprossen!',
         'Schwieriges Problem? Hut auf, wir schaffen das zusammen!',
-        'Garderobe oben rechts: Sonnenbrille für mich oder ein neuer Partner~'
+        'Einstellungen oben rechts: Partner wechseln oder Größe ändern~'
       ],
       focus: [
         'Brille auf. Western-Fokusmodus läuft!',
@@ -141,10 +122,9 @@ window.PetApp = window.PetApp || {};
     },
 
     draw(pctx, pet, options) {
-      const acc = options.accessories || {};
       const isFocus = Boolean(options.isFocus);
       const reducedMotion = Boolean(options.reducedMotion);
-      const C = acc.blueScarf ? PAL_BLUE_SCARF : PAL_RED_SCARF;
+      const C = PAL_RED_SCARF;
       let lastColor = '';
       // R51 pixel-crisp: snap every edge (x/y AND w/h) to the renderer's
       // pixelUnit (display px per grid unit: 3/4/5/6 at 75/100/125/150%).
@@ -360,36 +340,20 @@ window.PetApp = window.PetApp || {};
       const headBob = (isWalk ? headLagBob : bodyBob) + reactionHopY + munchBob + nodY;
 
       function drawHat(hatX, hatY) {
-        if (acc.santaHat) {
-          // R66: one flat red body (all outlines first, then one fill
-          // union — no highlight block stacked on the crown), white
-          // brim band, white pompom.
-          px(hatX + 16, hatY + 2, C.out, 10, 4);
-          px(hatX + 18, hatY + 1, C.out, 7, 3);
-          px(hatX + 25, hatY + 2, C.out, 4, 3);
-          px(hatX + 17, hatY + 3, C.santaRed, 8, 3);
-          px(hatX + 19, hatY + 2, C.santaRed, 5, 2);
-          px(hatX + 25, hatY + 3, C.santaRed, 3, 1);
-          px(hatX + 14, hatY + 5, C.out, 14, 4);
-          px(hatX + 15, hatY + 6, C.white, 12, 2);
-          px(hatX + 28, hatY + 3, C.out, 4, 4);
-          px(hatX + 29, hatY + 4, C.white, 2, 2);
-        } else {
-          // R66 clean hat: solid crown (no highlight block, no centre
-          // crease), solid band with a single solid gold buckle (no
-          // punched hole), solid brim + dark underside.
-          px(hatX + 15, hatY + 1, C.out, 5, 5);
-          px(hatX + 22, hatY + 1, C.out, 5, 5);
-          px(hatX + 19, hatY + 2, C.out, 4, 4);
-          px(hatX + 16, hatY + 2, C.hat, 10, 4);
-          px(hatX + 15, hatY + 5, C.band, 12, 2);
-          px(hatX + 20.5, hatY + 5, C.gold, 3, 2); // buckle
-          px(hatX + 10, hatY + 6, C.out, 22, 3);
-          px(hatX + 9, hatY + 5, C.out, 3, 3);
-          px(hatX + 30, hatY + 5, C.out, 3, 3);
-          px(hatX + 11, hatY + 7, C.hat, 20, 1);
-          px(hatX + 14, hatY + 8, C.hatDk, 14, 1); // brim underside
-        }
+        // R66 clean hat: solid crown (no highlight block, no centre
+        // crease), solid band with a single solid gold buckle (no
+        // punched hole), solid brim + dark underside.
+        px(hatX + 15, hatY + 1, C.out, 5, 5);
+        px(hatX + 22, hatY + 1, C.out, 5, 5);
+        px(hatX + 19, hatY + 2, C.out, 4, 4);
+        px(hatX + 16, hatY + 2, C.hat, 10, 4);
+        px(hatX + 15, hatY + 5, C.band, 12, 2);
+        px(hatX + 20.5, hatY + 5, C.gold, 3, 2); // buckle
+        px(hatX + 10, hatY + 6, C.out, 22, 3);
+        px(hatX + 9, hatY + 5, C.out, 3, 3);
+        px(hatX + 30, hatY + 5, C.out, 3, 3);
+        px(hatX + 11, hatY + 7, C.hat, 20, 1);
+        px(hatX + 14, hatY + 8, C.hatDk, 14, 1); // brim underside
       }
 
       // 1. Fluffy Ringed Tail (3-segment chain lag when pose provides tailSeg*Y; exact original fallback otherwise)
@@ -714,7 +678,7 @@ window.PetApp = window.PetApp || {};
       const isAlertReaction = reaction === 'volume-change' || reaction === 'dodge';
       const isYawnOpen = idleVariant === 'yawn' && idlePhase === 'loop';
       const isGulping = reaction === 'water-remind' && reactionPhase === 'loop' && reactionBeat > 0.35;
-      const canGazePupil = !isNap && !isLifted && !isPetted && !isSalute && !isDance && !isDrag && !isHappyReaction && !isAlertReaction && !isYawnOpen && annoyed < 0.5 && blink01 < 0.5 && !acc.sunglasses && !isFocus;
+      const canGazePupil = !isNap && !isLifted && !isPetted && !isSalute && !isDance && !isDrag && !isHappyReaction && !isAlertReaction && !isYawnOpen && annoyed < 0.5 && blink01 < 0.5 && !isFocus;
 
       // R20 parametric face: eye shape / brow / mouth are continuous
       // parameters (engine/expression.js), blended by action envelope
@@ -860,16 +824,9 @@ window.PetApp = window.PetApp || {};
         pctx.globalAlpha = 1;
       }
 
-      // Accessory: Cool Pixel Sunglasses OR Focus Glasses
-      if (acc.sunglasses && !isNap) {
-        px(headX + 15, hy + 5, '#19191f', 5, 3);
-        px(headX + 20, hy + 5, '#19191f', 3, 1);
-        px(headX + 23, hy + 5, '#19191f', 5, 3);
-        px(headX + 16, hy + 5, '#ffffff', 1, 1);
-        px(headX + 24, hy + 5, '#ffffff', 1, 1);
-        // R66: solid lenses + one shine block per lens only (grey
-        // second shine + bottom shade strips removed).
-      } else if (isFocus && !isNap) {
+      // Focus glasses (pomodoro running): part of the character's
+      // working look, part of the character itself.
+      if (isFocus && !isNap) {
         px(headX + 16, hy + 4, C.glass, 4, 1);
         px(headX + 16, hy + 7, C.glass, 4, 1);
         px(headX + 16, hy + 5, C.glass, 1, 2);
@@ -883,7 +840,7 @@ window.PetApp = window.PetApp || {};
         px(headX + 25, hy + 5, C.glassLens, 1, 1);
       }
 
-      // 6. Hat (Classic Cowboy Hat OR Festive Santa Hat; skips top draw when tucked as pillow)
+      // 6. Hat (classic cowboy hat; skips top draw when tucked as pillow)
       if (!hatAsPillow) {
         // hatPopY already is the spring hat Y; pet.hatLagY is drag/air lag.
         let hatOffsetY = (Number(pet.hatLagY) || 0) + hatDrop + hatPopY;

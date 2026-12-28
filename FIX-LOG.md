@@ -601,3 +601,18 @@
 - 相对 be：93 文件 +1,553/-12,304 行（净 -10,751），删 14 文件新增 6 文件；changelog 双处 +1 条 2.5D（release-info/docs 同步，items 28，r26 计数同步），MODULES 补 ground25 行。
 - 版本戳 20261228-115334（version.json/index meta/?v= 一致），manifest 重生成 54 文件 --check OK。
 - 验证：全量 426/426（B 416 + A ground25 10），smoke 20/20，anim-qa 28/28，perf OK；截图沿用 A 路 swarm25-a-screenshots。Windows 实机验收待 Lance（2.5D 远近观感/追光标纵深/跳跃影子/旧存档迁移/双形象切换）；未 push。
+
+## R68 两轮自测审查（2026-12-28，bg 版，基线 bf）
+- Lance「你自己先测试两轮，审查代码，检测bug并修复」+ 明知风险放行。第一轮：基线 426/426、smoke 20/20、anim 28/28、perf OK；审 2.5D 接线/砍后残骸/存档/双形象/钩子/idle。修：spatial 技巧改当前 depth 行（删 0.92 瞬移、env groundY/sz 随深度）、petDepth 持久化+恢复（登记 save-vault 目录）、食物 resize 初版。429/429。
+- 第二轮：Gemini 双池对抗审计（agy neon-medium 146s 12 实锤+5 猜测，核码采纳 7 驳回 3；free API 两次截断只用头部）。修 P1：骨骼猫 depth 追逐每帧 setPosition 重置速度/相位 → 新增 bone-cat rescale() 缩放内部坐标；食物 resize 被吸到宠物行 → 保持 depth 重算 y，投喂落点改宠物行；wake 被抑制吃掉 idleStage 致自动小盹醒不过来 → gate 通过才消费（typing-stop/idle coalesced 同修，mouse-up 返回 wake）。P2：向下抛掷 petVDepth 残留清零、clampDepth 拒 null/false/''、panelOpen 进抑制矩阵、volume 旁路加场景抑制+350ms cooldown、petDepth 只在变化>0.02 写盘、classifyResize 传真实高度、切形象清残留目标。
+- 测试 434/434（+8 回归）、smoke 20/20、anim 28/28、perf OK、manifest 54 文件 --check OK，版本戳 20261228-123000，changelog 双处 29 条。
+- 残留（审计 P2/P3 未修）：resize 骨骼猫/毛线球坐标 remap、旧存档大键清理死路与文案、骨骼猫 idle 33ms 档、isInteractivePoint 强制布局、hidden 时长计入 idle、i18n 死词条、docs duo 演示。Windows 实机仍是真门槛。未 push。
+
+## R69 工具箱审计（2026-12-28，bh 版，基线 bg）
+- Lance 实机反馈：更新日志不该在高级设置、配件有 bug（换配件后不跟随/开关没用）、高级有些按钮无用；定调「不要图省事，所有都按最高规格定制」。
+- 更新日志去向：工具箱「新版看点与反馈」整框删除（mountWhatsNew + 反馈构建器连代码删），日志只留 docs/changelog.html 独立页（release-info 数据为同步源，smoke 逐条校验）；docs 反馈文案同步改口径。
+- 配件去留：连代码全砍。理由：极简+只做双形象定调下配件是游戏化残留，且实机已坏；砍 UI 入口/高级导航项、双形象配件定义、团子墨镜/圣诞帽/蓝围巾绘制分支（专注眼镜保留为工作状态）、通用配件渲染、sprite-maps.js 整文件、引擎配件状态/API、存档键登记与搜索条目、词典死键。旧存档 accessories/accessoryAdjust 作为未知记录保留不崩（r69 测试锁定）。
+- 高级按钮逐个审计：绘本描边真死因 = storybook-finish setMode 残留 frameCache.clear() 未定义抛错（bg 既有）+ renderPrefs 每渲染重加监听；两处全修，Electron QA 实测三档逐 click 循环。屏幕阅读器播报标签此前从不刷新 → renderPrefs 补渲染。偏好入口此前指 #acc-section（与配件同段）→ #pref-section。音效音量静音时点击静默循环 → 开声+预览。开发用光标自检 UI+引擎 API 删除。偏好与技能改名偏好设置。设置搜索补全局输入/开机自启/贴纸白边（19 条）。德语长标签按钮截断 → CSS 换行。音量键/全局输入/开机自启在网页版 disabled 且标签明示仅桌面（诚实状态，保留）。
+- QA：Electron+Xvfb 逐个点击 12 个偏好按钮验活（标签变化记录）、高级列表/折叠/三工具页签/存档区截图在 hidden_files/r69-qa/；工具箱内无新版看点/配件墙实测确认。
+- 测试 433/433（r47 配件测试随功能删，+r69 三测）、smoke 20/20、anim 28/28、perf OK、manifest 53 文件、版本戳 20261228-125500、changelog 双处 30 条、词典 en/de 各 759。
+- 残留：Windows 实机验收；shell 侧 getCursorDiagnostics IPC 仍在（壳层未动，需重打包时顺手清）。

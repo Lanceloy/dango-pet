@@ -39,7 +39,7 @@ test('r65 nav: exactly settings + advanced, tab bar hidden', () => {
   assert.match(css, /\.toolbox-nav-btn \{[^}]*text-overflow: ellipsis/);
 });
 
-test('r65 settings first screen: <=6 decisions, accessory wall in advanced', () => {
+test('r65 settings first screen: <=6 decisions, accessories deleted', () => {
   const w = read('web/tools/wardrobe.js');
   const adv = w.indexOf('id="wardrobe-advanced"');
   assert.ok(adv > 0);
@@ -48,7 +48,7 @@ test('r65 settings first screen: <=6 decisions, accessory wall in advanced', () 
     'btn-pref-sfx', 'btn-pref-follow', 'btn-pref-lang'];
   assert.ok(decisions.length <= 6);
   for (const id of decisions) assert.ok(first.includes(id), id + ' first screen');
-  assert.ok(!first.includes('id="acc-grid"'), 'accessories not first screen');
+  assert.ok(!w.includes('id="acc-grid"'), 'accessories deleted (R69)');
   assert.ok(!first.includes('bond-section'), 'bond display deleted');
 });
 
@@ -58,7 +58,7 @@ test('r65 advanced list reaches every surviving feature', () => {
   assert.deepEqual(tabs, ['pomodoro', 'water', 'todo']);
   const sections = [...html.matchAll(/data-adv-wardrobe="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(sections,
-    ['accessories', 'preferences', 'search', 'care']);
+    ['preferences', 'search', 'care']);
   // Deep links retained for Alt+T / right-click / search jumps.
   assert.match(read('web/tools/registry.js'), /activateTab\(id\)/);
   const fr = require('../web/engine/first-run.js');

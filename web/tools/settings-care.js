@@ -712,57 +712,6 @@ window.PetApp = window.PetApp || {};
     }
   }
 
-  // R65: what's-new + feedback lived in the deleted help center;
-  // the minimal entry now sits with save care (advanced list).
-  function mountWhatsNew(box, api) {
-    const releaseInfo = window.PetApp && window.PetApp.releaseInfo;
-    box.appendChild(el('div', 'care-title', '新版看点与反馈'));
-    if (releaseInfo && Array.isArray(releaseInfo.CHANGELOG) && releaseInfo.CHANGELOG[0]) {
-      const latest = releaseInfo.CHANGELOG[0];
-      const locale = window.PetApp.i18n && window.PetApp.i18n.getCurrentLocale
-        ? window.PetApp.i18n.getCurrentLocale() : 'zh';
-      box.appendChild(el('p', 'care-note',
-        'v' + latest.version + ' · ' + (locale === 'zh' ? latest.titleZh : latest.titleEn)));
-      const list = el('ul', 'care-note');
-      latest.items.slice(-4).forEach((item) => {
-        list.appendChild(el('li', '', locale === 'zh' ? item.zh : item.en));
-      });
-      box.appendChild(list);
-    }
-    const area = el('textarea', 'px-input');
-    area.rows = 3;
-    area.setAttribute('aria-label', '反馈内容');
-    area.placeholder = '想说什么写这里，复制后自己发——不会自动发送，也不会自动上传。';
-    box.appendChild(area);
-    const row = el('div', 'care-row');
-    const copyBtn = el('button', 'px-btn', '复制反馈文本');
-    copyBtn.type = 'button';
-    const msg = el('div', 'imp-status');
-    msg.setAttribute('role', 'status');
-    copyBtn.addEventListener('click', () => {
-      if (!releaseInfo || typeof releaseInfo.buildFeedbackReport !== 'function') return;
-      let text = releaseInfo.buildFeedbackReport({ message: area.value });
-      const health = window.PetApp && window.PetApp.healthLog;
-      if (health && typeof health.formatReport === 'function') {
-        // 本地诊断摘要（已脱敏）：启动/帧耗时与最近异常。
-        text += '\n\n' + health.formatReport({
-          snapshot: health.log && health.log.snapshot ? health.log.snapshot() : undefined,
-          startup: health.startup && health.startup.summary ? health.startup.summary() : undefined,
-          frames: health.frames && health.frames.summary ? health.frames.summary() : undefined
-        });
-      }
-      const done = () => { msg.textContent = '已复制。' + releaseInfo.FEEDBACK_CONTACT.zh; };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(() => { msg.textContent = text; });
-      } else {
-        msg.textContent = text;
-      }
-    });
-    row.appendChild(copyBtn);
-    box.appendChild(row);
-    box.appendChild(msg);
-  }
-
   function mountCare(container, api) {
     const V = vault();
     if (!V || !container) return;
@@ -776,10 +725,6 @@ window.PetApp = window.PetApp || {};
     shortcutBox.id = 'shortcut-box';
     mountShortcuts(shortcutBox, api);
     container.appendChild(shortcutBox);
-    const newsBox = el('div', 'care-box');
-    newsBox.id = 'whats-new-box';
-    mountWhatsNew(newsBox, api);
-    container.appendChild(newsBox);
   }
 
   window.PetApp.settingsCare = {

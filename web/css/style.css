@@ -376,6 +376,12 @@ html.electron-mode body {
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  /* R69: long de/en labels wrap inside the button instead of
+     clipping both ends (flex item min-width:auto overflow). */
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  text-align: left;
 }
 .acc-toggle.on { background: #d9f5d2; }
 
@@ -1536,8 +1542,10 @@ select:focus-visible, [tabindex]:focus-visible {
 .acc-grid { gap: 8px; }
 .acc-toggle {
   min-height: 48px; padding: 10px 12px; border-radius: 8px;
-  font-size: 13px; white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; box-shadow: none;
+  /* R69: wrap long de/en labels; nowrap+ellipsis clipped both ends
+     because the flex row centres the overflowing text. */
+  font-size: 13px; white-space: normal; overflow-wrap: anywhere;
+  box-shadow: none;
 }
 .px-btn { border-radius: 8px; box-shadow: none; }
 .px-btn.primary { outline: none; box-shadow: none; }

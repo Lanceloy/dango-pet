@@ -1,9 +1,10 @@
 /**
- * release-info.js — version, user-facing changelog and the feedback
- * report builder (UMD, pure logic, no DOM). Split out of the deleted
- * commerce.js when paid features were cut (2026-12-28): pricing,
- * trial and Pro catalogs are gone; what remains is what the settings
- * "what's new + feedback" box and the docs must agree on.
+ * release-info.js — version + user-facing changelog data (UMD, pure
+ * logic, no DOM). The changelog renders ONLY on the docs site
+ * (docs/changelog.html, smoke-checked item-for-item against this
+ * data); the toolbox is settings-only (R69, owner feedback
+ * 2026-12-28). Split out of the deleted commerce.js when paid
+ * features were cut.
  */
 (function (root, factory) {
   var api = factory();
@@ -17,14 +18,6 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  function isPlainObject(v) {
-    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-  }
-  function cleanText(v, max) {
-    if (typeof v !== 'string') return '';
-    return v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max || 200);
-  }
-
   var APP_VERSION = '1.2.0';
   var CHANGELOG = Object.freeze([
     Object.freeze({
@@ -33,6 +26,8 @@
       titleZh: '小镇开张：双宠、四季与邮局',
       titleEn: 'The town opens: duo, seasons and the post office',
       items: Object.freeze([
+        Object.freeze({ zh: '工具箱只留设置：更新日志与反馈框移出工具箱（日志只在官网更新日志页，工具箱里不再塞长文）；配件系统连代码删除——墨镜/皇冠/天使环/嫩芽/圣诞帽/蓝围巾全部退役，团子与橘子以本体形象陪伴，旧存档配件记录原样保留不崩；高级设置逐个审计修复：绘本描边点击不再乱跳档、屏幕阅读器播报开关标签如实显示、偏好设置入口不再指错段、音效音量在静音时点击会开声预览、开发用光标自检移除，设置搜索补齐全局输入/开机自启/贴纸白边', en: 'Toolbox is settings-only: the changelog and feedback box leave the toolbox (release notes live only on the website changelog page, no long text inside settings); the accessories system is deleted with its code — shades, crown, halo, sprout, santa hat and blue scarf all retire, Dango and Juzi keep you company as themselves, and old accessory save records are kept untouched without crashing; every Advanced button was audited and fixed: storybook finish no longer skips modes on click, the screen-reader announcement switch shows its real state, the Preferences entry no longer scrolls to the wrong section, adjusting SFX volume while muted now unmutes with a preview, the developer cursor self-check is removed, and settings search now finds global input, launch-at-startup and sticker outline' }),
+        Object.freeze({ zh: '两轮自测审查修复：橘子追光标纵深不再每帧重置动作、食物不再被窗口缩放吸到宠物行、菜单后打字能正常唤醒小盹、向下抛掷不残留漂移、面板打开时不再隔空拍爪、按住音量键不刷屏、重启记住它站的远近', en: 'Two-round self-test audit fixes: depth-chasing no longer resets the cat motion every frame, food keeps its floor row across window resizes, typing after closing a menu wakes idle-sleep again, downward throws leave no drift, no paw-tapping behind an open panel, holding volume keys no longer spams reactions, and restart remembers how far/near it stood' }),
         Object.freeze({ zh: '屏幕变成地面：团子与橘子现在会在整个屏幕平面上走动——走远变小、走近变大，追光标带纵深，跳跃时影子贴地分离，食物与爪印按远近排层；拖拽上下屏就是远近', en: 'The screen becomes the floor: Dango and Juzi now roam the whole screen plane — smaller when far, bigger when near, cursor-chasing gains depth, jump shadows stay glued to the ground, and food and paw prints layer by distance; dragging up or down the screen moves them far or near' }),
         Object.freeze({ zh: '再砍一刀：付费功能、自留形象与自定义导入管线连代码删除——只剩小熊猫团子与小橘猫橘子两位伙伴，全部功能免费、无激活无试用；旧存档（含旧付费/导入记录）读入不崩，未知记录原样保留', en: 'Another cut: paid features, self-use characters and the custom-import pipeline are deleted with their code — only Dango the red panda and Juzi the orange cat remain, everything free with no activation or trial; old saves (including legacy paid/import records) still load and unknown records are kept as-is' }),
         Object.freeze({ zh: '入镇仪式：起名、选搭档、三件小事，新手三分钟摸清玩法；帮助中心可搜可重走', en: 'Town-arrival ceremony (name, partner, three starter tasks) and a searchable help center' }),
@@ -66,37 +61,8 @@
   ]);
 
 
-  // Feedback is copy-and-send-it-yourself: the app never transmits it.
-  // The report builder whitelists fields, so a token or device id can
-  // never ride along even if a caller passes them in.
-  var FEEDBACK_CONTACT = Object.freeze({
-    status: 'pending',
-    zh: '反馈联系方式待公布 [需核实]；先复制下面的反馈文本，公布后发过来即可',
-    en: 'Feedback contact TBD; copy the report below and send it once the channel is posted'
-  });
-
-  function buildFeedbackReport(input) {
-    var o = isPlainObject(input) ? input : {};
-    var version = cleanText(o.version, 32) || APP_VERSION;
-    var build = cleanText(o.build, 32);
-    var shell = cleanText(o.shell, 64);
-    var message = typeof o.message === 'string'
-      ? o.message.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, 2000)
-      : '';
-    var lines = [
-      '【团子桌宠反馈】',
-      '版本：v' + version + (build ? '（构建 ' + build + '）' : ''),
-      '运行环境：' + (shell || '浏览器预览 / 未知'),
-      '反馈内容：',
-      message || '（请在这里写：发生了什么、你期望什么、怎么复现）'
-    ];
-    return lines.join('\n');
-  }
-
   return {
     APP_VERSION: APP_VERSION,
-    CHANGELOG: CHANGELOG,
-    FEEDBACK_CONTACT: FEEDBACK_CONTACT,
-    buildFeedbackReport: buildFeedbackReport
+    CHANGELOG: CHANGELOG
   };
 });

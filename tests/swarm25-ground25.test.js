@@ -148,3 +148,47 @@ test('engine wiring: one depth law for panda + bone cat', () => {
   assert.match(app, /ground25: 'engine\/ground25\.js'/);
   assert.match(app, /ground25: \(\) => window\.PetApp && window\.PetApp\.ground25/);
 });
+
+test('r68: spatial tricks run on current depth row, no teleport', () => {
+  const e = read('web/engine/pet-engine.js');
+  assert.doesNotMatch(e, /setPetDepth\(0\.92\)/);
+  assert.match(e, /spatialEnv\.groundY = getGroundY\(\)/);
+  assert.match(e, /spatialEnv\.sz = getSpriteSize\(\)/);
+});
+
+test('r68: carrying the pet up/down the screen carries it far/near', () => {
+  const e = read('web/engine/pet-engine.js');
+  assert.match(e, /Carrying the pet up\/down the screen carries it far\/near/);
+});
+
+test('r68: depth persists and restores, food depth follows resize', () => {
+  const e = read('web/engine/pet-engine.js');
+  assert.match(e, /storage\.get\('petDepth'/);
+  assert.match(e, /storage\.set\('petDepth'/);
+  assert.match(e, /for \(const f of foods\) \{/);
+  const vault = read('web/engine/save-vault.js');
+  assert.match(vault, /'petDepth'/);
+});
+
+test('r68: bone rescale preserves velocity/phase, engine uses it', () => {
+  const bone = read('web/engine/bone-cat.js');
+  assert.match(bone, /rescale: function \(factor\)/);
+  const e = read('web/engine/pet-engine.js');
+  assert.match(e, /cat\.rescale\(k\)/);
+  assert.doesNotMatch(e, /Math\.abs\(s - lastBoneScale\) > 0\.001\) \{\n\s*cat\.setPosition/);
+});
+
+test('r68: food keeps depth row on resize and spawn', () => {
+  const e = read('web/engine/pet-engine.js');
+  assert.doesNotMatch(e, /f\.depth = ground25\.depthAtY\(f\.y/);
+  assert.match(e, /const newFg = ground25\.groundYAt\(fd, getPlane\(\)\)/);
+  assert.doesNotMatch(e, /depthAtY\(fy \+ 12/);
+});
+
+test('r68: clampDepth rejects null/false/empty-string saves', () => {
+  assert.equal(G.clampDepth(null), G.CONFIG.homeDepth);
+  assert.equal(G.clampDepth(false), G.CONFIG.homeDepth);
+  assert.equal(G.clampDepth(''), G.CONFIG.homeDepth);
+  assert.equal(G.clampDepth(0), 0);
+  assert.equal(G.clampDepth(1), 1);
+});

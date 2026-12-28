@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="app-version" content="20261228-115334" />
+  <meta name="app-version" content="20261228-125500" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://dango-pet.hongtaoyu94.workers.dev; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';" />
   <title>像素桌宠 · 团子</title>
-  <link rel="stylesheet" href="css/style.css?v=20261228-115334" />
+  <link rel="stylesheet" href="css/style.css?v=20261228-125500" />
 </head>
 <body>
   <noscript>
@@ -48,7 +48,7 @@
         <li><strong>右键宠物</strong>：投喂、安静勿扰、设置、退出，就这四样</li>
         <li><strong>平时不用管它</strong>：它会自己走动、爬墙、坐边晃腿；你打字点击时它会跟着拍爪（只计数、不读键位，设置里可关）</li>
         <li><strong>设置</strong>：换角色、大小、安静、音效、跟随光标、语言，一屏搞定</li>
-        <li><strong>高级</strong>：专注计时、喝水提醒、待办、配件、偏好、存档备份与快捷键都在这里</li>
+        <li><strong>高级</strong>：专注计时、喝水提醒、待办、偏好、存档备份与快捷键都在这里</li>
         <li><strong>像素音效</strong>：默认关，设置里开启</li>
         <li><strong>存档与快捷键</strong>：高级里可一键导出全存档备份（带校验，恢复前预览）与自定义全局快捷键（默认只开 Alt+T 工具箱、Alt+Q 安静、Alt+M 音效）</li>
         <li><strong>系统托盘右键</strong>：切换置顶、缩放、开机自启与检查热更新</li>
@@ -65,8 +65,7 @@
       <button class="adv-item" type="button" data-adv-tab="pomodoro">专注计时</button>
       <button class="adv-item" type="button" data-adv-tab="water">喝水提醒</button>
       <button class="adv-item" type="button" data-adv-tab="todo">待办</button>
-      <button class="adv-item" type="button" data-adv-wardrobe="accessories">配件</button>
-      <button class="adv-item" type="button" data-adv-wardrobe="preferences">偏好与技能</button>
+      <button class="adv-item" type="button" data-adv-wardrobe="preferences">偏好设置</button>
       <button class="adv-item" type="button" data-adv-wardrobe="search">搜索设置</button>
       <button class="adv-item" type="button" data-adv-wardrobe="care">存档与快捷键</button>
     </div>
@@ -83,60 +82,59 @@
 
   <!-- Core Engine (health-log first: window error handlers must exist
        before any other module can throw; R25 crash recovery) -->
-  <script src="engine/health-log.js?v=20261228-115334"></script>
-  <script src="engine/i18n.js?v=20261228-115334"></script>
-  <script src="engine/a11y-announcer.js?v=20261228-115334"></script>
-  <script src="data/i18n-en.js?v=20261228-115334"></script>
-  <script src="data/i18n-de.js?v=20261228-115334"></script>
-  <script src="engine/storage.js?v=20261228-115334"></script>
-  <script src="engine/release-info.js?v=20261228-115334"></script>
-  <script src="engine/icon-set.js?v=20261228-115334"></script>
-  <script src="engine/storybook-finish.js?v=20261228-115334"></script>
-  <script src="engine/audio.js?v=20261228-115334"></script>
-  <script src="engine/perf-budget.js?v=20261228-115334"></script>
-  <script src="engine/display-layout.js?v=20261228-115334"></script>
-  <script src="engine/first-run.js?v=20261228-115334"></script>
-  <script src="engine/save-vault.js?v=20261228-115334"></script>
-  <script src="engine/gait.js?v=20261228-115334"></script>
-  <script src="engine/sprite-maps.js?v=20261228-115334"></script>
-  <script src="engine/sprite-renderer.js?v=20261228-115334"></script>
-  <script src="engine/bone-cat.js?v=20261228-115334"></script>
+  <script src="engine/health-log.js?v=20261228-125500"></script>
+  <script src="engine/i18n.js?v=20261228-125500"></script>
+  <script src="engine/a11y-announcer.js?v=20261228-125500"></script>
+  <script src="data/i18n-en.js?v=20261228-125500"></script>
+  <script src="data/i18n-de.js?v=20261228-125500"></script>
+  <script src="engine/storage.js?v=20261228-125500"></script>
+  <script src="engine/release-info.js?v=20261228-125500"></script>
+  <script src="engine/icon-set.js?v=20261228-125500"></script>
+  <script src="engine/storybook-finish.js?v=20261228-125500"></script>
+  <script src="engine/audio.js?v=20261228-125500"></script>
+  <script src="engine/perf-budget.js?v=20261228-125500"></script>
+  <script src="engine/display-layout.js?v=20261228-125500"></script>
+  <script src="engine/first-run.js?v=20261228-125500"></script>
+  <script src="engine/save-vault.js?v=20261228-125500"></script>
+  <script src="engine/gait.js?v=20261228-125500"></script>
+  <script src="engine/sprite-renderer.js?v=20261228-125500"></script>
+  <script src="engine/bone-cat.js?v=20261228-125500"></script>
 
   <!-- Official Original Characters Only (Zero Copyright Risk) -->
-  <script src="characters/registry.js?v=20261228-115334"></script>
-  <script src="characters/cowboy-panda.js?v=20261228-115334"></script>
-  <script src="characters/orange-cat.js?v=20261228-115334"></script>
+  <script src="characters/registry.js?v=20261228-125500"></script>
+  <script src="characters/cowboy-panda.js?v=20261228-125500"></script>
+  <script src="characters/orange-cat.js?v=20261228-125500"></script>
 
   <!-- Tool Plugins -->
-  <script src="tools/registry.js?v=20261228-115334"></script>
-  <script src="tools/pomodoro.js?v=20261228-115334"></script>
-  <script src="tools/water.js?v=20261228-115334"></script>
-  <script src="tools/todo.js?v=20261228-115334"></script>
-  <script src="tools/wardrobe.js?v=20261228-115334"></script>
-  <script src="tools/settings-care.js?v=20261228-115334"></script>
+  <script src="tools/registry.js?v=20261228-125500"></script>
+  <script src="tools/pomodoro.js?v=20261228-125500"></script>
+  <script src="tools/water.js?v=20261228-125500"></script>
+  <script src="tools/todo.js?v=20261228-125500"></script>
+  <script src="tools/wardrobe.js?v=20261228-125500"></script>
+  <script src="tools/settings-care.js?v=20261228-125500"></script>
 
   <!-- Pet Engine & App Entry -->
-  <script src="engine/input-events.js?v=20261228-115334"></script>
-  <script src="engine/cursor-follow.js?v=20261228-115334"></script>
-  <script src="engine/ground25.js?v=20261228-115334"></script>
-  <script src="engine/secondary-motion.js?v=20261228-115334"></script>
-  <script src="engine/spatial-play.js?v=20261228-115334"></script>
-  <script src="engine/expression.js?v=20261228-115334"></script>
-  <script src="engine/action-director.js?v=20261228-115334"></script>
-  <script src="engine/condition-dsl.js?v=20261228-115334"></script>
-  <script src="engine/behavior-validator.js?v=20261228-115334"></script>
-  <script src="engine/behavior-engine.js?v=20261228-115334"></script>
-  <script src="data/dialogue-pools.js?v=20261228-115334"></script>
-  <script src="data/behaviors-base.js?v=20261228-115334"></script>
-  <script src="data/dialogue-expansion.js?v=20261228-115334"></script>
-  <script src="data/dialogue-en.js?v=20261228-115334"></script>
-  <script src="data/dialogue-de.js?v=20261228-115334"></script>
-  <script src="engine/pet-helpers.js?v=20261228-115334"></script>
-  <script src="engine/fx-sprites.js?v=20261228-115334"></script>
-  <script src="engine/default-prefs.js?v=20261228-115334"></script>
-  <script src="engine/menu-bubble.js?v=20261228-115334"></script>
-  <script src="engine/hot-update.js?v=20261228-115334"></script>
-  <script src="engine/pet-engine.js?v=20261228-115334"></script>
-  <script src="app.js?v=20261228-115334"></script>
+  <script src="engine/input-events.js?v=20261228-125500"></script>
+  <script src="engine/cursor-follow.js?v=20261228-125500"></script>
+  <script src="engine/ground25.js?v=20261228-125500"></script>
+  <script src="engine/secondary-motion.js?v=20261228-125500"></script>
+  <script src="engine/spatial-play.js?v=20261228-125500"></script>
+  <script src="engine/expression.js?v=20261228-125500"></script>
+  <script src="engine/action-director.js?v=20261228-125500"></script>
+  <script src="engine/condition-dsl.js?v=20261228-125500"></script>
+  <script src="engine/behavior-validator.js?v=20261228-125500"></script>
+  <script src="engine/behavior-engine.js?v=20261228-125500"></script>
+  <script src="data/dialogue-pools.js?v=20261228-125500"></script>
+  <script src="data/behaviors-base.js?v=20261228-125500"></script>
+  <script src="data/dialogue-expansion.js?v=20261228-125500"></script>
+  <script src="data/dialogue-en.js?v=20261228-125500"></script>
+  <script src="data/dialogue-de.js?v=20261228-125500"></script>
+  <script src="engine/pet-helpers.js?v=20261228-125500"></script>
+  <script src="engine/fx-sprites.js?v=20261228-125500"></script>
+  <script src="engine/default-prefs.js?v=20261228-125500"></script>
+  <script src="engine/menu-bubble.js?v=20261228-125500"></script>
+  <script src="engine/hot-update.js?v=20261228-125500"></script>
+  <script src="engine/pet-engine.js?v=20261228-125500"></script>
+  <script src="app.js?v=20261228-125500"></script>
 </body>
 </html>

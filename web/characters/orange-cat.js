@@ -1,7 +1,7 @@
 window.PetApp = window.PetApp || {};
 
 // R65: 橘子彻底脱离像素——骨骼矢量版以原 id 'pixel-cat' 顶替下线的
-// PNG 精灵图版，存档（characterId / 配件 / 调整）零迁移。绘制与运动
+// PNG 精灵图版，存档（characterId）零迁移。绘制与运动
 // 系统在 engine/bone-cat.js（type:'bone'，sprite-renderer 分支绘制，
 // pet-engine 驱动 update/追逐/毛线球）；本文件只登记角色数据。
 window.PetApp.characters.register({
@@ -18,10 +18,6 @@ window.PetApp.characters.register({
   baseScale: 0.72,
   groundOffset: 4,
   motion: { chase: true, pounce: true, roll: true, yarnBall: true, sticker: true },
-  // Dynamic anchors come from cat.anchors() at draw time (posed cat);
-  // this list documents the anchor names wardrobe/renderer may use.
-  anchorNames: ['headTop', 'earL', 'earR', 'neck', 'chest', 'pawL', 'pawR', 'tailTip'],
-
   animations: {
     idle: { state: 'idle' },
     walk: { state: 'walk' },
@@ -35,13 +31,6 @@ window.PetApp.characters.register({
     roll: { motion: 'roll' },
     bat: { motion: 'bat' }
   },
-
-  accessories: [
-    { id: 'crown', label: '小皇冠', default: false },
-    { id: 'halo', label: '天使环', default: false },
-    { id: 'shades', label: '像素墨镜', default: false },
-    { id: 'sprout', label: '小嫩芽', default: false }
-  ],
 
   customActions: [
     {

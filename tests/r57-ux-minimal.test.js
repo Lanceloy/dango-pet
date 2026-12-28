@@ -94,9 +94,8 @@ test('r57 settings first screen: <=6 rows before the advanced fold', () => {
   for (const id of ['char-list', 'scale-row', 'btn-pref-quiet', 'btn-pref-sfx', 'btn-pref-follow', 'btn-pref-lang']) {
     assert.ok(first.includes(id), id + ' on first screen');
   }
-  assert.ok(!first.includes('id="acc-grid"'), 'accessory wall not on first screen');
-  for (const id of ['id="acc-grid"',
-    'btn-pref-globalinput', 'settings-search-mount']) {
+  assert.ok(!w.includes('id="acc-grid"'), 'accessories deleted with code (R69)');
+  for (const id of ['btn-pref-globalinput', 'settings-search-mount']) {
     assert.ok(!first.includes(id), id + ' in advanced fold');
     assert.ok(w.includes(id), id + ' retained, not deleted');
   }

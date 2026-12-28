@@ -126,8 +126,8 @@
   // the source for storage.get/set literals and fails on unlisted keys.
   var SAVE_GROUPS = Object.freeze([
     Object.freeze({ id: 'companion', label: '伙伴与外观', keys: Object.freeze([
-      'characterId', 'petDisplayName', 'accessories', 'accessoryAdjust',
-      'scale', 'showShadow', 'storybookFinish'
+      'characterId', 'petDisplayName',
+      'scale', 'showShadow', 'storybookFinish', 'petDepth'
     ]) }),
     Object.freeze({ id: 'tools', label: '工具记录', keys: Object.freeze([
       'todos', 'todos.archiveVersion', 'water', 'pomodoro'
@@ -304,7 +304,6 @@
   // Entries without focusId deep-link to their tab only.
   var SETTINGS = Object.freeze([
     { id: 'character', label: '切换角色', tabId: 'wardrobe', focusId: 'char-list', blurb: '团子 / 橘子之间切换', keywords: '角色 切换 换宠 团子 橘子 character' },
-    { id: 'accessories', label: '配件与对齐', tabId: 'wardrobe', focusId: 'acc-section', blurb: '墨镜、帽子等配件开关与位置微调', keywords: '配件 墨镜 帽子 饰品 对齐 微调 accessory' },
     { id: 'scale', label: '宠物缩放大小', tabId: 'wardrobe', focusId: 'scale-row', blurb: '75% / 100% / 125% / 150% 四档', keywords: '大小 缩放 尺寸 scale zoom' },
     { id: 'shadow', label: '脚底阴影', tabId: 'wardrobe', focusId: 'btn-pref-shadow', blurb: '脚底柔和椭圆形阴影开关', keywords: '阴影 影子 shadow' },
     { id: 'quiet', label: '安静勿扰', tabId: 'wardrobe', focusId: 'btn-pref-quiet', blurb: '原地安静陪伴，不乱走不弹窗', keywords: '安静 勿扰 静音 打扰 quiet' },
@@ -319,6 +318,9 @@
     { id: 'backup', label: '存档备份与恢复', tabId: 'wardrobe', focusId: 'save-vault-box', blurb: '全存档一键导出 / 导入，带校验', keywords: '备份 恢复 存档 导出 导入 迁移 换机 backup restore export' },
     { id: 'shortcuts', label: '快捷键自定义', tabId: 'wardrobe', focusId: 'shortcut-box', blurb: '全局快捷键改绑与逐个开关（默认只开工具箱/安静/音效）', keywords: '快捷键 热键 键盘 改绑 shortcut hotkey' },
     { id: 'language', label: '界面语言', tabId: 'wardrobe', focusId: 'btn-pref-lang', blurb: '中文 / English / Deutsch', keywords: '语言 英文 english 德语 deutsch german language i18n 中文' },
+    { id: 'globalinput', label: '全局输入反应', tabId: 'wardrobe', focusId: 'btn-pref-globalinput', blurb: '数打字/点击/滚轮节奏拍爪，不读键位（默认开）', keywords: '全局 输入 钩子 打字 节奏 隐私 hook input' },
+    { id: 'autostart', label: '开机自启', tabId: 'wardrobe', focusId: 'btn-pref-autostart', blurb: '开机自动在桌面等你（默认关）', keywords: '开机 自启 启动 登录 autostart login' },
+    { id: 'sticker', label: '橘子贴纸白边', tabId: 'wardrobe', focusId: 'btn-pref-sticker', blurb: '骨骼橘猫的贴纸描边开关', keywords: '贴纸 白边 橘子 描边 sticker outline' },
     { id: 'announce', label: '屏幕阅读器播报', tabId: 'wardrobe', focusId: 'btn-pref-announce', blurb: 'aria-live 播报宠物状态（默认关）', keywords: '无障碍 屏幕阅读器 播报 aria accessibility screen reader' }
   ].map(function (s) { return Object.freeze(s); }));
 

@@ -241,10 +241,11 @@ test('r25 wiring: leak fixes — backup download revoke delayed', () => {
   assert.ok(!require('node:fs').existsSync('web/tools/importer.js'), 'importer deleted');
 });
 
-test('r25 wiring: feedback report carries scrubbed diagnostics', () => {
+test('r25 wiring: toolbox carries no whats-new/feedback box (R69)', () => {
   const care = read('web/tools/settings-care.js');
-  assert.ok(care.includes('health.formatReport'));
-  assert.ok(care.includes('本地诊断摘要'));
+  assert.ok(!care.includes('whats-new'), 'changelog lives on docs page only');
+  assert.ok(!care.includes('新版看点'), 'no changelog in toolbox');
+  assert.ok(!care.includes('复制反馈'), 'no feedback box in toolbox');
 });
 
 test('r25 perf-audit script exists and package exposes it', () => {

@@ -51,6 +51,6 @@ test('r38 docs/changelog mirror + pattern counts honest after cut', () => {
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
   const page = read('docs/changelog.html');
   for (const item of items) assert.ok(page.includes(item.zh), 'docs mirrors: ' + item.zh.slice(0, 20));
-  assert.match(read('README.md'), /763 条.*界面词典 \+ 77 条动态模式/);
+  assert.match(read('README.md'), /759 条.*界面词典 \+ 77 条动态模式/);
   assert.match(read('MODULES.md'), /77 条模式规则/);
 });

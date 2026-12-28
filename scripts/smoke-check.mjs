@@ -148,7 +148,7 @@ await check('存档备份往返：校验码防篡改，license 凭证永不进�
   eq(saveVault.parseBackup(text.replace('cowboy-panda', 'pixel-catx')).ok, false, 'tampered backup accepted');
 });
 await check('设置搜索深链有效；快捷键 7 动作默认唯一、匹配与输入框守卫', () => {
-  eq(saveVault.SETTINGS.length, 17, 'settings catalog');
+  eq(saveVault.SETTINGS.length, 19, 'settings catalog');
   const webSrc = firstRun.TAB_IDS.map((id) => read(TAB_FILES[id])).join('\n') +
     read('web/tools/settings-care.js') + indexHtml;
   for (const s of saveVault.SETTINGS) {

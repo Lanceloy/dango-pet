@@ -32,11 +32,11 @@ test('r35 harvest: wardrobe/settings keys all German', () => {
       }
     }
   }
-  assert.ok(harvested >= 176, 'harvest sanity: ' + harvested);
+  assert.ok(harvested >= 170, 'harvest sanity: ' + harvested); // 173 after R69 accessory cut
 });
 
-test('r35 dictionary integrity: 763 entries, subset of English', () => {
-  assert.equal(Object.keys(deDict.DICT).length, 763);
+test('r35 dictionary integrity: 759 entries, subset of English', () => {
+  assert.equal(Object.keys(deDict.DICT).length, 759);
   assert.equal(deDict.PATTERNS.length, 77);
   for (const [k, v] of Object.entries(deDict.DICT)) {
     assert.ok(k in enDict.DICT, 'de key drifted: ' + k.slice(0, 24));
@@ -60,6 +60,6 @@ test('r35 docs/changelog mirror + dictionary counts honest after cut', () => {
   const items = commerce.CHANGELOG.flatMap((g) => g.items || []);
   const page = read('docs/changelog.html');
   for (const item of items) assert.ok(page.includes(item.zh), 'docs mirrors: ' + item.zh.slice(0, 20));
-  assert.match(read('README.md'), /763 条.*界面词典 \+ 77 条动态模式/);
-  assert.match(read('MODULES.md'), /763 条/);
+  assert.match(read('README.md'), /759 条.*界面词典 \+ 77 条动态模式/);
+  assert.match(read('MODULES.md'), /759 条/);
 });

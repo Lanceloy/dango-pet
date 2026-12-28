@@ -26,14 +26,8 @@ window.PetApp.tools.register({
       </div>
       <details class="imp-advanced" id="wardrobe-advanced">
         <summary class="imp-advanced-summary">高级</summary>
-      <div id="acc-section">
-        <div class="section-label"><span>当前角色配件</span></div>
-        <div class="acc-grid" id="acc-grid"></div>
-
-      </div>
-
       <div id="settings-search-mount"></div>
-      <div class="section-label"><span>桌面体验偏好</span></div>
+      <div class="section-label" id="pref-section"><span>桌面体验偏好</span></div>
       <div class="acc-grid" style="margin-bottom:8px;">
         <button class="acc-toggle" id="btn-pref-shadow" title="开启或关闭脚底的柔和椭圆形阴影">脚底阴影</button>
         <button class="acc-toggle" id="btn-pref-chime" title="默认关闭；开启后每个整点敲小钟报时，安静勿扰时自动静音不补演">整点报时: 关</button>
@@ -48,8 +42,6 @@ window.PetApp.tools.register({
         <button class="acc-toggle full-span" id="btn-pref-autoupd" title="后台每30分钟静默检测云端热更新；开启时会在你空闲时自动无感升级，关闭则仅弹条提醒">空闲自动热更: 开</button>
         <button class="acc-toggle" id="btn-pref-announce" title="开启后用 aria-live 播报宠物状态变化，默认关；安静勿扰时只播重要提醒">屏幕阅读器播报: 关</button>
       </div>
-      <div id="cursor-diagnostics" style="font-size:11px;opacity:.75;margin:2px 0 8px;cursor:pointer;" title="点击刷新光标轮询自检">光标自检：点击刷新</div>
-
       <div id="settings-care-mount"></div>
 
       <div class="shell-footer">
@@ -74,9 +66,9 @@ window.PetApp.tools.register({
     const navAbort = typeof AbortController === 'function' ? new AbortController() : null;
     const navOpts = navAbort ? { signal: navAbort.signal } : undefined;
     const NAV_LABELS = {
-      zh: { settings: '设置', advanced: '高级', pomodoro: '专注计时', water: '喝水提醒', todo: '待办', accessories: '配件', preferences: '偏好与技能', search: '搜索设置', care: '存档与快捷键' },
-      en: { settings: 'Settings', advanced: 'More', pomodoro: 'Focus timer', water: 'Water reminder', todo: 'Todos', accessories: 'Accessories', preferences: 'Preferences & skill', search: 'Search settings', care: 'Save & shortcuts' },
-      de: { settings: 'Einstellungen', advanced: 'Mehr', pomodoro: 'Fokus-Timer', water: 'Wasser-Erinnerung', todo: 'Aufgaben', accessories: 'Accessoires', preferences: 'Vorlieben & Fähigkeit', search: 'Einstellungen suchen', care: 'Spielstand & Kürzel' }
+      zh: { settings: '设置', advanced: '高级', pomodoro: '专注计时', water: '喝水提醒', todo: '待办', preferences: '偏好设置', search: '搜索设置', care: '存档与快捷键' },
+      en: { settings: 'Settings', advanced: 'More', pomodoro: 'Focus timer', water: 'Water reminder', todo: 'Todos', preferences: 'Preferences', search: 'Search settings', care: 'Save & shortcuts' },
+      de: { settings: 'Einstellungen', advanced: 'Mehr', pomodoro: 'Fokus-Timer', water: 'Wasser-Erinnerung', todo: 'Aufgaben', preferences: 'Vorlieben', search: 'Einstellungen suchen', care: 'Spielstand & Kürzel' }
     };
     const navSettingsBtn = document.getElementById('nav-settings');
     const navAdvancedBtn = document.getElementById('nav-advanced');
@@ -128,7 +120,7 @@ window.PetApp.tools.register({
         } else if (b.dataset.advWardrobe) {
           if (tools && tools.activateTab) tools.activateTab('wardrobe');
           if (advFoldEl) advFoldEl.open = true;
-          const targetSel = { accessories: '#acc-section', preferences: '#acc-section', search: '#settings-search-mount', care: '#settings-care-mount' }[b.dataset.advWardrobe];
+          const targetSel = { preferences: '#pref-section', search: '#settings-search-mount', care: '#settings-care-mount' }[b.dataset.advWardrobe];
           const target = targetSel ? container.querySelector(targetSel) : null;
           if (target && target.scrollIntoView) target.scrollIntoView({ block: 'start' });
           if (b.dataset.advWardrobe === 'search') {
@@ -159,8 +151,6 @@ window.PetApp.tools.register({
 
     const charListEl = container.querySelector('#char-list');
     const charCountEl = container.querySelector('#char-count');
-    const accSectionEl = container.querySelector('#acc-section');
-    const accGridEl = container.querySelector('#acc-grid');
     const scaleLabelEl = container.querySelector('#scale-label');
     const scaleBtns = container.querySelectorAll('#scale-row .preset-btn');
     const btnPrefShadow = container.querySelector('#btn-pref-shadow');
@@ -171,7 +161,6 @@ window.PetApp.tools.register({
     const btnPrefHookReplay = container.querySelector('#btn-pref-hook-replay');
     const btnPrefAutostart = container.querySelector('#btn-pref-autostart');
     const btnPrefFollow = container.querySelector('#btn-pref-follow');
-    const cursorDiagEl = container.querySelector('#cursor-diagnostics');
     const btnPrefAutoUpd = container.querySelector('#btn-pref-autoupd');
     const btnPrefDayNight = container.querySelector('#btn-pref-daynight');
     const btnPrefFinish = container.querySelector('#btn-pref-finish');
@@ -192,11 +181,11 @@ window.PetApp.tools.register({
     let renderedIdsKey = '';
 
 
-    function computeThumbKey(ch, acc, adj) {
-      return `${ch.id}|${ch.type}|${JSON.stringify(acc || {})}|${JSON.stringify(adj || null)}`;
+    function computeThumbKey(ch) {
+      return `${ch.id}|${ch.type}`;
     }
 
-    function drawAvatarCached(avatar, ch, acc, adj, key) {
+    function drawAvatarCached(avatar, ch, key) {
       const cached = thumbCache.get(key);
       if (cached) {
         thumbCache.delete(key);
@@ -208,7 +197,7 @@ window.PetApp.tools.register({
         return;
       }
       if (!window.PetApp.spriteRenderer || !window.PetApp.spriteRenderer.renderThumbnail) return;
-      const drawn = window.PetApp.spriteRenderer.renderThumbnail(avatar, ch, acc, adj);
+      const drawn = window.PetApp.spriteRenderer.renderThumbnail(avatar, ch);
       if (drawn) {
         const off = document.createElement('canvas');
         off.width = avatar.width;
@@ -315,21 +304,16 @@ window.PetApp.tools.register({
         setPrefLabel(btnPrefDayNight, 'sun', dnOn ? '昼夜色温: 开' : '昼夜色温: 关');
       }
       if (btnPrefFinish) {
-      const syncFinish = () => {
         const fin = window.PetApp.storybookFinish;
         const mode = fin ? fin.currentMode() : 'storybook';
         btnPrefFinish.classList.toggle('on', mode !== 'off');
         setPrefLabel(btnPrefFinish, 'palette', '绘本描边: ' + (fin ? fin.MODE_LABELS[mode] : '绘本描边'));
-      };
-      btnPrefFinish.addEventListener('click', () => {
-        const fin = window.PetApp.storybookFinish;
-        if (!fin) return;
-        fin.setMode(fin.nextMode(fin.currentMode()));
-        api.audio.pop();
-        syncFinish();
-      });
-      syncFinish();
-    }
+      }
+      if (btnPrefAnnounce) {
+        const annOn = Boolean(window.PetApp.getAnnounceEnabled && window.PetApp.getAnnounceEnabled());
+        btnPrefAnnounce.classList.toggle('on', annOn);
+        setPrefLabel(btnPrefAnnounce, 'bell', annOn ? '屏幕阅读器播报: 开' : '屏幕阅读器播报: 关');
+      }
     if (btnPrefAutoUpd) {
         btnPrefAutoUpd.classList.toggle('on', autoOn);
         setPrefLabel(btnPrefAutoUpd, 'refresh', autoOn
@@ -338,30 +322,6 @@ window.PetApp.tools.register({
       }
     };
 
-
-    const renderAccessories = () => {
-      const activeChar = api.getCharacter();
-      const accList = (activeChar && activeChar.accessories) || [];
-      if (accList.length === 0) {
-        accSectionEl.style.display = 'none';
-        return;
-      }
-      accSectionEl.style.display = 'block';
-      const accState = api.getAccessories();
-      accGridEl.innerHTML = '';
-      accList.forEach((item) => {
-        const isOn = Boolean(accState[item.id]);
-        const btn = document.createElement('button');
-        btn.className = 'acc-toggle' + (isOn ? ' on' : '');
-        btn.textContent = item.label;
-        btn.addEventListener('click', () => {
-          api.toggleAccessory(item.id);
-          renderAccessories();
-          refreshActiveAvatarThumb();
-        });
-        accGridEl.appendChild(btn);
-      });
-    };
 
     function createCharCardEntry(ch) {
       const card = document.createElement('div');
@@ -395,7 +355,6 @@ window.PetApp.tools.register({
     const syncCharList = () => {
       const chars = window.PetApp.characters.getAll();
       const activeChar = api.getCharacter();
-      const accMap = api.storage.get('accessories', {});
       charCountEl.textContent = `${chars.length} 位伙伴`;
 
       const nextIdsKey = chars.map((c) => c.id).join('\n');
@@ -427,31 +386,16 @@ window.PetApp.tools.register({
         if (entry.nameSpan.textContent !== ch.name) entry.nameSpan.textContent = ch.name;
 
 
-        const charAcc = (accMap && accMap[ch.id]) || {};
-        const charAdj = typeof api.getAccessoryAdjust === 'function' ? api.getAccessoryAdjust(ch.id) : null;
-        const nextThumbKey = computeThumbKey(ch, charAcc, charAdj);
+        const nextThumbKey = computeThumbKey(ch);
         if (entry.thumbKey !== nextThumbKey) {
           entry.thumbKey = nextThumbKey;
-          drawAvatarCached(entry.avatar, ch, charAcc, charAdj, nextThumbKey);
+          drawAvatarCached(entry.avatar, ch, nextThumbKey);
         }
       });
     };
 
-    function refreshActiveAvatarThumb() {
-      const activeChar = api.getCharacter();
-      if (!activeChar) return;
-      const entry = cardMap.get(activeChar.id);
-      if (!entry) return;
-      const acc = api.getAccessories();
-      const adj = typeof api.getAccessoryAdjust === 'function' ? api.getAccessoryAdjust(activeChar.id) : null;
-      const key = computeThumbKey(activeChar, acc, adj);
-      entry.thumbKey = key;
-      drawAvatarCached(entry.avatar, activeChar, acc, adj, key);
-    }
-
     const renderWardrobe = () => {
       syncCharList();
-      renderAccessories();
       renderScale();
       renderPrefs();
     };
@@ -489,17 +433,6 @@ window.PetApp.tools.register({
         api.setFollowCursorEnabled(!api.getFollowCursorEnabled());
         api.audio.pop();
         renderPrefs();
-      });
-    }
-    if (cursorDiagEl) {
-      cursorDiagEl.addEventListener('click', async () => {
-        if (typeof api.getCursorDiagnostics !== 'function') return;
-        cursorDiagEl.textContent = '光标自检：读取中…';
-        const d = await api.getCursorDiagnostics();
-        const sh = d && d.shell; const r = d && d.renderer;
-        cursorDiagEl.textContent = sh
-          ? `光标自检：轮询${sh.running ? '运行中' : '未运行'} ${sh.pollDelayMs}ms · 坐标 ${r.pointerX},${r.pointerY}${r.inside ? '' : '(窗外)'} · 注视 ${r.gazeX},${r.gazeY} · 跟随${r.followEnabled ? '开' : '关'}`
-          : `光标自检：网页模式 · 坐标 ${r ? r.pointerX : '-'},${r ? r.pointerY : '-'} · 跟随${r && r.followEnabled ? '开' : '关'}`;
       });
     }
     if (btnPrefVolKeys) {
@@ -557,7 +490,19 @@ window.PetApp.tools.register({
         const cur = api.audio.getVolume();
         const next = steps.find((v) => v > cur + 0.01) || steps[0];
         api.audio.setVolume(next, api.storage);
-        if (api.audio.isEnabled()) api.audio.squeak();
+        // Adjusting volume is intent to hear it: unmute + preview,
+        // otherwise the button cycles silently and looks broken.
+        if (!api.audio.isEnabled()) api.audio.setEnabled(true, api.storage);
+        api.audio.squeak();
+        renderPrefs();
+      });
+    }
+    if (btnPrefFinish) {
+      btnPrefFinish.addEventListener('click', () => {
+        const fin = window.PetApp.storybookFinish;
+        if (!fin) return;
+        fin.setMode(fin.nextMode(fin.currentMode()));
+        api.audio.pop();
         renderPrefs();
       });
     }

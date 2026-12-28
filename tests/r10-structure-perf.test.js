@@ -13,7 +13,6 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const lineCount = (rel) => read(rel).split('\n').length;
 
 const helpers = require('../web/engine/pet-helpers.js');
-const maps = require('../web/engine/sprite-maps.js');
 const fx = require('../web/engine/fx-sprites.js');
 const budget = require('../web/engine/perf-budget.js');
 
@@ -63,32 +62,8 @@ test('r10 pet-helpers: daily-greeting date parsing is strict and DST-safe', () =
   assert.equal(helpers.getTimeOfDayBucket(20), 'evening');
   assert.equal(helpers.getTimeOfDayBucket(2), 'lateNight');
   assert.equal(helpers.pickRotatingLine(['a', 'b', 'c'], -4), 'b');
-  assert.equal(helpers.clampAdjNum('x', 0, 1, 0.5), 0.5);
-  assert.equal(helpers.clampAdjNum(2, 0, 1, 0.5), 1);
   assert.equal(helpers.clampSquash(99), helpers.SQUASH_MAX);
   assert.equal(helpers.clampSquash(0), helpers.SQUASH_MIN);
-});
-
-test('r10 sprite-maps: rectangular rows, palettes cover every ink char', () => {
-  const pairs = [
-    ['ACC_SHADES_MAP', 'ACC_SHADES_PAL'], ['ACC_SPROUT_MAP', 'ACC_SPROUT_PAL'],
-    ['ACC_CROWN_MAP', 'ACC_CROWN_PAL'], ['ACC_HALO_MAP', 'ACC_HALO_PAL']
-  ];
-  for (const [mapName, palName] of pairs) {
-    const map = maps[mapName];
-    const w = map[0].length;
-    for (const row of map) {
-      assert.equal(row.length, w, mapName + ' rectangular');
-      for (const ch of row) {
-        if (ch !== '.') assert.ok(maps[palName][ch], mapName + ' palette has ' + ch);
-      }
-    }
-  }
-  for (const name of ['OVERLAY_SWEAT_MAP', 'OVERLAY_QMARK_MAP', 'OVERLAY_PAW_MAP']) {
-    const w = maps[name][0].length;
-    for (const row of maps[name]) assert.equal(row.length, w, name + ' rectangular');
-  }
-  assert.deepEqual(maps.UNIVERSAL_ACC_IDS, ['halo', 'sprout', 'crown', 'shades']);
 });
 
 test('r10 fx-sprites: painters draw exactly the ink cells of their maps', () => {
@@ -115,12 +90,12 @@ test('r10 wiring: index.html load order and app.js module registry', () => {
     assert.ok(i > 0, name + ' in index.html');
     return i;
   };
-  assert.ok(at('perf-budget.js') < at('sprite-maps.js'));
-  assert.ok(at('sprite-maps.js') < at('sprite-renderer.js'));
+  assert.ok(at('perf-budget.js') < at('sprite-renderer.js'));
+  assert.ok(!index.includes('sprite-maps.js'), 'sprite-maps deleted with accessories (R69)');
   assert.ok(at('pet-helpers.js') < at('pet-engine.js'));
   assert.ok(at('fx-sprites.js') < at('pet-engine.js'));
   const app = read('web/app.js');
-  for (const name of ['perfBudget', 'spriteMaps', 'petHelpers', 'fxSprites']) {
+  for (const name of ['perfBudget', 'petHelpers', 'fxSprites']) {
     assert.ok(app.includes(name + ':'), 'app.js registers ' + name);
     assert.ok(app.includes('window.PetApp.' + name), 'app.js getter for ' + name);
   }
@@ -139,8 +114,7 @@ test('r10 wiring: hosts read caps/tiers from perf-budget, values unchanged', () 
 test('r10 ceilings: god files shrank, new modules stay small, no eval', () => {
   assert.ok(lineCount('web/engine/pet-engine.js') <= 4800, 'pet-engine ceiling');
   assert.ok(lineCount('web/engine/sprite-renderer.js') <= 2250, 'sprite-renderer ceiling');
-  for (const rel of ['web/engine/sprite-maps.js',
-    'web/engine/pet-helpers.js', 'web/engine/fx-sprites.js', 'web/engine/perf-budget.js']) {
+  for (const rel of ['web/engine/pet-helpers.js', 'web/engine/fx-sprites.js', 'web/engine/perf-budget.js']) {
     assert.ok(lineCount(rel) <= 550, rel + ' stays a focused module');
     assert.ok(!/\beval\s*\(|new Function/.test(read(rel)), rel + ' no eval');
   }

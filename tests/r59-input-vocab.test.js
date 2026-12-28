@@ -301,3 +301,29 @@ test('r59 wiring: pet-engine dispatch, cursor shake, poll, matrix doc', () => {
   const vocab = read('web/engine/input-events.js');
   assert.ok(!/keycode|raw\.key\b/.test(vocab.replace(/No keycode[^\n]*/, '')));
 });
+
+test('r68: suppressed wake does not consume idle-sleep stage', () => {
+  const v = input.createVocabEngine({
+    startAt: 0, idle: { playAfterMs: 10000, lieAfterMs: 20000, sleepAfterMs: 30000 }
+  });
+  v.poll(11000, {}); v.poll(21000, {});
+  assert.equal(v.poll(31000, {}).reaction, 'idle-sleep');
+  assert.equal(v.idleStage, 'sleep');
+  // Typing behind an open menu: wake suppressed, stage kept.
+  const held = v.decide({ type: 'key', at: 32000 }, { menuOpen: true });
+  assert.equal(held.reaction, 'wake-stretch');
+  assert.equal(held.suppressed, true);
+  assert.equal(v.idleStage, 'sleep');
+  // Menu closed, next key really wakes.
+  const wake = v.decide({ type: 'key', at: 33000 }, {});
+  assert.equal(wake.reaction, 'wake-stretch');
+  assert.equal(wake.accepted, true);
+  assert.equal(v.idleStage, 'active');
+});
+
+test('r68: panelOpen suppresses like menuOpen', () => {
+  const v = input.createVocabEngine({ startAt: 0 });
+  const dec = v.decide({ type: 'key', at: 1000 }, { panelOpen: true });
+  assert.equal(dec.suppressed, true);
+  assert.equal(dec.reason, 'panelOpen');
+});

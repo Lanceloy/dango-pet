@@ -617,6 +617,19 @@
         motion.phase = 'ground'; motion.phaseT = 0; motion.rotation = 0;
         return motionSnapshot();
       },
+      // R68: draw scale changed mid-motion (depth chase): scale the
+      // internal design-unit state instead of setPosition, which
+      // zeroed velocity and forced the ground phase every frame.
+      rescale: function (factor) {
+        var k = finite(factor, 1);
+        if (!(k > 0) || Math.abs(k - 1) < 1e-6) return motionSnapshot();
+        motion.x *= k; motion.y *= k;
+        motion.vx *= k; motion.vy *= k;
+        motion.floorY *= k;
+        if (motion.target) { motion.target.x *= k; motion.target.y *= k; }
+        if (motion.lastTx !== null && motion.lastTx !== undefined) motion.lastTx *= k;
+        return motionSnapshot();
+      },
       setFloor: function (y) {
         motion.floorY = finite(y, motion.floorY);
         if (motion.phase !== 'air') motion.y = motion.floorY;
@@ -688,10 +701,9 @@
           if (i >= 0) motionHandlers.splice(i, 1);
         };
       },
-      // Accessory anchors (wardrobe integration): design-space points on
-      // the posed cat, origin at ground centre, facing applied by caller
-      // via pose.motion.facing. Hats -> headTop/earL/earR, collars ->
-      // neck, badges -> chest, held items -> pawL/pawR.
+      // Posed-cat anchor points (design space, ground-centre origin):
+      // headTop/earL/earR/neck/chest/pawL/pawR/tailTip for gaze and
+      // future held-item work; facing applied by caller.
       anchors: function () { return api.pose().anchors; },
       update: update,
       pose: pose,
@@ -1539,7 +1551,7 @@
       type: 'bone',
       frameWidth: 200, frameHeight: 200, baseScale: 0.72, groundOffset: 4,
       // R65: bone cat carries the full 橘子 duty set on its own (states,
-      // R59 vocab via react(), accessory anchors, motion system) so the
+      // R59 vocab via react(), posed anchors, motion system) so the
       // integration phase can retire the pixel cat under the same id.
       motion: { chase: true, pounce: true, roll: true, yarnBall: true, sticker: true },
       anchors: ['headTop', 'earL', 'earR', 'neck', 'chest', 'pawL', 'pawR', 'tailTip'],

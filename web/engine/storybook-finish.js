@@ -114,7 +114,6 @@
   function setMode(value) {
     var mode = normalizeMode(value);
     modeCache = { value: mode, at: Date.now() };
-    frameCache.clear();
     try {
       var storage = root && root.PetApp && root.PetApp.storage;
       if (storage) storage.set(STORAGE_KEY, mode);

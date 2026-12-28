@@ -16,9 +16,7 @@ test('r65 cat swap: sheet gone, bone registered under pixel-cat id', () => {
   assert.match(orange, /name: '小橘猫 · 橘子'/);
   assert.match(orange, /type: 'bone'/);
   assert.ok(!/sheetUrl|sheet\.png/.test(orange), 'no sprite sheet');
-  for (const acc of ['crown', 'halo', 'shades', 'sprout']) {
-    assert.match(orange, new RegExp("id: '" + acc + "'"), acc);
-  }
+  assert.ok(!orange.includes('accessories'), 'accessories deleted (R69)');
   assert.match(orange, /linesEn:/); assert.match(orange, /linesDe:/);
   const index = read('web/index.html');
   assert.ok(index.includes('engine/bone-cat.js'));
@@ -34,11 +32,11 @@ test('r65 cat swap: sheet gone, bone registered under pixel-cat id', () => {
   assert.ok(exists('web/demo-bone-cat.html'));
 });
 
-test('r65 renderer: bone branch, drawMotion, dynamic accessory anchors', () => {
+test('r65 renderer: bone branch, drawMotion, no accessory drawing', () => {
   const r = read('web/engine/sprite-renderer.js');
   assert.match(r, /charDef\.type === 'bone'/);
   assert.match(r, /cat\.drawMotion\(ctx, scale/);
-  assert.match(r, /cat\.anchors\(\)/);
+  assert.ok(!/accessor/i.test(r), 'accessory drawing deleted (R69)');
   assert.ok(!r.includes('isPixelCatLazy'), 'pixel lazy special deleted');
 });
 

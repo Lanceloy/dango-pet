@@ -50,18 +50,15 @@ test('r51 cowboy: every fillRect edge integer-snapped at all scale presets', () 
   }
 });
 
-test('r51 cowboy: anchors/grid unchanged, animation+accessories compatible', () => {
+test('r51 cowboy: grid unchanged, animation compatible, accessories deleted', () => {
   const def = loadCowboy();
   assert.equal(def.gridSize, 40);
   assert.equal(def.baseScale, 4);
-  assert.deepEqual(def.accessoryAnchors,
-    { headTop: { x: 0.5375, y: 0.125 }, eyes: { x: 0.5375, y: 0.425, width: 0.325 } });
+  assert.equal(def.accessoryAnchors, undefined, 'accessory anchors deleted (R69)');
+  assert.equal(def.accessories, undefined, 'accessories deleted (R69)');
   const salute = ops(4, { ...idlePet, state: 'salute' });
   assert.ok(salute.length > ops(4).length, 'salute still redraws raised paw');
-  for (const acc of [{ sunglasses: true }, { blueScarf: true }, { santaHat: true }]) {
-    assert.ok(ops(5, idlePet, { accessories: acc }).length > 85,
-      'accessory draw ' + JSON.stringify(acc));
-  }
+  assert.ok(ops(5).length > 85, 'idle draw still rich');
   // Default (thumbnails, no pixelUnit) stays quarter-grid snapped.
   const plain = [];
   const ctx = { fillStyle: '', globalAlpha: 1,

@@ -27,7 +27,7 @@ test('r26 i18n: locale normalization and defaults', () => {
 
 test('r26 i18n: exact dictionary covers chrome, tabs, menus, help', () => {
   const must = ['工具箱', '专注', '喝水', '待办', '设置', '高级',
-    '角色', '大小', '配件', '偏好与技能', '设置搜索', '存档与快捷键',
+    '角色', '大小', '偏好设置', '设置搜索', '存档与快捷键',
     '团子随身工具箱', '快捷玩法指南', '我知道啦', '桌面体验偏好',
     '脚底阴影: 开', '安静勿扰: 关', '语言: 中文', '屏幕阅读器播报: 关',
     '存档备份与恢复', '快捷键自定义（全局）'];
@@ -66,7 +66,8 @@ test('r26 i18n: harvested scoped UI coverage stays >= 82%', () => {
     'web/engine/first-run.js', 'web/engine/save-vault.js'];
   const found = new Set();
   for (const f of scoped) {
-    const t = read(f);
+    // Search keywords are matching data, never rendered UI text.
+    const t = read(f).replace(/keywords: '[^']*'/g, '');
     const re = /'([^'\\\n]*[\u3400-\u9fff][^'\\\n]*)'|"([^"\\\n]*[\u3400-\u9fff][^"\\\n]*)"|`([^`\\]*[\u3400-\u9fff][^`\\]*)`/g;
     let m;
     while ((m = re.exec(t))) {
@@ -226,12 +227,12 @@ test('r26 wiring: index/app/wardrobe/save-vault/help/changelog', () => {
   const vault = require('../web/engine/save-vault.js');
   assert.ok(vault.SAVE_KEYS.includes('ui.locale.v1'));
   assert.ok(vault.SAVE_KEYS.includes('a11y.announce.v1'));
-  assert.equal(vault.SETTINGS.length, 17);
+  assert.equal(vault.SETTINGS.length, 19);
   assert.ok(vault.searchSettings('english').some((s) => s.id === 'language'));
   assert.ok(vault.searchSettings('屏幕阅读器').some((s) => s.id === 'announce'));
   const commerce = require('../web/engine/release-info.js');
   const items = commerce.CHANGELOG[0].items;
-  assert.equal(items.length, 28); // paid/import entries cut, 2.5D entry added 2026-12-28
+  assert.equal(items.length, 30); // R69 toolbox audit entry added 2026-12-28
   const enItem = items.find((i) => /EN 一键切换英文界面/.test(i.zh));
   assert.ok(enItem && /English interface/.test(enItem.en));
   const docs = read('docs/changelog.html');

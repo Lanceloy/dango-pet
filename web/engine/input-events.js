@@ -83,6 +83,7 @@
     dragging:   { typing: 1, 'typing-stop': 1, click: 1, wheel: 1, volume: 1, shake: 1, overload: 1, idle: 1, wake: 1 },
     napping:    { typing: 1, 'typing-stop': 1, click: 1, wheel: 1, volume: 1, shake: 1, overload: 1, idle: 1, wake: 1 },
     menuOpen:   { typing: 1, 'typing-stop': 1, click: 1, wheel: 1, volume: 1, shake: 1, overload: 1, idle: 1, wake: 1 },
+    panelOpen:  { typing: 1, 'typing-stop': 1, click: 1, wheel: 1, volume: 1, shake: 1, overload: 1, idle: 1, wake: 1 },
     fullscreen: { typing: 1, 'typing-stop': 1, click: 1, wheel: 1, volume: 1, shake: 1, overload: 1, idle: 1, wake: 1 }
   };
   var SCENES = Object.keys(SUPPRESSION);
@@ -401,9 +402,12 @@
       lastInputAt = at;
       if (idleStage === 'lie' || idleStage === 'sleep') {
         var from = idleStage;
-        idleStage = 'active';
         var r = gate('wake-stretch', at, ctx);
         r.fromIdleStage = from;
+        // R68: a suppressed/coalesced wake must not consume the stage,
+        // or auto idle-sleep can never wake again (stage already
+        // 'active', later input only fires type-tap at a sleeping pet).
+        if (r.accepted) idleStage = 'active';
         return r;
       }
       idleStage = 'active';
@@ -416,7 +420,7 @@
       ctx = ctx || {};
       var at = ev.at;
       if (ev.type === 'cursor') return noteCursor(ev.x, ev.y, at, ctx);
-      if (ev.type === 'mouse-up') { noteActivity(at, ctx); return null; }
+      if (ev.type === 'mouse-up') { return noteActivity(at, ctx); }
 
       // Track rates first: params/coalescing must reflect reality even
       // when the reaction itself is suppressed or budgeted out.
@@ -493,10 +497,13 @@
       // look up at the user, once per session.
       if (!typing.stopFired && typing.sessionKeys >= typingSessionMinKeys &&
           Number.isFinite(typing.lastKeyAt) && at - typing.lastKeyAt >= typingStopMs) {
-        typing.stopFired = true;
-        typing.sessionKeys = 0;
-        typing.franticSince = 0;
-        return gate('typing-stop', at, ctx);
+        var stopRes = gate('typing-stop', at, ctx);
+        if (!stopRes.suppressed && !stopRes.coalesced) {
+          typing.stopFired = true;
+          typing.sessionKeys = 0;
+          typing.franticSince = 0;
+        }
+        return stopRes;
       }
       // Idle timeline from the unified last-input timestamp. Stages
       // fire once per idle episode; suppression pauses progression
@@ -512,7 +519,7 @@
         var reaction = next === 'sleep' ? 'idle-sleep'
           : next === 'lie' ? 'idle-lie' : 'idle-play';
         var r = gate(reaction, at, ctx);
-        if (r.suppressed) return r;      // retry next poll, stage kept
+        if (r.suppressed || r.coalesced) return r; // retry next poll, stage kept
         idleStage = next;
         r.idleStage = idleStage;
         return r;

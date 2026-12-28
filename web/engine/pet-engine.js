@@ -16,7 +16,6 @@ window.PetApp = window.PetApp || {};
     const SQUASH_MAX = petHelpers.SQUASH_MAX;
     const compareShellVersions = petHelpers.compareShellVersions;
     const isNewerVersion = petHelpers.isNewerVersion;
-    const clampAdjNum = petHelpers.clampAdjNum;
     const clampSquash = petHelpers.clampSquash;
     const getLocalDateKey = petHelpers.getLocalDateKey;
     const parseLocalDateDayNum = petHelpers.parseLocalDateDayNum;
@@ -76,7 +75,13 @@ window.PetApp = window.PetApp || {};
     let H = window.innerHeight;
     // 2.5D: petDepth (0 far .. 1 near) is the floor-position truth;
     // ground Y / scale / shadow / hit zone derive via ground25.
-    let petDepth = ground25 ? ground25.CONFIG.homeDepth : 0.82;
+    // R68: restore last floor depth so a restart does not teleport the
+    // pet back to the near edge; legacy saves without it use homeDepth.
+    let petDepth = ground25
+      ? ground25.clampDepth(storage.get('petDepth', ground25.CONFIG.homeDepth))
+      : 0.82;
+    let petDepthPersistAt = 0;
+    let petDepthPersisted = petDepth;
     let petDepthDir = 0, petVDepth = 0; // depth velocity while airborne
     let dpr = displayLayout.effectiveDpr(window.devicePixelRatio, W, H);
     let focusMode = false;
@@ -144,14 +149,6 @@ window.PetApp = window.PetApp || {};
     // Old saves may name a cut character (self-use/imported): get()
     // returns null and the red panda takes over, no crash.
     let activeChar = window.PetApp.characters.get(storage.get('characterId', 'cowboy-panda')) || fallbackChar();
-    const rawAccMap = storage.get('accessories', {});
-    let accessoriesMap = (rawAccMap && typeof rawAccMap === 'object' && !Array.isArray(rawAccMap)) ? rawAccMap : {};
-    const rawAdjMap = storage.get('accessoryAdjust', {});
-    let accessoryAdjustMap = (rawAdjMap && typeof rawAdjMap === 'object' && !Array.isArray(rawAdjMap)) ? rawAdjMap : {};
-    let cachedAccCharId = '';
-    let cachedCharAccessories = null;
-    let cachedAdjCharId = '';
-    let cachedCharAccessoryAdjust = null;
     let lastStageCursor = '';
     const scaleListeners = [];
     const prefListeners = [];
@@ -164,13 +161,6 @@ window.PetApp = window.PetApp || {};
         lastStageCursor = cursor;
         stage.style.cursor = cursor;
       }
-    }
-
-    function invalidateAccessoryCache() {
-      cachedAccCharId = '';
-      cachedCharAccessories = null;
-      cachedAdjCharId = '';
-      cachedCharAccessoryAdjust = null;
     }
 
     function getActiveLines() { // R26/R28: en/de UI prefers linesEn/linesDe fallback
@@ -311,6 +301,14 @@ window.PetApp = window.PetApp || {};
     function setPetDepth(d) {
       petDepth = ground25.clampDepth(d);
       try { pet.depth = petDepth; } catch (_) { /* pet not built yet */ }
+      // Persist at most every 5s: depth changes per frame while walking.
+      const nowMs = Date.now();
+      if (nowMs - petDepthPersistAt > 5000 &&
+          Math.abs(petDepth - petDepthPersisted) > 0.02) {
+        petDepthPersistAt = nowMs;
+        petDepthPersisted = petDepth;
+        try { storage.set('petDepth', Math.round(petDepth * 1000) / 1000); } catch (_) { /* quota */ }
+      }
       return petDepth;
     }
     function getGroundY() { return ground25.groundYAt(petDepth, getPlane()); }
@@ -319,46 +317,6 @@ window.PetApp = window.PetApp || {};
       return window.PetApp.spriteRenderer.getDisplaySize(activeChar, userScale) * getDepthScale();
     }
     function getBaseSpriteSize() { return window.PetApp.spriteRenderer.getDisplaySize(activeChar, userScale); }
-
-    function getCharAccessories() {
-      if (cachedCharAccessories && cachedAccCharId === activeChar.id) {
-        return cachedCharAccessories;
-      }
-      const saved = (accessoriesMap && accessoriesMap[activeChar.id] && typeof accessoriesMap[activeChar.id] === 'object')
-        ? accessoriesMap[activeChar.id]
-        : {};
-      const merged = {};
-      (activeChar.accessories || []).forEach((a) => {
-        merged[a.id] = Object.prototype.hasOwnProperty.call(saved, a.id) ? Boolean(saved[a.id]) : Boolean(a.default);
-      });
-      cachedAccCharId = activeChar.id;
-      cachedCharAccessories = merged;
-      return merged;
-    }
-
-    function getCharAccessoryAdjust(charId) {
-      const id = charId || activeChar.id;
-      if (id === activeChar.id && cachedCharAccessoryAdjust && cachedAdjCharId === id) {
-        return cachedCharAccessoryAdjust;
-      }
-      const raw = (accessoryAdjustMap && accessoryAdjustMap[id] && typeof accessoryAdjustMap[id] === 'object')
-        ? accessoryAdjustMap[id]
-        : {};
-      const norm = (g) => ({
-        dx: Math.round(clampAdjNum(g && g.dx, -90, 90, 0)),
-        dy: Math.round(clampAdjNum(g && g.dy, -90, 90, 0)),
-        scale: clampAdjNum(g && g.scale !== undefined ? g.scale : 1, 0.35, 2.2, 1)
-      });
-      const res = {
-        shades: norm(raw.shades),
-        headgear: norm(raw.headgear)
-      };
-      if (id === activeChar.id) {
-        cachedAdjCharId = id;
-        cachedCharAccessoryAdjust = res;
-      }
-      return res;
-    }
 
     // Procedural squash-and-stretch spring & landing physics constants
     const SPRING_K = 340; // ANIM 2026-12-26 livelier squash
@@ -614,9 +572,21 @@ window.PetApp = window.PetApp || {};
       const yarnWanted = !suppressed && Boolean(yarnBall) &&
         (pet.state === 'idle' || pet.state === 'walk');
       const owns = chaseWanted || yarnWanted;
-      if (owns && (!boneMotionOwns || Math.abs(s - lastBoneScale) > 0.001)) {
+      if (owns && !boneMotionOwns) {
         cat.setPosition(pet.x / s, groundY / s);
         if (yarnBall) {
+          yarnBall.bounds = { minX: 70 / s, maxX: (W - 70) / s };
+          cat.setYarnBall(yarnBall);
+        }
+      } else if (owns && Math.abs(s - lastBoneScale) > 0.001) {
+        // R68: depth chase changes s every frame; rescale internal
+        // coordinates so velocity/phase survive (setPosition reset
+        // them, making depth chase and bone motion mutually exclusive).
+        const k = lastBoneScale / s;
+        if (typeof cat.rescale === 'function') cat.rescale(k);
+        if (yarnBall) {
+          yarnBall.x *= k; yarnBall.y *= k;
+          yarnBall.vx *= k; yarnBall.vy *= k;
           yarnBall.bounds = { minX: 70 / s, maxX: (W - 70) / s };
           cat.setYarnBall(yarnBall);
         }
@@ -882,16 +852,27 @@ window.PetApp = window.PetApp || {};
       // open floor, edge/ground anchored for spatial play, duo keeps its
       // signed gap to the primary; DPI-only changes keep motion state.
       const oldW = W, oldGroundY = getGroundY(), petOldX = pet.x;
+      const oldPlane = getPlane(), oldH = H;
       W = window.innerWidth; H = window.innerHeight;
       const nextDpr = displayLayout.effectiveDpr(window.devicePixelRatio, W, H);
       const kind = displayLayout.classifyResize(
-        { width: oldW, height: oldGroundY, dpr }, { width: W, height: getGroundY(), dpr: nextDpr });
+        { width: oldW, height: oldH, dpr }, { width: W, height: H, dpr: nextDpr });
       dpr = nextDpr;
       stage.width = Math.round(W * dpr); stage.height = Math.round(H * dpr);
       stage.style.width = `${W}px`; stage.style.height = `${H}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.imageSmoothingEnabled = false;
       displayLayout.remapCast({ pet, duo: null, foods, petOldX },
         { width: oldW }, { width: W }, oldGroundY, getGroundY());
+      // R68: food keeps its depth row across resize; y is re-derived
+      // from the new plane (remapCast used the pet's row and teleported
+      // near food onto it, then depth was overwritten from that y).
+      for (const f of foods) {
+        const fd = f.depth !== undefined ? f.depth : petDepth;
+        const newFg = ground25.groundYAt(fd, getPlane());
+        const oldFg = ground25.groundYAt(fd, oldPlane);
+        const above = Math.max(0, (oldFg - 12) - f.y);
+        f.y = newFg - 12 - above * (getPlane().spanY / Math.max(1, oldPlane.spanY));
+      }
       resetBubblePositionCache(); prevDirtyRect = null;
       if (kind === 'resize') {
         dodgeMotion = null; approachTargetX = null; approachTargetDepth = null;
@@ -963,9 +944,19 @@ window.PetApp = window.PetApp || {};
     // sound stays default OFF: the SFX level linkage only steps
     // when pixel sound is already enabled, so pressing system
     // volume-up can never turn the pet's sound on by itself.
+    let lastVolumeReactAt = 0;
     function handleVolumeKeyInput(kind) {
       if (!started || !volumeReactEnabled || document.hidden) return;
       if (quietMode || pet.state === 'nap') return;
+      // R68: same suppression scenes as the vocab matrix, plus a
+      // cooldown — holding the key repeats ~30/s and used to spam
+      // particles/reactions with no budget at all.
+      if (pet.isDragging || pet.isLifted) return;
+      if (ctxMenu && !ctxMenu.classList.contains('hidden')) return;
+      if (panel && !panel.classList.contains('hidden')) return;
+      const nowMs = Date.now();
+      if (nowMs - lastVolumeReactAt < 350) return;
+      lastVolumeReactAt = nowMs;
       if (audio && typeof audio.handleVolumeKey === 'function' &&
           typeof audio.getSettings === 'function' && audio.getSettings().enabled) {
         audio.handleVolumeKey(kind, storage);
@@ -990,7 +981,8 @@ window.PetApp = window.PetApp || {};
         focus: focusMode,
         dragging: pet.isDragging || pet.isLifted,
         napping: pet.state === 'nap' && !inputAutoIdleSleep,
-        menuOpen: Boolean(ctxMenu && !ctxMenu.classList.contains('hidden'))
+        menuOpen: Boolean(ctxMenu && !ctxMenu.classList.contains('hidden')),
+        panelOpen: Boolean(panel && !panel.classList.contains('hidden'))
       };
     }
 
@@ -1382,14 +1374,16 @@ window.PetApp = window.PetApp || {};
       return res;
     }
 
-    function spawnFood(kind, x, y) {
+    function spawnFood(kind, x, y, depth) {
       if (foods.length >= MAX_FOOD_QUEUE) {
         say('零食已经堆满啦，等我吃完再喂吧~', 2000, true);
         return false;
       }
       const fx = Math.min(Math.max(x, 60), W - 60);
       const fy = Math.min(Math.max(y, 60), getNearGroundY() - 24);
-      const fDepth = ground25.depthAtY(fy + 12, getPlane());
+      // R68: food lands on the pet's row; spawn height is animation,
+      // not a floor row (was depthAtY(fy+12): ~0.2 depth too far).
+      const fDepth = depth !== undefined ? ground25.clampDepth(depth) : petDepth;
       foods.push({ kind, x: fx, y: fy, vy: 0, eaten: false, depth: fDepth });
       if (!quietMode) audio.pop();
       if (pet.state === 'nap') {
@@ -1437,8 +1431,11 @@ window.PetApp = window.PetApp || {};
     function fillSpatialEnv(summoned) {
       spatialEnv.W = W;
       spatialEnv.H = H;
-      spatialEnv.groundY = getNearGroundY();
-      spatialEnv.sz = getBaseSpriteSize();
+      // R68: tricks run on the pet's current depth row, not the near
+      // edge — env ground/sprite size must match the depth law or the
+      // pet lands floating/sunk relative to its shadow after a trick.
+      spatialEnv.groundY = getGroundY();
+      spatialEnv.sz = getSpriteSize();
       spatialEnv.petX = pet.x;
       spatialEnv.petY = pet.y;
       spatialEnv.quiet = quietMode;
@@ -1486,7 +1483,8 @@ window.PetApp = window.PetApp || {};
         return false;
       }
       if (pet.state === 'nap') wakeFromNap({ immediate: true });
-      setPetDepth(0.92); pet.y = getGroundY();
+      // R68: no depth teleport — the trick plays where the pet stands.
+      pet.y = getGroundY();
       const env = fillSpatialEnv(summoned);
       // A summoned trick may interrupt walk/idle, never drag/lift/food.
       env.poseBusy = false;
@@ -2185,6 +2183,7 @@ window.PetApp = window.PetApp || {};
       } else {
         pet.y = getGroundY();
         pet.vy = 0;
+        petVDepth = 0; // R68: downward throw lands here; no stale drift
         pet.bounceCount = 0;
         pet.vx *= Math.pow(0.05, dt);
         if (pet.state === 'drag') {
@@ -2474,8 +2473,6 @@ window.PetApp = window.PetApp || {};
     const drawCharOpts = {
       userScale: 1,
       isFocus: false,
-      accessories: null,
-      accessoryAdjust: null,
       reducedMotion: false
     };
 
@@ -2503,7 +2500,7 @@ window.PetApp = window.PetApp || {};
         if (y2 > maxY) maxY = y2;
       };
 
-      // Pet body + accessories (incl. user adjust) + aura + squash/float/hatLag + ground shadow
+      // Pet body + aura + squash/float/hatLag + ground shadow
       const petHalfW = sz * 1.4 + 90;
       const petTopSpan = sz * 2.0 + 90;
       const petBottomY = Math.max(groundY, pet.y) + 48;
@@ -2625,8 +2622,6 @@ window.PetApp = window.PetApp || {};
       for (const f of ground25.sortByGroundY(foods, foodGroundY)) if (foodGroundY(f) <= groundY) drawFood(f);
       drawCharOpts.userScale = userScale * getDepthScale();
       drawCharOpts.isFocus = focusMode;
-      drawCharOpts.accessories = getCharAccessories();
-      drawCharOpts.accessoryAdjust = getCharAccessoryAdjust(activeChar.id);
       drawCharOpts.reducedMotion = prefersReducedMotion;
       drawCharOpts.boneCat = isBoneChar() ? ensureBoneCat() : null;
       drawCharOpts.boneMotion = boneMotionOwns;
@@ -3828,27 +3823,6 @@ window.PetApp = window.PetApp || {};
         say(followCursorEnabled ? '跟随光标开啦，我会待在你光标附近~' : '跟随光标关啦，我自己巡逻~', 2400, true);
         wakeLoopNow();
       },
-      async getCursorDiagnostics() {
-        let shell = null;
-        if (IS_ELECTRON && window.desktopPet && typeof window.desktopPet.getCursorDiagnostics === 'function') {
-          try { shell = await window.desktopPet.getCursorDiagnostics(); } catch (_) {}
-        }
-        return {
-          shell,
-          renderer: {
-            cursorKnown,
-            pointerX, pointerY,
-            inside: pointerInsideWindow,
-            pollFresh: cursorPollIsFresh(),
-            pollSeq: cursorPollSeq,
-            followEnabled: followCursorEnabled,
-            followWalkActive,
-            gazeX: pet.pose ? pet.pose.gazeX : 0,
-            gazeY: pet.pose ? pet.pose.gazeY : 0,
-            petState: pet.state
-          }
-        };
-      },
       getAutoUpdate() { return autoHotUpdate; },
       setAutoUpdate(flag) {
         autoHotUpdate = Boolean(flag);
@@ -3953,12 +3927,15 @@ window.PetApp = window.PetApp || {};
         const next = window.PetApp.characters.get(charId);
         if (!next) return false;
         abortSpatial('switch');
+        clearBatch3Motion();
+        followWalkActive = false;
+        approachTargetX = null; approachTargetDepth = null;
+        if (pet.targetFood) { pet.targetFood = null; }
         if (yarnBall) { yarnBall = null; if (boneCat) boneCat.clearYarnBall(); }
         boneMotionOwns = false;
         cancelActivePointer();
         wakeFromNap({ immediate: true });
         activeChar = next;
-        invalidateAccessoryCache();
         storage.set('characterId', activeChar.id);
         characterListeners.slice().forEach((fn) => { try { fn(activeChar); } catch (_) {} });
         panelTitle.textContent = String(activeChar.name || '').split('·')[0].trim();
@@ -3970,53 +3947,6 @@ window.PetApp = window.PetApp || {};
         say(getActiveLines().greeting || `你好，我是 ${activeChar.name}！`, 2800, true);
         wakeLoopNow();
         return true;
-      },
-      getAccessories() { return Object.assign({}, getCharAccessories()); },
-      toggleAccessory(accId) {
-        if (!(activeChar.accessories || []).some((a) => a.id === accId)) return;
-        const cur = Object.assign({}, getCharAccessories());
-        cur[accId] = !cur[accId];
-        accessoriesMap[activeChar.id] = cur;
-        invalidateAccessoryCache();
-        storage.set('accessories', accessoriesMap);
-        if (!quietMode) audio.pop();
-        spawnParticles('star', 3);
-        wakeLoopNow();
-      },
-      getAccessoryAdjust(charId) { return getCharAccessoryAdjust(charId); },
-      setAccessoryAdjust(group, patch, opts) {
-        const key = group === 'headgear' ? 'headgear' : 'shades';
-        const prev = getCharAccessoryAdjust(activeChar.id);
-        const merged = Object.assign({}, prev[key], patch);
-        const cur = {
-          shades: Object.assign({}, prev.shades),
-          headgear: Object.assign({}, prev.headgear)
-        };
-        cur[key] = {
-          dx: Math.round(clampAdjNum(merged.dx, -90, 90, 0)),
-          dy: Math.round(clampAdjNum(merged.dy, -90, 90, 0)),
-          scale: clampAdjNum(merged.scale, 0.35, 2.2, 1)
-        };
-        accessoryAdjustMap[activeChar.id] = cur;
-        invalidateAccessoryCache();
-        if (!opts || opts.persist !== false) {
-          storage.set('accessoryAdjust', accessoryAdjustMap);
-        }
-        wakeLoopNow();
-      },
-      resetAccessoryAdjust(group) {
-        const key = group === 'headgear' ? 'headgear' : 'shades';
-        const prev = getCharAccessoryAdjust(activeChar.id);
-        const cur = {
-          shades: Object.assign({}, prev.shades),
-          headgear: Object.assign({}, prev.headgear)
-        };
-        cur[key] = { dx: 0, dy: 0, scale: 1 };
-        accessoryAdjustMap[activeChar.id] = cur;
-        invalidateAccessoryCache();
-        storage.set('accessoryAdjust', accessoryAdjustMap);
-        if (!quietMode) audio.pop();
-        wakeLoopNow();
       },
       getScale() { return userScale; },
       setScale(val) {

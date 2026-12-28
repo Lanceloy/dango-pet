@@ -2,8 +2,8 @@
  * pet-helpers.js — R10 split from pet-engine.js: pure, closure-free helpers
  * (UMD, zero dependencies, Node-testable).
  *
- * Verbatim move: version compare for the hot-update poller, accessory-adjust
- * clamping, squash clamp, and daily-greeting date parsing. pet-engine
+ * Verbatim move: version compare for the hot-update poller, squash
+ * clamp, and daily-greeting date parsing. pet-engine
  * aliases these exact functions; behaviour is unchanged.
  */
 (function (root, factory) {
@@ -40,12 +40,6 @@
       return remoteVer > loadedVer;
     }
     return true;
-  }
-
-  function clampAdjNum(val, min, max, fallback) {
-    const n = Number(val);
-    if (!Number.isFinite(n)) return fallback;
-    return Math.max(min, Math.min(max, n));
   }
 
   function clampSquash(v) {
@@ -115,7 +109,6 @@
     SQUASH_MAX: SQUASH_MAX,
     compareShellVersions: compareShellVersions,
     isNewerVersion: isNewerVersion,
-    clampAdjNum: clampAdjNum,
     clampSquash: clampSquash,
     getLocalDateKey: getLocalDateKey,
     parseLocalDateDayNum: parseLocalDateDayNum,

@@ -39,7 +39,7 @@ function ops(pu, accessories) {
 test('r66 scarf: one flat colour, fringe teeth, no shade strips', () => {
   // Palette carries no scarf shade colours at all.
   assert.doesNotMatch(src, /scarfHi|scarfDk/);
-  for (const [acc, colour] of [[{}, '#d9383a'], [{ blueScarf: true }, '#3973b5']]) {
+  for (const [acc, colour] of [[{}, '#d9383a']]) { // blue-scarf accessory deleted (R69)
     const list = ops(5, acc);
     const scarf = list.filter((o) => o.c === colour);
     // 3 trailing fills + wrap + knot + hanging tail + 3 fringe teeth.
@@ -65,18 +65,16 @@ test('r66 audit: hat/vest/paws/tail carry no stacked strips', () => {
   assert.equal(list.filter((o) => o.w < 0.5 || o.h < 0.5).length, 0);
   // Tail rings survive the clean-up (identity), as wide bands.
   assert.equal(list.filter((o) => o.c === '#f2b872').length, 3);
-  // Santa hat is flat red + white, no highlight block.
-  const santa = ops(5, { santaHat: true });
-  assert.equal(santa.filter((o) => o.c === '#f56262').length, 0);
-  assert.ok(santa.filter((o) => o.c === '#d9383a').length >= 3);
+  // Scarf red is the only flat red; no santa-hat accessory remains.
+  assert.equal(list.filter((o) => o.c === '#f56262').length, 0);
 });
 
-test('r66 scales: 125%/150% edges stay integer, grid/anchors unchanged', () => {
+test('r66 scales: 125%/150% edges stay integer, grid unchanged', () => {
   const def = loadCowboy();
   assert.equal(def.gridSize, 40);
   assert.equal(def.baseScale, 4);
-  assert.deepEqual(def.accessoryAnchors,
-    { headTop: { x: 0.5375, y: 0.125 }, eyes: { x: 0.5375, y: 0.425, width: 0.325 } });
+  assert.equal(def.accessoryAnchors, undefined, 'accessory anchors deleted (R69)');
+  assert.equal(def.accessories, undefined, 'accessories deleted (R69)');
   for (const pu of [5, 6]) { // 125% / 150%
     for (const o of ops(pu)) {
       for (const v of [o.x, o.y, o.w, o.h]) {
